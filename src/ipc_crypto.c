@@ -267,11 +267,25 @@ derive_key(const uint8_t *base, size_t base_len,
             (const uint8_t *)label, label_len, out);
 }
 
+/* OpenSSL in FIPS mode refuses it: better found here than with the first
+ * helper, in the middle of the start */
+static int
+ipc_crypto_cipher_available(void) {
+    EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+    int available = ctx != NULL && EVP_EncryptInit_ex(ctx,
+            EVP_chacha20_poly1305(), NULL, NULL, NULL) == 1;
+
+    EVP_CIPHER_CTX_free(ctx);
+    return available;
+}
+
 int
 ipc_crypto_system_init(void) {
     pthread_mutex_lock(&ipc_crypto_master_lock);
     if (!ipc_crypto_master_initialized) {
-        if (RAND_bytes(ipc_crypto_master_key, sizeof(ipc_crypto_master_key)) != 1) {
+        if (!ipc_crypto_cipher_available() ||
+                RAND_bytes(ipc_crypto_master_key,
+                    sizeof(ipc_crypto_master_key)) != 1) {
             pthread_mutex_unlock(&ipc_crypto_master_lock);
             return -1;
         }

@@ -59,6 +59,7 @@
 #include <limits.h>
 #endif
 #include <ev.h>
+#include <openssl/err.h>
 #include "binder.h"
 #include "config.h"
 #include "connection.h"
@@ -472,7 +473,9 @@ main(int argc, char **argv) {
     }
 
     if (ipc_crypto_system_init() < 0) {
-        fatal("Unable to initialize IPC crypto");
+        fatal("Unable to initialize IPC crypto, which needs "
+                "ChaCha20-Poly1305 and so does not work in FIPS mode: %s",
+                ERR_error_string(ERR_peek_last_error(), NULL));
     }
 
     /* Make the config path absolute, as a daemon moves to / and would then

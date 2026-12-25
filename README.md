@@ -307,7 +307,9 @@ start it with `service sniproxy start`.
 ### Prerequisites
 
 - autoconf 2.71 or later and automake
-- libev, libpcre2-8, c-ares, OpenSSL (or LibreSSL) development headers
+- libev, libpcre2-8, c-ares, OpenSSL (or LibreSSL) development headers.
+  sniproxy does not start with OpenSSL in FIPS mode, which has no
+  ChaCha20-Poly1305
 - On Linux, libseccomp: optional, but without it the build has no
   seccomp sandbox (configure warns when it is missing, and fails with
   `--enable-seccomp`, which the packages use; it finds the header

@@ -252,6 +252,9 @@ Set
 to any non-empty value in the environment to disable Capsicum
 sandboxing, which logs a warning\&.
 .PP
+The processes talk over sockets sealed with ChaCha20-Poly1305, which
+OpenSSL refuses in FIPS mode: sniproxy does not start there\&.
+.PP
 On Linux,
 \fBsniproxy\fR
 uses seccomp-bpf to restrict available system calls per process when it
