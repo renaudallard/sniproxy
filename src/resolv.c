@@ -800,31 +800,20 @@ struct ResolvQuery *
 resolv_query(const char *hostname, int mode, uint32_t affinity_seed,
         void (*client_cb)(struct Address *, void *),
         void (*client_free_cb)(void *), void *client_cb_data) {
-    if (resolver_sock < 0 || hostname == NULL) {
-        if (client_cb != NULL)
-            client_cb(NULL, client_cb_data);
-        if (client_free_cb != NULL)
-            client_free_cb(client_cb_data);
-        return NULL;
-    }
+    struct ResolvQuery *handle = NULL;
+    struct ResolverPending *new_pending = NULL;
+
+    if (resolver_sock < 0 || hostname == NULL)
+        goto fail;
 
     size_t hostname_len = strlen(hostname);
-    if (hostname_len == 0 || hostname_len > RESOLVER_MAX_HOSTNAME_LEN) {
-        if (client_cb != NULL)
-            client_cb(NULL, client_cb_data);
-        if (client_free_cb != NULL)
-            client_free_cb(client_cb_data);
-        return NULL;
-    }
+    if (hostname_len == 0 || hostname_len > RESOLVER_MAX_HOSTNAME_LEN)
+        goto fail;
 
-    struct ResolvQuery *handle = calloc(1, sizeof(*handle));
+    handle = calloc(1, sizeof(*handle));
     if (handle == NULL) {
         err("Failed to allocate memory for DNS query callback data.");
-        if (client_cb != NULL)
-            client_cb(NULL, client_cb_data);
-        if (client_free_cb != NULL)
-            client_free_cb(client_cb_data);
-        return NULL;
+        goto fail;
     }
 
     handle->client_cb = client_cb;
@@ -842,27 +831,16 @@ resolv_query(const char *hostname, int mode, uint32_t affinity_seed,
         return handle;
     }
 
-    struct ResolverPending *new_pending = calloc(1, sizeof(*new_pending));
+    new_pending = calloc(1, sizeof(*new_pending));
     if (new_pending == NULL) {
         err("Failed to allocate resolver pending entry");
-        free(handle);
-        if (client_cb != NULL)
-            client_cb(NULL, client_cb_data);
-        if (client_free_cb != NULL)
-            client_free_cb(client_cb_data);
-        return NULL;
+        goto fail;
     }
 
     new_pending->hostname = malloc(hostname_len + 1);
     if (new_pending->hostname == NULL) {
-        free(new_pending);
-        free(handle);
         err("malloc failed while queuing DNS query");
-        if (client_cb != NULL)
-            client_cb(NULL, client_cb_data);
-        if (client_free_cb != NULL)
-            client_free_cb(client_cb_data);
-        return NULL;
+        goto fail;
     }
     memcpy(new_pending->hostname, hostname, hostname_len);
     new_pending->hostname[hostname_len] = '\0';
@@ -892,17 +870,21 @@ resolv_query(const char *hostname, int mode, uint32_t affinity_seed,
         resolver_remove_pending(new_pending);
         if (send_result == -2)
             resolver_restart(0);
-        if (client_cb != NULL)
-            client_cb(NULL, client_cb_data);
-        if (client_free_cb != NULL)
-            client_free_cb(client_cb_data);
-        free(handle);
-        free(new_pending->hostname);
-        free(new_pending);
-        return NULL;
+        goto fail;
     }
 
     return handle;
+
+fail:
+    if (client_cb != NULL)
+        client_cb(NULL, client_cb_data);
+    if (client_free_cb != NULL)
+        client_free_cb(client_cb_data);
+    if (new_pending != NULL)
+        free(new_pending->hostname);
+    free(new_pending);
+    free(handle);
+    return NULL;
 }
 
 /* Drop the answer to a query. The lookup itself keeps running in the
