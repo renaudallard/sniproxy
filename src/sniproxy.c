@@ -604,7 +604,8 @@ main(int argc, char **argv) {
     /* This also clears what the caller may have left blocked */
     sigemptyset(&mask);
     (void)sigprocmask(SIG_SETMASK, &mask, NULL);
-    set_default_logger(config->error_log);
+    if (!test_config)
+        set_default_logger(config->error_log);
 
     /* Root creates the pidfile and unix socket listeners, and removes
      * stale ones, by path */
