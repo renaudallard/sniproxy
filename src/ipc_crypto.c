@@ -190,6 +190,16 @@ ipc_crypto_report_refusal(void) {
     return 1;
 }
 
+/* The four letters a channel is numbered with, BNDR, LOGR or RSVR */
+static const char *
+channel_name(const struct ipc_crypto_state *state, char name[5]) {
+    for (int i = 0; i < 4; i++)
+        name[i] = (char)(state->channel_id >> (24 - 8 * i) & 0x7f);
+    name[4] = '\0';
+
+    return name;
+}
+
 static void
 ipc_crypto_mask_failure(size_t payload_len) {
     const size_t MIN_PAD = 32;
@@ -739,6 +749,7 @@ ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
 
     int ok = 0;
     int len = 0;
+    char name[5];
 
     /* Handle generation mismatch - explicit rekey detection via protocol */
     if (msg_generation < state->recv_generation) {
@@ -746,8 +757,10 @@ ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
         OPENSSL_cleanse(output, payload_len > 0 ? payload_len : 1);
         free(output);
         if (ipc_crypto_report_refusal())
-            warn("IPC replay attack: msg_generation=%u < recv_generation=%u",
-                    msg_generation, state->recv_generation);
+            warn("IPC replay attack on channel %s: msg_generation=%u < "
+                    "recv_generation=%u",
+                    channel_name(state, name), msg_generation,
+                    state->recv_generation);
         ipc_crypto_mask_failure(payload_len);
         errno = EBADMSG;
         return -1;
@@ -758,8 +771,9 @@ ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
         OPENSSL_cleanse(output, payload_len > 0 ? payload_len : 1);
         free(output);
         if (ipc_crypto_report_refusal())
-            warn("IPC generation gap too large: msg_generation=%u, "
-                    "recv_generation=%u, gap=%u", msg_generation,
+            warn("IPC generation gap too large on channel %s: "
+                    "msg_generation=%u, recv_generation=%u, gap=%u",
+                    channel_name(state, name), msg_generation,
                     state->recv_generation,
                     msg_generation - state->recv_generation);
         ipc_crypto_mask_failure(payload_len);
@@ -792,6 +806,7 @@ ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
 
     /* Within same generation, enforce strictly monotonic counters */
     if (msg_counter <= state->recv_counter) {
+        uint64_t recv_counter = state->recv_counter;
         state->recv_generation = saved_recv_generation;
         state->recv_counter = saved_recv_counter;
         state->recv_key_timestamp = saved_recv_key_timestamp;
@@ -800,9 +815,11 @@ ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
         OPENSSL_cleanse(output, payload_len > 0 ? payload_len : 1);
         free(output);
         if (ipc_crypto_report_refusal())
-            warn("IPC replay attack: msg_counter=%llu <= recv_counter=%llu "
-                    "(generation=%u)", (unsigned long long)msg_counter,
-                    (unsigned long long)state->recv_counter, msg_generation);
+            warn("IPC replay attack on channel %s: msg_counter=%llu <= "
+                    "recv_counter=%llu (generation=%u)",
+                    channel_name(state, name),
+                    (unsigned long long)msg_counter,
+                    (unsigned long long)recv_counter, msg_generation);
         ipc_crypto_mask_failure(payload_len);
         errno = EBADMSG;
         return -1;
