@@ -44,8 +44,6 @@
 /* Longest namespace prefix taken on the stream header */
 #define XMPP_MAX_PREFIX_LEN 64
 
-static size_t xmpp_max_header_len = XMPP_DEFAULT_MAX_HEADER_LEN;
-
 static int parse_xmpp_stream(const char *, size_t, char **);
 static const char *find_stream_tag(const char *, size_t, size_t *);
 static int extract_to_attribute(const char *, size_t, char **);
@@ -87,15 +85,12 @@ parse_xmpp_stream(const char *data, size_t data_len, char **hostname) {
     if (hostname == NULL)
         return -3;
 
-    if (data_len == 0)
-        return -1;
-
     /* Only the header counts, not what the client sent right behind it */
-    stream_tag = find_stream_tag(data, data_len < xmpp_max_header_len ?
-            data_len : xmpp_max_header_len, &tag_len);
+    stream_tag = find_stream_tag(data, data_len < XMPP_DEFAULT_MAX_HEADER_LEN ?
+            data_len : XMPP_DEFAULT_MAX_HEADER_LEN, &tag_len);
     if (stream_tag == NULL) {
         /* tag_len == 1 signals error (non-stream tag found) */
-        if (tag_len == 1 || data_len > xmpp_max_header_len)
+        if (tag_len == 1 || data_len > XMPP_DEFAULT_MAX_HEADER_LEN)
             return -5;
         /* tag_len == 0 means incomplete */
         return -1;
