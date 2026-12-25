@@ -36,13 +36,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "util.h"
 
 int
 capsicum_available(void) {
-    const char *disable_env = getenv("SNIPROXY_DISABLE_CAPSICUM");
-    if (disable_env != NULL && disable_env[0] != '\0')
-        return 0;
-    return 1;
+    return !env_is_set("SNIPROXY_DISABLE_CAPSICUM");
 }
 
 int

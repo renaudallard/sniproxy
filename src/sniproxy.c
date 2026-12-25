@@ -64,6 +64,7 @@
 #include "connection.h"
 #include "listener.h"
 #include "resolv.h"
+#include "util.h"
 #include "logger.h"
 #include "ipc_crypto.h"
 #include "http.h"
@@ -814,6 +815,10 @@ main(int argc, char **argv) {
     udp_init_sessions();
 
     /* Install seccomp filter after all initialization is complete */
+#if defined(__linux__) && defined(HAVE_SECCOMP)
+    if (env_is_set("SNIPROXY_DISABLE_SECCOMP"))
+        warn("SNIPROXY_DISABLE_SECCOMP is set: running without seccomp");
+#endif
     if (seccomp_available()) {
         seccomp_set_write_only_files(logger_files_write_only());
         if (seccomp_install_filter(SECCOMP_PROCESS_MAIN) < 0) {
@@ -822,6 +827,8 @@ main(int argc, char **argv) {
     }
 
 #if defined(__FreeBSD__) && defined(HAVE_CAPSICUM)
+    if (env_is_set("SNIPROXY_DISABLE_CAPSICUM"))
+        warn("SNIPROXY_DISABLE_CAPSICUM is set: running without Capsicum");
     /* The main process stays out of capability mode: connect() is not
      * permitted there at all, and it has to reach arbitrary backends.
      * Limit the rights on its end of the IPC sockets instead so they

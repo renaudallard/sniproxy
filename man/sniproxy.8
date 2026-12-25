@@ -242,7 +242,7 @@ instead; the binder is not confined\&.
 Set
 .B SNIPROXY_DISABLE_CAPSICUM
 to any non-empty value in the environment to disable Capsicum
-sandboxing\&.
+sandboxing, which logs a warning\&.
 .PP
 On Linux,
 \fBsniproxy\fR
@@ -250,7 +250,8 @@ uses seccomp-bpf to restrict available system calls per process when it
 was built with libseccomp\&.
 Set
 .B SNIPROXY_DISABLE_SECCOMP
-to any non-empty value in the environment to disable it\&.
+to any non-empty value in the environment to disable it, which logs a
+warning\&.
 Its processes are also made non-dumpable, so that another process of
 the same user cannot reach their memory through
 .IR /proc ;

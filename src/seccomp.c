@@ -46,6 +46,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "util.h"
 
 /* The lists name each call in all its forms: 32-bit ABIs such as i386 and
  * ARM have their own for some of them (mmap2, fcntl64, getuid32, _llseek,
@@ -698,7 +699,7 @@ allow_sockets(scmp_filter_ctx ctx, unsigned int kinds) {
 
 int
 seccomp_available(void) {
-    return seccomp_api_get() > 0;
+    return !env_is_set("SNIPROXY_DISABLE_SECCOMP") && seccomp_api_get() > 0;
 }
 
 static int
@@ -830,13 +831,6 @@ seccomp_set_write_only_files(int write_only) {
 
 int
 seccomp_install_filter(enum seccomp_process_type type) {
-    const char *disable_env = getenv("SNIPROXY_DISABLE_SECCOMP");
-    if (disable_env != NULL && disable_env[0] != '\0') {
-        fprintf(stderr, "WARNING: seccomp sandbox disabled via "
-                "SNIPROXY_DISABLE_SECCOMP environment variable\n");
-        return 0;
-    }
-
     if (!seccomp_available()) {
         errno = ENOSYS;
         return -1;

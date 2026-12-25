@@ -50,6 +50,14 @@ log_due(double *last, double now) {
     return 1;
 }
 
+/* Whether an environment variable is set to anything but nothing */
+static inline int
+env_is_set(const char *name) {
+    const char *value = getenv(name);
+
+    return value != NULL && value[0] != '\0';
+}
+
 /* Zero memory in a way the compiler cannot remove as a dead store */
 static inline void
 secure_memzero(void *ptr, size_t len) {
