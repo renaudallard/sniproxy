@@ -1030,11 +1030,6 @@ server_eof_pending(const struct Connection *con) {
             con->client.buffer->tx_bytes > 0;
 }
 
-/*
- * With TCP Fast Open the request leaves with the SYN, so it can reach
- * the backend while the socket is still connecting, and a shutdown()
- * then aborts the connection instead of sending a FIN.
- */
 /* The backend's TCP connection is still being set up */
 static int
 backend_connect_pending(const struct Connection *con) {
@@ -1048,6 +1043,11 @@ backend_connect_pending(const struct Connection *con) {
             &len) < 0 && errno == ENOTCONN;
 }
 
+/*
+ * With TCP Fast Open the request leaves with the SYN, so it can reach
+ * the backend while the socket is still connecting, and a shutdown()
+ * then aborts the connection instead of sending a FIN.
+ */
 static int
 server_connecting(const struct Connection *con) {
 #if defined(TCP_FASTOPEN_CONNECT) && defined(TCP_INFO)
