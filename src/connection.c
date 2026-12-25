@@ -2450,8 +2450,8 @@ connection_memory_apply_pressure(void) {
 
     /* Record the run time before shrinking: shrink_idle_buffers can re-enter
      * this function via the buffer memory observer, and the cooldown check
-     * above should suppress those reentrant passes (its loop already
-     * drains the whole candidate queue on its own). */
+     * above should suppress those reentrant passes (its loop goes on to
+     * the other candidates on its own). */
     buffer_pressure_last_run = now;
     shrink_idle_buffers(now, 1);
 }
