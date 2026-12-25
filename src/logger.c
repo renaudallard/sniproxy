@@ -242,6 +242,8 @@ static int logger_parent_pledged = 0;
 static int log_files_write_only = 0;
 /* Messages dropped because the logger's socket was full */
 static unsigned long logger_dropped = 0;
+/* Messages dropped because standard error took no more */
+static unsigned long stderr_dropped = 0;
 /* Set once the log files opened as root went to the user */
 static int log_files_handed_over = 0;
 
@@ -293,6 +295,8 @@ static void free_logger(struct Logger *);
 static void init_default_logger(void);
 static void vlog_msg(struct Logger *, int, const char *, va_list);
 static int logger_requires_payload(const struct Logger *);
+static void report_dropped(unsigned long *, const char *);
+static int stderr_has_room(void);
 static size_t format_log_payload(char *, size_t, const char *, va_list, int);
 static void free_at_exit(void);
 static int lookup_syslog_facility(const char *);
@@ -1117,17 +1121,8 @@ vlog_msg(struct Logger *logger, int priority, const char *format, va_list args) 
     if (logger_process_enabled && logger->sink != NULL && have_payload &&
             logger->sink->type != LOG_SINK_STDERR) {
         if (send_logger_log(logger, priority, buffer, payload_len) == 0) {
-            /* Say how many were lost, once the logger keeps up again */
-            if (logger_dropped > 0) {
-                unsigned long dropped = logger_dropped;
-
-                logger_dropped = 0;
-                warn("%lu log messages were dropped while the logger "
-                        "process could not keep up", dropped);
-                /* The report was dropped as well: keep the count */
-                if (logger_dropped > 0)
-                    logger_dropped += dropped - 1;
-            }
+            report_dropped(&logger_dropped,
+                    "the logger process could not keep up");
             return;
         }
 
@@ -1153,8 +1148,38 @@ vlog_msg(struct Logger *logger, int priority, const char *format, va_list args) 
     if (logger->sink->type == LOG_SINK_SYSLOG) {
         vsyslog(logger->facility | priority, format, args);
     } else if (logger->sink->fd != NULL && have_payload) {
+        if (logger->sink->fd == stderr && !stderr_has_room()) {
+            stderr_dropped++;
+            return;
+        }
         (void)fwrite(buffer, 1, payload_len, logger->sink->fd);
+        if (logger->sink->fd == stderr)
+            report_dropped(&stderr_dropped, "nobody read standard error");
     }
+}
+
+/* Say how many messages were lost, once they go through again */
+static void
+report_dropped(unsigned long *count, const char *reason) {
+    unsigned long dropped = *count;
+
+    if (dropped == 0)
+        return;
+
+    *count = 0;
+    warn("%lu log messages were dropped while %s", dropped, reason);
+    /* The report was dropped as well: keep the count */
+    if (*count > 0)
+        *count += dropped - 1;
+}
+
+/* Standard error may be a pipe whose reader has stopped, such as that of
+ * a container engine, and a write to a full one would stop this process */
+static int
+stderr_has_room(void) {
+    struct pollfd pfd = { .fd = STDERR_FILENO, .events = POLLOUT };
+
+    return poll(&pfd, 1, 0) != 0;
 }
 
 static void

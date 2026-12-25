@@ -400,7 +400,8 @@ notice.
 
 Without an \fBerror_log\fR block messages go to standard error at
 debug priority, which a daemonized sniproxy has redirected to
-/dev/null.
+/dev/null. When it is a pipe or a terminal that takes no more, the messages
+are dropped and counted.
 
 Only one \fBerror_log\fR block may be given; a second one is a
 configuration error, as is a second \fBfilename\fR, \fBsyslog\fR or
