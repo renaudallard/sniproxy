@@ -63,6 +63,9 @@
  */
 #define HTTP2_DEFAULT_MAX_HEADERS 100
 
+/* What a client sends before its first frame */
+#define HTTP2_PREFACE "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+
 int parse_http2_header(const unsigned char *data, size_t data_len, char **hostname);
 
 #endif

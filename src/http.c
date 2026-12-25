@@ -24,7 +24,6 @@
  * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
  * POSSIBILITY OF SUCH DAMAGE.
  */
-#include <stdio.h>
 #include <stdlib.h> /* malloc() */
 #include <string.h> /* memcpy() */
 #include <strings.h> /* strncasecmp() */
@@ -33,6 +32,7 @@
 #include "protocol.h"
 #include "hostname_sanitize.h"
 #include "http2.h"
+#include "util.h"
 
 /* CR and LF bytes skipped ahead of a request line: four empty lines */
 #define HTTP_MAX_LEADING_BLANK 8
@@ -54,7 +54,7 @@ static int get_header(const char *, size_t, const char *, size_t, char **);
 static size_t next_header(const char **, size_t *);
 
 
-static const char http2_preface[] = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+static const char http2_preface[] = HTTP2_PREFACE;
 
 static const char http_503[] =
     "HTTP/1.1 503 Service Temporarily Unavailable\r\n"
@@ -94,12 +94,9 @@ parse_http_header(const char* data, size_t data_len, char **hostname) {
 
     size_t preface_len = sizeof(http2_preface) - 1;
 
-    if (data_len > 0) {
-        size_t cmp_len = data_len < preface_len ? data_len : preface_len;
-        if (memcmp(data, http2_preface, cmp_len) == 0)
-            return parse_http2_header((const unsigned char *)data, data_len,
-                    hostname);
-    }
+    if (memcmp(data, http2_preface, MIN(data_len, preface_len)) == 0)
+        return parse_http2_header((const unsigned char *)data, data_len,
+                hostname);
 
     /* Servers skip the empty lines a client may send ahead of the request
      * line (RFC 9112 2.2), some any run of CR and LF bytes: the request
@@ -119,10 +116,9 @@ parse_http_header(const char* data, size_t data_len, char **hostname) {
      * backend chosen by the Host header ahead of the request; it is not
      * an HTTP request line, so the request is invalid */
     static const char proxy_v1[] = "PROXY ";
-    size_t proxy_cmp = data_len < sizeof(proxy_v1) - 1 ?
-            data_len : sizeof(proxy_v1) - 1;
-    if (proxy_cmp > 0 && memcmp(data, proxy_v1, proxy_cmp) == 0)
-        return proxy_cmp < sizeof(proxy_v1) - 1 ? -1 : -5;
+    if (data_len >= sizeof(proxy_v1) - 1 &&
+            memcmp(data, proxy_v1, sizeof(proxy_v1) - 1) == 0)
+        return -5;
 
     /* The request line starts with a method, a token followed by a space
      * (RFC 9112 3). The binary form of the PROXY header, or white space,
@@ -197,6 +193,19 @@ http_token_char(char c) {
             (c != '\0' && strchr("!#$%&'*+-.^_`|~", c) != NULL);
 }
 
+/* Length of the authority at p, which ends where the target or its path,
+ * query or fragment does */
+static size_t
+authority_length(const char *p, const char *end) {
+    const char *start = p;
+
+    while (p < end && *p != '/' && *p != '?' && *p != '#' &&
+            *p != ' ' && *p != '\t' && *p != '\r')
+        p++;
+
+    return (size_t)(p - start);
+}
+
 /*
  * Returns the authority of an absolute-form request target, as in
  * GET http://example.com/ HTTP/1.1, or of the authority-form target of a
@@ -222,12 +231,8 @@ absolute_form_authority(const char *data, size_t data_len, size_t *len) {
      * host, as they take that of an absolute-form target; a path is not
      * one, and they take the Host header with it */
     if (is_connect && p < end && *p != '/') {
-        const char *authority = p;
-        while (p < end && *p != '/' && *p != '?' && *p != '#' &&
-                *p != ' ' && *p != '\t' && *p != '\r')
-            p++;
-        *len = (size_t)(p - authority);
-        return authority;
+        *len = authority_length(p, end);
+        return p;
     }
 
     /* A scheme, as RFC 3986 3.1 defines it, followed by :// */
@@ -240,21 +245,16 @@ absolute_form_authority(const char *data, size_t data_len, size_t *len) {
         return NULL;
     p += 3;
 
-    const char *authority = p;
-    while (p < end && *p != '/' && *p != '?' && *p != '#' &&
-            *p != ' ' && *p != '\t' && *p != '\r')
-        p++;
-
-    *len = (size_t)(p - authority);
-    return authority;
+    *len = authority_length(p, end);
+    return p;
 }
 
 /* An HTTP/1 header block only ends with a new line, so data holding none
  * cannot have completed an incomplete request. HTTP/2 frames need not hold
  * one, so they are parsed again after every read, which copies a header
- * block of up to 64 KiB each time. The last parse
- * took the HTTP/2 path when what it read began as the preface did, and
- * new data that departs from the preface then ends it as well. */
+ * block of up to 64 KiB each time. The last parse took the HTTP/2 path when
+ * what it read began as the preface did, and new data that departs from
+ * the preface then ends it as well. */
 static int
 http_request_may_complete(const char *data, size_t data_len, size_t parsed) {
     size_t preface_len = sizeof(http2_preface) - 1;
