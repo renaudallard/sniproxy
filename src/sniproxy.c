@@ -548,6 +548,17 @@ main(int argc, char **argv) {
         fatal("Unable to initialize libev main loop");
     }
 
+    /* A start as root opens the log files while it reads the configuration
+     * and hands them over after it: ended in between by a signal, it would
+     * leave files of root's that the next start refuses */
+    sigset_t mask;
+    sigemptyset(&mask);
+    if (geteuid() == 0) {
+        sigaddset(&mask, SIGTERM);
+        sigaddset(&mask, SIGINT);
+    }
+    (void)sigprocmask(SIG_BLOCK, &mask, NULL);
+
     config = init_config(config_file, loop, 1);
     if (config == NULL) {
         err("Unable to load %s", config_file);
@@ -587,6 +598,9 @@ main(int argc, char **argv) {
         }
         logger_chown_files(run_uid, run_gid);
     }
+    /* This also clears what the caller may have left blocked */
+    sigemptyset(&mask);
+    (void)sigprocmask(SIG_SETMASK, &mask, NULL);
     set_default_logger(config->error_log);
 
     /* Root creates the pidfile and unix socket listeners, and removes
