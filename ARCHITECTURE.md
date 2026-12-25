@@ -316,9 +316,9 @@ Protocol handlers parse application-layer headers to extract hostnames.
    - Per-session connected server sockets with idle timeout
    - Supports source address binding and transparent proxy mode
 
-3. **HTTP**: Extracts Host header from HTTP/1.x requests
-   - Reads only the Host header; the request line is skipped, so neither
-     the method nor an absolute URI plays a part
+3. **HTTP**: Extracts the hostname from HTTP/1.x requests
+   - Reads the Host header, or the host of an absolute-form or CONNECT
+     target, which the Host header must then name
    - Case-insensitive header matching
    - Rejects a second Host header and strips a port from the value
    - Enforces a header count limit (0.9.6), `HTTP_DEFAULT_MAX_HEADERS` (100)
@@ -572,7 +572,8 @@ Once CONNECTED, the connection enters steady-state proxying:
     a 5 second limit for the client to send its request
 - **Configuration hardening (0.9.7)**: sniproxy refuses to load
   configuration files that grant any permission to group or other users,
-  except group read when started with `-g`, ensuring accidental chmod
+  except group read when started with `-g`, and read by all when no one may
+  write the file and it is started with `-i`, ensuring accidental chmod
   mistakes do not leak secrets when starting or reloading the daemon.
 - **Configuration hardening (0.9.8)**: Reloads repeat the permission checks,
   all configured paths must be absolute, resolver cancellation takes the

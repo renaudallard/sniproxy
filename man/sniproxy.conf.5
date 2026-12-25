@@ -325,7 +325,8 @@ configuration. IPv4 and IPv6 ranges may be mixed freely, and
 IPv4-mapped IPv6 addresses are matched against IPv4 rules; a range
 written in that form, such as ::ffff:192.0.2.0/120, is read as the
 IPv4 range it stands for.
-Connections denied by the backend ACL are logged and closed immediately.
+Connections denied by the backend ACL are logged and closed at once, after
+the error for a backend that is not available; DTLS sessions are dropped.
 The backend ACL is reloaded on SIGHUP.
 
 .SS TCP_FASTOPEN
