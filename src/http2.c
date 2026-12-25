@@ -27,14 +27,12 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include <ctype.h>
 #include <limits.h>
 #include "http2.h"
 #include "hostname_sanitize.h"
 #include "http2_huffman.h"
 #include "util.h"
 
-#define SERVER_NAME_LEN 256
 #define HTTP2_DEFAULT_DYNAMIC_TABLE_SIZE 4096
 /* What the HPACK decoding helpers return when the data ends too early */
 #define HPACK_TRUNCATED (-2)
@@ -580,15 +578,7 @@ append_hostname_if_needed(struct host_accumulator *hosts,
              memcmp(name, host_entry->name, name_len) == 0))
         return 0;
 
-    if (value_len >= SERVER_NAME_LEN)
-        return -5;
-
-    /* The value is handled as a C string below: a NUL would hide what
-     * follows it from the checks, as in "a.com:443\0other.host". */
-    if (memchr(value, '\0', value_len) != NULL)
-        return -5;
-
-    if (value_len > SIZE_MAX - 1)
+    if (value_len > HOSTNAME_MAX_LEN)
         return -5;
 
     char *buffer = malloc(value_len + 1);
@@ -599,43 +589,7 @@ append_hostname_if_needed(struct host_accumulator *hosts,
     buffer[value_len] = '\0';
 
     size_t len = value_len;
-
-    char *port = strrchr(buffer, ':');
-    if (port != NULL) {
-        /* An empty port is refused, as in an HTTP/1 Host header */
-        int digits_only = port[1] != '\0';
-
-        for (char *p = port + 1; *p != '\0'; p++)
-            if (!isdigit((unsigned char)*p)) {
-                digits_only = 0;
-                break;
-            }
-
-        if (digits_only) {
-            if (port > buffer && port[-1] == ':') {
-                digits_only = 0;
-            } else if (buffer[0] != '[') {
-                char *first_colon = strchr(buffer, ':');
-                if (first_colon != NULL && first_colon != port)
-                    digits_only = 0;
-            }
-        }
-
-        if (digits_only) {
-            *port = '\0';
-            len = (size_t)(port - buffer);
-        }
-    }
-
-    if (len == 0)
-        len = strlen(buffer);
-
-    if (!sanitize_hostname(buffer, &len, SERVER_NAME_LEN - 1)) {
-        free(buffer);
-        return -5;
-    }
-
-    if (len > 0 && buffer[0] != '[' && memchr(buffer, ':', len) != NULL) {
+    if (!sanitize_host_and_port(buffer, &len)) {
         free(buffer);
         return -5;
     }

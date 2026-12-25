@@ -17,10 +17,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     hostname[size] = '\0';
 
     size_t hostname_len = size;
-    size_t max_len = 255; /* DNS maximum hostname length */
 
     /* Test hostname sanitization */
-    sanitize_hostname(hostname, &hostname_len, max_len);
+    sanitize_hostname(hostname, &hostname_len);
 
     free(hostname);
     return 0;

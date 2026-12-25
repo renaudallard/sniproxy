@@ -34,10 +34,16 @@
 #ifndef HOSTNAME_SANITIZE_H
 #define HOSTNAME_SANITIZE_H
 
+#include <ctype.h>
 #include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* Longest hostname, and longest value of a field that names one */
+#define HOSTNAME_MAX_LEN 255
 
 static inline int
-sanitize_hostname(char *hostname, size_t *hostname_len, size_t max_len) {
+sanitize_hostname(char *hostname, size_t *hostname_len) {
     size_t len;
 
     if (hostname == NULL || hostname_len == NULL)
@@ -45,7 +51,7 @@ sanitize_hostname(char *hostname, size_t *hostname_len, size_t max_len) {
 
     len = *hostname_len;
 
-    if (len == 0 || len > max_len)
+    if (len == 0 || len > HOSTNAME_MAX_LEN)
         return 0;
 
     /* Host headers may legally contain only hostnames, IPv4 literals or
@@ -142,7 +148,7 @@ sanitize_hostname(char *hostname, size_t *hostname_len, size_t max_len) {
         if (!saw_label)
             return 0;
 
-        if (last_was_dash && hostname[len - 1] != '.')
+        if (last_was_dash)
             return 0;
 
         while (len > 0 && hostname[len - 1] == '.')
@@ -154,6 +160,51 @@ sanitize_hostname(char *hostname, size_t *hostname_len, size_t max_len) {
     *hostname_len = len;
 
     return 1;
+}
+
+/*
+ * Remove the port that may follow the host of an HTTP Host header, request
+ * target or :authority field, and sanitize what is left, which refuses any
+ * other colon outside of brackets. An empty port is refused as well. host is
+ * NUL terminated.
+ */
+static inline int
+sanitize_host_and_port(char *host, size_t *host_len) {
+    size_t pos = *host_len;
+
+    while (pos > 0 && isdigit((unsigned char)host[pos - 1]))
+        pos--;
+    if (pos < *host_len && pos > 0 && host[pos - 1] == ':') {
+        *host_len = pos - 1;
+        host[*host_len] = '\0';
+    }
+
+    return sanitize_hostname(host, host_len);
+}
+
+/*
+ * Copy the len bytes of a name in a request to *hostname, which the caller
+ * frees, and sanitize it. Returns the length of the hostname, -4 on malloc
+ * failure or -5 when it is not a hostname.
+ */
+static inline int
+copy_hostname(const void *name, size_t len, char **hostname) {
+    if (len == 0 || len > HOSTNAME_MAX_LEN)
+        return -5;
+
+    char *copy = malloc(len + 1);
+    if (copy == NULL)
+        return -4;
+    memcpy(copy, name, len);
+    copy[len] = '\0';
+
+    if (!sanitize_hostname(copy, &len)) {
+        free(copy);
+        return -5;
+    }
+
+    *hostname = copy;
+    return (int)len;
 }
 
 #endif /* HOSTNAME_SANITIZE_H */

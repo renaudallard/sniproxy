@@ -41,7 +41,6 @@
 #include "protocol.h"
 #include "hostname_sanitize.h"
 
-#define SERVER_NAME_LEN 256
 /* Longest namespace prefix taken on the stream header */
 #define XMPP_MAX_PREFIX_LEN 64
 
@@ -266,22 +265,5 @@ extract_to_attribute(const char *tag, size_t tag_len, char **hostname) {
     if (to_value == NULL || to_len == 0)
         return -2;
 
-    if (to_len >= SERVER_NAME_LEN)
-        return -5;
-
-    char *result = malloc(to_len + 1);
-    if (result == NULL)
-        return -4;
-
-    memcpy(result, to_value, to_len);
-    result[to_len] = '\0';
-
-    size_t hostname_len = to_len;
-    if (!sanitize_hostname(result, &hostname_len, SERVER_NAME_LEN - 1)) {
-        free(result);
-        return -5;
-    }
-
-    *hostname = result;
-    return (int)hostname_len;
+    return copy_hostname(to_value, to_len, hostname);
 }

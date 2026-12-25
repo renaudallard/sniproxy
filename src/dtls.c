@@ -40,7 +40,6 @@
 #include "tls.h"
 #include "protocol.h"
 #include "logger.h"
-#include "hostname_sanitize.h"
 #include "sni_parse.h"
 
 /* DTLS record header: ContentType(1) + Version(2) + Epoch(2) + SeqNum(6) + Length(2) */

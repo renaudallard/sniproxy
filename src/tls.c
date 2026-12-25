@@ -38,9 +38,7 @@
 #include "tls.h"
 #include "protocol.h"
 #include "logger.h"
-#include "hostname_sanitize.h"
 
-#define SERVER_NAME_LEN 256
 #define TLS_HEADER_LEN 5
 #define TLS_CHANGE_CIPHER_SPEC_CONTENT_TYPE 0x14
 #define TLS_HANDSHAKE_CONTENT_TYPE 0x16

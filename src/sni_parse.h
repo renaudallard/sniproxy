@@ -47,8 +47,6 @@
  * versions a server can negotiate */
 #define SNI_TLS_VERSION_MAX 0x0304
 
-#define SNI_SERVER_NAME_LEN 256
-
 static inline int
 sni_parse_server_name_extension(const uint8_t *data, size_t data_len,
         char **hostname) {
@@ -76,34 +74,7 @@ sni_parse_server_name_extension(const uint8_t *data, size_t data_len,
 
         switch (data[pos]) { /* name type */
             case 0x00: /* host_name */
-                if (len == 0 || len >= SNI_SERVER_NAME_LEN)
-                    return -5;
-
-                const uint8_t *hostname_bytes = data + pos + 3;
-                if (memchr(hostname_bytes, '\0', len) != NULL)
-                    return -5;
-
-                size_t alloc_len = len + 1;
-                *hostname = calloc(alloc_len, 1);
-                if (*hostname == NULL) {
-                    err("calloc() failure");
-                    return -4;
-                }
-
-                memcpy(*hostname, hostname_bytes, len);
-
-                (*hostname)[len] = '\0';
-
-                size_t hostname_len = len;
-
-                if (!sanitize_hostname(*hostname, &hostname_len,
-                        SNI_SERVER_NAME_LEN - 1)) {
-                    free(*hostname);
-                    *hostname = NULL;
-                    return -5;
-                }
-
-                return (int)hostname_len;
+                return copy_hostname(data + pos + 3, len, hostname);
             default:
                 debug("Unknown server name extension name type: %" PRIu8,
                       data[pos]);

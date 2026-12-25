@@ -47,7 +47,6 @@
  * most 1 + 5 + 3 + 2 + 5 bytes. */
 #define MINECRAFT_MAX_HANDSHAKE_LEN (1 + 5 + 3 + 32767 * 3 + 2 + 5)
 
-#define SERVER_NAME_LEN 256
 #define VARINT_MAX_BYTES 5
 
 static int parse_minecraft_handshake(const char *, size_t, char **);
@@ -172,21 +171,8 @@ parse_minecraft_handshake(const char *data_char, size_t data_len,
         }
     }
 
-    if (hostname_len == 0 || hostname_len > SERVER_NAME_LEN - 1)
-        return hostname_len == 0 ? -2 : -5;
+    if (hostname_len == 0)
+        return -2;
 
-    char *result = malloc(hostname_len + 1);
-    if (result == NULL)
-        return -4;
-
-    memcpy(result, addr, hostname_len);
-    result[hostname_len] = '\0';
-
-    if (!sanitize_hostname(result, &hostname_len, SERVER_NAME_LEN - 1)) {
-        free(result);
-        return -5;
-    }
-
-    *hostname = result;
-    return (int)hostname_len;
+    return copy_hostname(addr, hostname_len, hostname);
 }

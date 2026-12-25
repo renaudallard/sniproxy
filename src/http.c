@@ -34,7 +34,6 @@
 #include "hostname_sanitize.h"
 #include "http2.h"
 
-#define SERVER_NAME_LEN 256
 /* CR and LF bytes skipped ahead of a request line: four empty lines */
 #define HTTP_MAX_LEADING_BLANK 8
 
@@ -48,7 +47,6 @@ http_set_max_headers(size_t max_headers) {
 }
 
 static int parse_http_header(const char *, size_t, char **);
-static int http_host_name(char *, size_t);
 static int http_token_char(char);
 static const char *absolute_form_authority(const char *, size_t, size_t *);
 static int http_request_may_complete(const char *, size_t, size_t);
@@ -144,11 +142,12 @@ parse_http_header(const char* data, size_t data_len, char **hostname) {
     if (result < 0 && result != -2)
         return result;
     if (result >= 0) {
-        result = http_host_name(host, (size_t)result);
-        if (result < 0) {
+        size_t host_len = (size_t)result;
+        if (!sanitize_host_and_port(host, &host_len)) {
             free(host);
-            return result;
+            return -5;
         }
+        result = (int)host_len;
     }
 
     /* A server uses the host of an absolute-form request target and
@@ -165,7 +164,7 @@ parse_http_header(const char* data, size_t data_len, char **hostname) {
         return result;
     }
 
-    if (authority_len == 0 || authority_len >= SERVER_NAME_LEN ||
+    if (authority_len == 0 || authority_len > HOSTNAME_MAX_LEN ||
             memchr(authority, '@', authority_len) != NULL) {
         free(host);
         return -5;
@@ -179,73 +178,16 @@ parse_http_header(const char* data, size_t data_len, char **hostname) {
     memcpy(target, authority, authority_len);
     target[authority_len] = '\0';
 
-    int target_result = http_host_name(target, authority_len);
-    if (target_result < 0 ||
+    if (!sanitize_host_and_port(target, &authority_len) ||
             (host != NULL && strcmp(host, target) != 0)) {
         free(target);
         free(host);
-        return target_result < 0 ? target_result : -5;
+        return -5;
     }
 
     free(host);
     *hostname = target;
-    return target_result;
-}
-
-/*
- * Removes the port from the host of a Host header or request target in
- * buffer, which is NUL terminated, and checks what is left.
- *
- * Returns the length of the hostname, or < -4 when it is invalid.
- */
-static int
-http_host_name(char *buffer, size_t hostname_len) {
-    size_t first_colon = hostname_len;
-    size_t last_colon = hostname_len;
-
-    for (size_t i = 0; i < hostname_len; i++) {
-        if (buffer[i] == ':') {
-            if (first_colon == hostname_len)
-                first_colon = i;
-            last_colon = i;
-        }
-    }
-
-    if (last_colon != hostname_len) {
-        int digits_only = 1;
-        size_t port_len = hostname_len - (last_colon + 1);
-
-        if (port_len == 0)
-            digits_only = 0;
-
-        for (size_t i = last_colon + 1; i < hostname_len; i++) {
-            if (!isdigit((unsigned char)buffer[i])) {
-                digits_only = 0;
-                break;
-            }
-        }
-
-        if (digits_only) {
-            if (last_colon > 0 && buffer[last_colon - 1] == ':') {
-                digits_only = 0;
-            } else if (buffer[0] != '[' && first_colon != last_colon) {
-                digits_only = 0;
-            }
-        }
-
-        if (digits_only) {
-            hostname_len = last_colon;
-            buffer[hostname_len] = '\0';
-        }
-    }
-
-    if (!sanitize_hostname(buffer, &hostname_len, SERVER_NAME_LEN - 1))
-        return -5;
-
-    if (hostname_len > 0 && buffer[0] != '[' && strchr(buffer, ':') != NULL)
-        return -5;
-
-    return (int)hostname_len;
+    return (int)authority_len;
 }
 
 /* A character of a token, as RFC 9110 5.6.2 defines it */
@@ -358,7 +300,7 @@ get_header(const char *header, size_t header_len, const char *data, size_t data_
                     isblank((unsigned char)data[value_start + value_len - 1]))
                 value_len--;
 
-            if (value_len == 0 || value_len >= SERVER_NAME_LEN) {
+            if (value_len == 0 || value_len > HOSTNAME_MAX_LEN) {
                 free(found_value);
                 return -5;
             }
