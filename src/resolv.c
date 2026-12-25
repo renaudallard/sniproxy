@@ -2362,8 +2362,11 @@ resolver_child_submit_query(uint32_t id, int mode,
     if (query->resolv_mode != RESOLV_MODE_IPV4_ONLY)
         query->pending_v6 = 1;
 
+    /* No sorting by reachability, which makes a socket for each address
+     * and whose result is not used */
     if (query->pending_v4) {
         struct ares_addrinfo_hints hints = {
+            .ai_flags = ARES_AI_NOSORT,
             .ai_family = AF_INET,
             .ai_socktype = SOCK_STREAM,
             .ai_protocol = IPPROTO_TCP,
@@ -2374,6 +2377,7 @@ resolver_child_submit_query(uint32_t id, int mode,
 
     if (query->pending_v6) {
         struct ares_addrinfo_hints hints = {
+            .ai_flags = ARES_AI_NOSORT,
             .ai_family = AF_INET6,
             .ai_socktype = SOCK_STREAM,
             .ai_protocol = IPPROTO_TCP,
