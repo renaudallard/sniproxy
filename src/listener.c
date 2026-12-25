@@ -841,6 +841,14 @@ valid_listener(const struct Listener *listener) {
         return 0;
     }
 
+    /* source client binds to the client's address */
+    if (listener->transparent_proxy &&
+            address_sa(listener->address)->sa_family == AF_UNIX) {
+        err("source client cannot be used on a unix socket listener, "
+                "whose clients have none");
+        return 0;
+    }
+
     return 1;
 }
 

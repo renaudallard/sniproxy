@@ -868,7 +868,8 @@ up to the administrator. For safety \fBsource client\fR
 cannot be combined with the proxy_protocol directive on the same
 listener: the PROXY header is untrusted, so letting it choose the
 transparent bind address would let a client spoof its source address
-toward the backend.
+toward the backend. Nor can it be used on a unix socket listener, whose
+clients have no address.
 
 An optional acl block restricts which clients may connect to a listener
 based on CIDR ranges. The directive takes a default policy of either
