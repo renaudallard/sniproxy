@@ -79,6 +79,7 @@ struct Config {
 };
 
 struct Config *init_config(const char *, struct ev_loop *, int);
+void config_apply_settings(struct Config *);
 void reload_config(struct Config *, struct ev_loop *);
 void free_config(struct Config *, struct ev_loop *);
 void config_set_allow_group_read(int);

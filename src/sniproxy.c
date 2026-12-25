@@ -64,7 +64,6 @@
 #include "util.h"
 #include "logger.h"
 #include "ipc_crypto.h"
-#include "http.h"
 #include "tls.h"
 #include "udp_connection.h"
 #include "seccomp_filter.h"
@@ -767,22 +766,10 @@ main(int argc, char **argv) {
 
     configured_fd_limit = set_limits(max_nofiles);
 
-    connections_set_per_ip_connection_rate(config->per_ip_connection_rate);
-    connections_set_per_ip_max_connections(config->per_ip_max_connections);
-    connections_set_per_ip_ipv6_prefix(config->per_ip_ipv6_prefix);
+    config_apply_settings(config);
     connections_set_global_limit(effective_max_connections(config));
-
-    connections_set_dns_query_per_client_limit(config->resolver.max_queries_per_client);
-    connections_set_dns_query_limit(config->resolver.max_concurrent_queries);
-    connections_set_buffer_limits(config->client_buffer_limit,
-            config->server_buffer_limit);
-    connections_set_backend_acl(config->backend_acl_mode,
-            &config->backend_acl_rules);
-    connections_set_tcp_fastopen(config->tcp_fastopen);
     listeners_set_tcp_fastopen(config->tcp_fastopen);
     listeners_set_socket_owner(run_uid);
-    http_set_max_headers(config->http_max_headers);
-    connections_set_idle_timeout(config->idle_timeout);
 
     init_listeners(&config->listeners, &config->tables, loop);
 

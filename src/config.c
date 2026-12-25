@@ -846,6 +846,26 @@ free_config(struct Config *config, struct ev_loop *loop) {
     free(config);
 }
 
+/* Hand over the settings that concern neither a listener nor a helper
+ * process, at the start and at each reload. The backend_acl rules are moved
+ * out of config. */
+void
+config_apply_settings(struct Config *config) {
+    connections_set_per_ip_connection_rate(config->per_ip_connection_rate);
+    connections_set_per_ip_max_connections(config->per_ip_max_connections);
+    connections_set_per_ip_ipv6_prefix(config->per_ip_ipv6_prefix);
+    connections_set_dns_query_per_client_limit(
+            config->resolver.max_queries_per_client);
+    connections_set_dns_query_limit(config->resolver.max_concurrent_queries);
+    connections_set_buffer_limits(config->client_buffer_limit,
+            config->server_buffer_limit);
+    connections_set_backend_acl(config->backend_acl_mode,
+            &config->backend_acl_rules);
+    connections_set_tcp_fastopen(config->tcp_fastopen);
+    http_set_max_headers(config->http_max_headers);
+    connections_set_idle_timeout(config->idle_timeout);
+}
+
 void
 reload_config(struct Config *config, struct ev_loop *loop) {
     notice("reloading configuration from %s", config->filename);
@@ -943,39 +963,14 @@ reload_config(struct Config *config, struct ev_loop *loop) {
     listeners_reload(&config->listeners, &new_config->listeners,
             &config->tables, loop);
 
-    config->per_ip_connection_rate = new_config->per_ip_connection_rate;
-    connections_set_per_ip_connection_rate(config->per_ip_connection_rate);
+    config_apply_settings(new_config);
 
-    config->per_ip_max_connections = new_config->per_ip_max_connections;
-    connections_set_per_ip_max_connections(config->per_ip_max_connections);
-
-    config->per_ip_ipv6_prefix = new_config->per_ip_ipv6_prefix;
-    connections_set_per_ip_ipv6_prefix(config->per_ip_ipv6_prefix);
-
+    /* What the main process or the next reload reads again; the other
+     * settings are only read when they are applied */
     config->max_connections = new_config->max_connections;
-
     config->io_collect_interval = new_config->io_collect_interval;
     config->timeout_collect_interval = new_config->timeout_collect_interval;
-
-    config->resolver.max_queries_per_client = new_config->resolver.max_queries_per_client;
-    connections_set_dns_query_per_client_limit(config->resolver.max_queries_per_client);
-    config->resolver.max_concurrent_queries = new_config->resolver.max_concurrent_queries;
-    connections_set_dns_query_limit(config->resolver.max_concurrent_queries);
-    config->client_buffer_limit = new_config->client_buffer_limit;
-    config->server_buffer_limit = new_config->server_buffer_limit;
-    connections_set_buffer_limits(config->client_buffer_limit,
-            config->server_buffer_limit);
-    config->http_max_headers = new_config->http_max_headers;
-    http_set_max_headers(config->http_max_headers);
-    config->idle_timeout = new_config->idle_timeout;
-    connections_set_idle_timeout(config->idle_timeout);
-
-    config->backend_acl_mode = new_config->backend_acl_mode;
-    connections_set_backend_acl(config->backend_acl_mode,
-            &new_config->backend_acl_rules);
-
     config->tcp_fastopen = new_config->tcp_fastopen;
-    connections_set_tcp_fastopen(config->tcp_fastopen);
 
     free_config(new_config, loop);
 }
