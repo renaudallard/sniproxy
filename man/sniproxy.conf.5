@@ -1,15 +1,9 @@
-.TH SNIPROXY.CONF 5 "5 Nov 2026" "SNIProxy manual" "sniproxy"
-
+.TH SNIPROXY.CONF 5 "2026-11-05" "SNIProxy manual" "sniproxy"
 .SH NAME
-
 sniproxy.conf - sniproxy configuration file
-
 .SH SYNOPSIS
-
 /etc/sniproxy.conf
-
 .SH DESCRIPTION
-
 /etc/sniproxy.conf is the configuration file for sniproxy.
 Statements are separated by either a new line or semi-colon.
 A \&# starts a comment that runs to the end of the line wherever it
@@ -24,29 +18,21 @@ character, inside quotes as well, and is removed. A word may be up to
 keywords are case sensitive and must be spelled out in full; only the
 explicit aliases user (username), group (groupname), listen (listener)
 and proto (protocol) are recognized.
-
 .SS USERNAME
-
-.PP
 .nf
 username daemon
 .fi
 .PP
-
 Specify the user sniproxy will run as; the default is daemon.
 When sniproxy is launched as super user,
 it will drop permissions to this user, which must not have user ID 0\&.
 When it is launched as another user, that user must be the configured
 one, or sniproxy refuses to start.
-
 .SS GROUPNAME
-
-.PP
 .nf
 groupname _sniproxy
 .fi
 .PP
-
 Specify the group sniproxy will run as after dropping privileges; the
 default is the primary group of the user. When sniproxy is launched as
 super user, the group must not have group ID 0, like root or wheel, or
@@ -54,15 +40,11 @@ sniproxy refuses to start. Either
 the full \fBgroupname\fR directive or the short \fBgroup\fR form may be
 used. When sniproxy is launched without super user privileges, its group
 must be this one, or it refuses to start.
-
 .SS PIDFILE
-
-.PP
 .nf
 pidfile /var/run/sniproxy.pid
 .fi
 .PP
-
 Specify the path to the pid file, which must be absolute and contain no
 \&.\&. component\&. It is only used when sniproxy daemonizes, not with
 .BR -f :
@@ -79,15 +61,11 @@ write to, its group included, or that is reached through a symbolic
 link root does not own,
 as that user could make the path lead to another directory; the same
 goes for unix socket listeners.
-
 .SS MAX_CONNECTIONS
-
-.PP
 .nf
 max_connections 20000
 .fi
 .PP
-
 Limit the maximum number of simultaneously active TCP connections
 accepted across all listeners. Once this threshold is reached new
 connections are closed immediately until existing ones complete. DTLS
@@ -104,15 +82,11 @@ the descriptors, and at least 256 or half of a smaller limit, in
 reserve for listeners, DNS sockets, and internal bookkeeping, and
 allows one connection for every two of the others, as each connection
 holds a client and a backend socket.
-
 .SS PER_IP_CONNECTION_RATE
-
-.PP
 .nf
 per_ip_connection_rate 20
 .fi
 .PP
-
 Limit how many new TCP connections and UDP sessions a single source IP
 address may open per second. The value is interpreted as connections per
 second and is applied globally across all listeners (both TCP and DTLS)
@@ -133,15 +107,11 @@ client from a large IPv6 prefix can bring in five minutes: a new source
 then takes the place of the one seen least recently in its part of the
 table, which only gets a fresh allowance when it comes back, rather than
 being refused.
-
 .SS PER_IP_MAX_CONNECTIONS
-
-.PP
 .nf
 per_ip_max_connections 100
 .fi
 .PP
-
 Limit the maximum number of simultaneously active TCP connections and
 UDP sessions from a single source IP address. When an IP reaches the
 limit, new connections from that address are closed immediately until
@@ -152,19 +122,15 @@ first seen in a datagram may only take the first half of a hash chain
 of the table of counts, as in the rate limiter's, so that forged ones
 cannot leave a TCP client none.
 The default value of 0 disables the per-IP connection cap.
-
+.PP
 This is distinct from \fBper_ip_connection_rate\fR, which limits the rate
 of new connections per second. \fBper_ip_max_connections\fR limits how
 many connections may be open at the same time.
-
 .SS PER_IP_IPV6_PREFIX
-
-.PP
 .nf
 per_ip_ipv6_prefix 64
 .fi
 .PP
-
 Set the prefix length, in bits, used to group native IPv6 clients for the
 per-source limits. A single subscriber is typically routed a whole prefix
 (a /64 is the common allocation), so keying the per-IP limits on the full
@@ -173,21 +139,17 @@ them. All source addresses sharing the configured prefix are treated as
 one source. The value must be between 0 and 128; the default is 64. Set
 it to 128 to key on the exact address. This setting does not affect IPv4
 clients, which are always keyed on the full address.
-
+.PP
 The grouping applies to every limit keyed on the client address:
 \fBper_ip_connection_rate\fR, \fBper_ip_max_connections\fR,
 \fBmax_concurrent_queries_per_client\fR, and the client hash used by
 \fBbackend_affinity\fR. Clients that share a prefix therefore also share
 one DNS query budget and select the same backend.
-
 .SS CONNECTION_BUFFER_LIMIT
-
-.PP
 .nf
 connection_buffer_limit 4M
 .fi
 .PP
-
 Cap the amount of buffered data a single connection may hold on either
 side. The value applies to both the client and server buffers, accepts
 optional K, M, or G suffixes (powers of 1024), and must fall between
@@ -204,15 +166,11 @@ hold a request that is still being parsed, and past 64 KiB only within
 the same 64 MiB, and a request that does not fit is treated as one that
 cannot be parsed. Tighter caps protect the
 proxy from slow clients pinning RAM.
-
 .SS CLIENT_BUFFER_LIMIT
-
-.PP
 .nf
 client_buffer_limit 8M
 .fi
 .PP
-
 Override the client-side buffer cap independently using the same syntax
 and range as \fBconnection_buffer_limit\fR. The most recent directive for
 each side wins, so a configuration may set a shared limit and then
@@ -220,29 +178,21 @@ override only one direction. On a tls listener, a ClientHello larger
 than the client buffer is refused, even with a fallback, since its
 version could not be checked against the \fB\-T\fR minimum; one can
 need up to about 129 KiB of it.
-
 .SS SERVER_BUFFER_LIMIT
-
-.PP
 .nf
 server_buffer_limit 8M
 .fi
 .PP
-
 Override the server-side buffer cap independently. This is useful for
 backends that return large responses relative to request size. Limits are
 applied to new connections immediately and propagated to existing
 connections during a configuration reload, though a buffer that has
 already grown past a lowered limit keeps its size.
-
 .SS HTTP_MAX_HEADERS
-
-.PP
 .nf
 http_max_headers 200
 .fi
 .PP
-
 Limit how many HTTP/1 headers are accepted per request. The default is
 100. Setting this value prevents CPU exhaustion attacks that send
 requests with an excessive number of headers. Values must be between
@@ -254,15 +204,11 @@ cleartext HTTP/2 client that waits for the server's SETTINGS before its
 first request, as most gRPC clients do, cannot be routed: sniproxy sends
 none, and closes the connection after 5 seconds. Over TLS such clients
 work, through a tls listener.
-
 .SS IDLE_TIMEOUT
-
-.PP
 .nf
 idle_timeout 3600
 .fi
 .PP
-
 Close a TCP connection after this many seconds without data moving in
 either direction. The default is 60. Values are whole seconds from 0 to
 86400, and 0 disables the timeout, so that a connection stays open until
@@ -280,10 +226,7 @@ connection closes once the client has it or after one more period. A reload
 applies the new value to connections accepted after it. DTLS sessions
 are not affected; they end after 30 seconds without a datagram from
 their client.
-
 .SS BACKEND_ACL
-
-.PP
 .nf
 backend_acl deny_except {
     10.0.0.0/8
@@ -292,14 +235,13 @@ backend_acl deny_except {
 }
 .fi
 .PP
-
 Restrict which backend addresses sniproxy is allowed to connect to:
 addresses resolved from hostnames as well as literal table addresses and
 the fallback. The directive takes a policy of \fBallow_except\fR
 (allow all backends except those listed), which is the default when the
 policy is left out, or \fBdeny_except\fR (deny all backends except the
 listed ranges). When the block is omitted all addresses are permitted.
-
+.PP
 This prevents abuse of sniproxy as an open proxy: the example above only
 lets it reach the private ranges, which include the proxy host itself
 when its address is in one of them, so that a wildcard backend still
@@ -328,15 +270,11 @@ IPv4 range it stands for.
 Connections denied by the backend ACL are logged and closed at once, after
 the error for a backend that is not available; DTLS sessions are dropped.
 The backend ACL is reloaded on SIGHUP.
-
 .SS TCP_FASTOPEN
-
-.PP
 .nf
 tcp_fastopen on
 .fi
 .PP
-
 Enable TCP Fast Open on listener sockets (server side) and backend
 connect sockets (client side). When enabled, clients that support TFO
 can establish connections with reduced latency, and sniproxy can connect
@@ -347,21 +285,14 @@ built without TFO support (such as OpenBSD), enabling this directive is
 a configuration error and sniproxy refuses to start; when the platform
 supports TFO at build time but the running kernel does not, the option
 is ignored with an informational log message.
-
 .SS MAINLOOP
-
-.PP
 .nf
 io_collect_interval 0
 timeout_collect_interval 0.005
 .fi
 .PP
-
 Tune how libev batches readiness notifications. \fBio_collect_interval\fR makes the main loop sleep up to the specified number of seconds before each poll, so that more sockets are ready when the kernel is queried. Every read then waits for that sleep, which the kernel rounds up to its clock tick: on a system running at 100 Hz, such as OpenBSD, any non-zero value costs 10 to 20 milliseconds per wakeup, several times per connection. \fBtimeout_collect_interval\fR lets timers due within the specified number of seconds fire together; it does not delay I/O. The defaults are the values shown above. Set either value to 0 to disable batching. Larger values than 0.1 for \fBio_collect_interval\fR and 0.5 for \fBtimeout_collect_interval\fR are lowered to those with a warning.
-
 .SS ERROR_LOG
-
-.PP
 .nf
 error_log {
     syslog daemon
@@ -369,7 +300,6 @@ error_log {
 }
 .fi
 .PP
-
 Specify how error messages should be handled. Messages can be either
 logged to syslog using the syslog directive, which sends logs to a
 given syslog facility: auth, cron, daemon, ftp, local0 to local7, mail,
@@ -403,16 +333,16 @@ messages should be logged. Accepted priorities are the standard
 syslog priorities, in increasing verbosity: emergency, alert,
 critical, error, warning, notice, info, and debug. The default is
 notice.
-
+.PP
 Without an \fBerror_log\fR block messages go to standard error at
 debug priority, which a daemonized sniproxy has redirected to
 /dev/null. When it is a pipe or a terminal that takes no more, the messages
 are dropped and counted.
-
+.PP
 Only one \fBerror_log\fR block may be given; a second one is a
 configuration error, as is a second \fBfilename\fR, \fBsyslog\fR or
 \fBpriority\fR in a log block.
-
+.PP
 The binder and resolver helper processes cannot write to a log file,
 which the main process owns, and a syslog daemon that stops reading would
 hold them up. They hand their own messages, for example
@@ -424,37 +354,30 @@ hands over; those they log before their channel to the main
 process is set up, or cannot hand over, go to syslog, with the daemon
 facility when the error log is a file. With the default stderr log the
 helpers share the standard error of the main process.
-
 .SS ACCESS_LOG
-
-.PP
 .nf
 access_log {
     filename /var/log/sniproxy/access.log
 }
 .fi
 .PP
-
 Specify how connections should be logged, and this may be overridden in
 a specific listener. Connections are logged after both the client and
 server sockets have been closed. The syslog and priority directive may
 be used here as in error_log. Each entry is logged at notice priority,
 so a priority of warning or stricter turns the access log off. DTLS
 sessions are not written to the access log.
-
+.PP
 Inside a listener the file may also be given on one line, as
 \fBaccess_log /var/log/sniproxy/access.log\fR.
-
+.PP
 Each line ends with the seconds from accepting the connection to closing
 it.
-
+.PP
 Only one global \fBaccess_log\fR block may be given; a second one is a
 configuration error. This does not affect the per-listener
 \fBaccess_log\fR, which overrides the global one.
-
 .SS RESOLVER
-
-.PP
 .nf
 resolver {
     nameserver 127.0.0.1
@@ -463,12 +386,11 @@ resolver {
 }
 .fi
 .PP
-
 Specify how DNS queries should be resolved, which is only required if
 using hostnames as addresses in the configuration or using wildcard
 backends. If not specified, the name servers from \fBresolv.conf\fR(5)
 are used in the default mode described below.
-
+.PP
 Multiple \fBnameserver\fR directives may be supplied. Optional
 \fBsearch\fR directives replace the search domains of
 \fBresolv.conf\fR(5), and are used the way the system resolver uses
@@ -479,7 +401,7 @@ tried with the search domains first. They only apply to the hostnames
 of the configuration: a name a client asks a \fB*\fR table entry for
 is looked up as it is, so that it cannot reach a host of a search
 domain by a short name.
-
+.PP
 A plain \fBnameserver\fR must be an IP address. Nameservers may also
 point at DNS-over-TLS upstreams using the
 \fBdot://ADDRESS[/SNI[/tls1.2|tls1.3]]\fR form, where ADDRESS may carry
@@ -492,7 +414,7 @@ then needed even for a hostname, to require TLS 1.3 on builds that
 support it: \fBdot://dns.example/tls1.3\fR would take tls1.3 as the TLS
 hostname. On OpenSSL without TLS 1.3, \fI/tls1.3\fR is ignored with a warning and
 TLS 1.2 is enforced.
-
+.PP
 When ADDRESS is a hostname it is resolved once at resolver startup, after
 the resolver process has entered its sandbox, through the cleartext
 servers in \fBresolv.conf\fR(5), over TCP, which those servers must
@@ -506,7 +428,7 @@ doubles each time, from one second up to 30, until one keeps running.
 Up to four of the
 addresses it finds are used, those the host can reach first, and queries
 move on to the next one when a server does not answer.
-
+.PP
 Each DNS-over-TLS lookup not answered from the c-ares cache, which is
 off unless \fBcache_ttl\fR turns it on, opens a new
 connection, with its TCP and TLS handshakes, and closes it once answered;
@@ -515,13 +437,13 @@ Connections are not kept open between lookups, as some servers drop such
 a connection with a query on it still unanswered. A connection on which
 nothing comes back for 5 seconds is closed, and its lookups are sent again
 on a new one.
-
+.PP
 The certificate of a DNS-over-TLS server is checked against the
 certificate authorities the system trusts, or with OpenSSL against those
 \fBSSL_CERT_FILE\fR and \fBSSL_CERT_DIR\fR name in the environment
 sniproxy is started with. Setting one of them leaves the other's default
 in place.
-
+.PP
 All configured nameservers form a single failover pool. One
 \fBdot://\fR hostname that cannot be looked up stops every lookup all the
 same, also those another server could answer, so give addresses when
@@ -530,41 +452,41 @@ nameserver alongside a \fBdot://\fR one therefore allows queries to fall back
 to unauthenticated DNS if the TLS handshake fails; a warning is logged for
 such a configuration. List only \fBdot://\fR entries to require
 DNS-over-TLS.
-
+.PP
 Only one \fBresolver\fR block may be given; a second one is a
 configuration error.
-
+.PP
 Without a \fBmode\fR, or with \fBmode default\fR, A and AAAA records
 are queried at the same time and the first family that answers with an
 address this host has a route to is used. Four other modes are supported:
-
+.PP
 ipv4_only: query for A records only.
-
+.PP
 ipv6_only: query for AAAA records only.
-
+.PP
 ipv4_first: query for both A and AAAA records, answer as soon as A
 records arrive, and use AAAA records only when there is no A record or
 no route to its address.
-
+.PP
 ipv6_first: query for both A and AAAA records, answer as soon as AAAA
 records arrive, and use A records only when there is no AAAA record or
 no route to its address.
-
+.PP
 A query is sent up to five times to each server, waiting at most 2 seconds
 for the first answer and 3 for the later ones, or up to three times,
 waiting 2, 4 and 8 seconds, when built with c-ares older than 1.22. The
 \fBtimeout\fR and \fBattempts\fR options of \fBresolv.conf\fR(5) are
 not used.
-
+.PP
 CNAME records are followed. When several records of the chosen family
 are returned, one of them is picked at random, or by the client address
 with \fBbackend_affinity\fR.
-
+.PP
 The optional \fBmax_concurrent_queries\fR directive limits how many DNS lookups
 may be in flight at once (default 512); it must be at least 1. Lower values cap resolver resource
 usage, while higher values increase throughput for configurations that rely on
 wildcard or hostname targets.
-
+.PP
 The optional \fBmax_concurrent_queries_per_client\fR directive limits how many
 DNS lookups a single source IP may have in flight at once (default 16). Set to
 0 to disable the per-client guard. A lookup counts against both limits until
@@ -580,7 +502,7 @@ half of \fBmax_concurrent_queries\fR, which TCP connections then always
 have left: forged datagrams can hold back DTLS sessions, but not the
 lookups of TCP connections. With \fBmax_concurrent_queries\fR at 1 the
 one lookup is shared.
-
+.PP
 Set \fBdnssec_validation\fR to one of 'off', 'relaxed', or 'strict'. The
 default is relaxed, which turns on EDNS0 in c-ares; 'off' leaves c-ares at
 its defaults, which from c-ares 1.22 on include EDNS0 unless
@@ -591,7 +513,7 @@ configuration is read. The values no, false, disable and disabled mean
 off; allow_insecure, permissive, fail_open and fail-open mean relaxed;
 and require, enforce, on, yes and true act like strict. For DNSSEC protection, point sniproxy at a
 validating resolver.
-
+.PP
 It is strongly recommended to use a local name server. With c-ares
 older than 1.20 a single socket is reused for all DNS queries and thus
 the UDP port number is predictable, leaving the query only protected
@@ -599,7 +521,7 @@ from spoofed replies by the 16 bit query ID; later versions get a
 socket, and so a port, for each query. Unless \fBcache_ttl\fR is set,
 every lookup reaches the name server, and a local caching resolver
 improves performance.
-
+.PP
 The optional \fBcache_ttl\fR directive sets how many seconds, from 0 to
 86400, c-ares may keep an answer in its cache, never longer than the
 answer's TTL. The default, 0, turns the cache off. The cache has no limit
@@ -608,10 +530,7 @@ sends stays in the memory of the resolver process for up to that many
 seconds, negative answers too, so a large value lets clients grow it.
 It needs c-ares 1.23.0 or later, and with an older one a warning is
 logged and nothing is cached. sniproxy adds no DNS cache of its own.
-
 .SS LISTENER
-
-.PP
 .nf
 listener 192.0.2.10:80 {
     protocol http
@@ -640,7 +559,6 @@ listener 0.0.0.0 4443 {
 }
 .fi
 .PP
-
 Define a listening address to accept new connections from clients on.
 A configuration must define at least one listener: one without is
 refused, by \fB\-t\fR, at startup and on reload\&.
@@ -681,7 +599,7 @@ next start as long as no other process is accepting connections on it.
 A stale file the configured user cannot remove, as one a reload leaves
 behind in a directory only root can write, keeps the listener from
 being added back by a later reload until sniproxy is restarted.
-
+.PP
 Protocol defines how the client request should be parsed to obtain the
 requested hostname. Five protocols are supported: tls, the default,
 http, xmpp, minecraft, and dtls. Their default ports are 443 for tls
@@ -728,7 +646,7 @@ datagrams cannot keep new clients out; otherwise the new datagram is
 dropped. A flood of more than about 16000 new first datagrams a second
 still can, as a session then waits less than the second DTLS clients
 take to send their next datagram.
-
+.PP
 Reuseport directive controls if the port is opened in SO_REUSEPORT mode,
 which allows one to run several sniproxy instances on the same
 ip:port pair. On Linux 3.9 and later the kernel spreads incoming
@@ -742,7 +660,7 @@ same user. On a dtls listener an instance that starts or stops moves
 datagrams of live sessions to instances that do not know them, and those
 clients have to handshake again. A unix socket listener cannot use it: a socket path is bound
 once, and Linux refuses the option on unix sockets.
-
+.PP
 The ipv6_v6only directive controls whether listening on the IPv6 any
 address '::' will accept connections to any IPv4 address as well as an
 IPv6 address: yes accepts IPv6 only, no accepts both, and without the
@@ -759,12 +677,12 @@ such as '::' accepting IPv4 next to 0.0.0.0, or 0.0.0.0 next to
 127.0.0.1, unless both use reuseport; set ipv6_v6only yes on the '::'
 one. An IPv4-mapped listener address, such as [::ffff:192.0.2.1], is taken
 as the IPv4 one it stands for.
-
+.PP
 Table specifies the name of the table used to look up which server
 to forward the connection to based on the hostname extracted from
 the initial client request. If no table directive is specified the
 default, unnamed, table will be used.
-
+.PP
 The fallback directive specifies a server to be used if the client
 request cannot be parsed, no table entry matches the hostname, or the
 hostname is an IP literal or all digits in its last label where the
@@ -802,7 +720,7 @@ prepend an HAProxy PROXY protocol v1 (text) header whenever the fallback
 path is taken, allowing the backend to recover the original client IP
 and port. Use \fBproxy_protocol_v2\fR instead to send the binary v2
 format.
-
+.PP
 The directive \fBbad_requests log\fR, the only form accepted, adds a
 debug level line giving the size and the parser result of each request
 that cannot be parsed. The request contents are not logged. The line is
@@ -816,7 +734,7 @@ datagram that drops its session, are only logged at debug level, with
 the notice "UDP: no backend" when no fallback takes the session, and a
 session whose ClientHello attempts a renegotiation as a notice. Each kind of
 message a DTLS session can cause is logged at most once a second.
-
+.PP
 The directive \fBproxy_protocol yes\fR enables acceptance of incoming
 HAProxy PROXY protocol headers (both v1 text and v2 binary formats are
 auto-detected); like the other boolean directives it takes yes, true or
@@ -849,12 +767,12 @@ sent it, header included, so the fallback server must not accept PROXY
 headers from sniproxy unless the \fBfallback\fR has a
 \fBproxy_protocol\fR or \fBproxy_protocol_v2\fR option, whose header
 then comes first.
-
+.PP
 DTLS sessions neither read nor send PROXY headers: on a dtls listener
 \fBproxy_protocol\fR and a \fBproxy_protocol\fR option on the fallback
 are configuration errors, and the option on the entries of its table is
 ignored with a warning, since the table may also serve TCP listeners.
-
+.PP
 The source directive allows specifying an address to bind to before
 connecting to the backend server. In most cases it is better to omit
 this option and allow the operating system to select the outgoing
@@ -889,19 +807,19 @@ listener: the PROXY header is untrusted, so letting it choose the
 transparent bind address would let a client spoof its source address
 toward the backend. Nor can it be used on a unix socket listener, whose
 clients have no address.
-
+.PP
 An optional acl block restricts which clients may connect to a listener
 based on CIDR ranges. The directive takes a default policy of either
 allow_except (the default, accept every client except those listed) or
 deny_except (deny every client except the listed ranges):
-
+.PP
 .nf
     acl deny_except {
         10.0.0.0/8
         2001:db8::/32
     }
 .fi
-
+.PP
 When an acl block is omitted every client is accepted, and a listener
 may have only one. Multiple statements may be provided in a block, each
 a range with its prefix length, optionally preceded by the keyword
@@ -920,12 +838,9 @@ ingress filtering on the network instead of relying on the acl alone.
 A unix socket listener cannot have an acl, since its clients have no
 address to match: the permissions of the directory holding the socket
 decide who may connect to it.
-
-The access log configuration may be overridden on each listener.
-
-.SS TABLE
-
 .PP
+The access log configuration may be overridden on each listener.
+.SS TABLE
 .nf
 table http_hosts {
     example.com 192.0.2.101
@@ -934,7 +849,6 @@ table http_hosts {
 }
 .fi
 .PP
-
 Tables define how to map each hostname to a backend server. Each
 request's hostname is matched against entries in the table in order
 until a match is found and that server is used. Matches are bounded by
@@ -996,7 +910,7 @@ the host itself. Table names must be unique; defining the same
 table name (or the unnamed default table) twice is a configuration
 error, as are a table without entries and a listener naming a table
 that is not defined.
-
+.PP
 Table entries that contain no regex metacharacters (\fB\e * + ? [ ] ( ) { }
 ^ $ |\fR) are literal hostnames. They match only that hostname:
 \fBexample.com\fR matches "example.com", not "sub.example.com". A
@@ -1008,10 +922,10 @@ than 63 characters, or starts or ends with a hyphen or an underscore. A
 literal entry for such a name never matches, which is logged as a warning
 when the configuration is loaded. Entries that contain any regex
 metacharacter are compiled as they are, giving full PCRE2 regex control.
-
+.PP
 Patterns are matched case insensitively, since hostnames are, against
 the hostname without its trailing dot.
-
+.PP
 The configuration parser consumes a single backslash as an escape
 character, so a backslash intended for the regex must be doubled. Write
 \fB.*\e\e.example\e\e.com$\fR to match a literal dot: the singly escaped
@@ -1019,24 +933,24 @@ character, so a backslash intended for the regex must be doubled. Write
 every dot matches any character and the pattern therefore also matches
 hostnames such as "evilexample.com", a different domain. Literal hostnames need no
 backslashes at all.
-
+.PP
 Since { and } end a word, a pattern using them must be quoted or have
 its braces escaped, with its other backslashes still doubled:
 \fB"^[a-z]{3}\e\e.example\e\e.com$"\fR or
 \fB^[a-z]\e{3\e}\e\e.example\e\e.com$\fR.
-
+.PP
 An IPv6 address in an HTTP Host header keeps its brackets in the
 hostname looked up, as in "[2001:db8::1]". An entry naming the address
 without them never matches it, and one with bare brackets is a
 character class that matches almost any hostname: escape the brackets,
 as in \fB^\e\e[2001:db8::1\e\e]$\fR.
-
+.PP
 The optional proxy_protocol option will prepend a HAProxy PROXY v1 (text)
 protocol header to the proxied connection, allowing supporting
 webservers to obtain the source and destination IP and port of the
 original incoming TCP connection. Use proxy_protocol_v2 instead to send
 the binary v2 format.
-
+.PP
 The \fBbackend_affinity\fR directive, given inside a \fBtable\fR
 block as \fBbackend_affinity yes\fR (or true or on; no, false or off
 turn it off), enables consistent backend selection for that table based
@@ -1050,12 +964,8 @@ answer is used, which can differ from one lookup to the next. The hash is seeded
 so the mapping changes on restart and differs between instances sharing
 a port with reuseport. DTLS sessions do not use it. The default is off:
 each connection then gets one of the records picked at random.
-
-
 .SH CAVEATS
-
 .SS HTTP/2 CONNECTION COALESCING
-
 HTTP/2 clients may reuse an existing TLS connection for a different hostname
 when both names resolve to the same IP and the server certificate covers both
 (e.g.\& a wildcard certificate).
@@ -1066,10 +976,9 @@ requests for several hostnames over a single TCP connection.
 Because sniproxy routes once per connection based on the SNI in the TLS
 ClientHello and cannot inspect encrypted HTTP/2 frames, those extra
 hostnames are silently delivered to the wrong backend.
-
+.PP
 Symptoms include 404 errors, CORS failures, or content served from the
 wrong origin.
-
 .PP
 Workarounds:
 .IP \(bu 2
@@ -1081,9 +990,7 @@ Disable HTTP/2 on the backend by removing \fBh2\fR from ALPN negotiation.
 .IP \(bu 2
 Configure backends to return HTTP 421 (Misdirected Request) for hostnames
 they do not serve (RFC\ 9110).
-
 .SS ROUTING IS PER CONNECTION
-
 sniproxy routes a connection on the hostname of its first request and
 then passes the rest on untouched.
 Later requests on the same connection, whether HTTP/1 keep-alive or
@@ -1093,7 +1000,5 @@ them at all.
 A table therefore limits which backends a client reaches, not which
 virtual hosts of a backend: a backend that also serves hosts the table
 does not route must refuse them itself.
-
 .SH "SEE ALSO"
-.PP
 \fBsniproxy\fR(8)

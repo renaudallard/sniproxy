@@ -1,16 +1,10 @@
-.TH SNIPROXY 8 "5 Nov 2026" "SNIProxy manual" "sniproxy"
-
+.TH SNIPROXY 8 "2026-11-05" "SNIProxy manual" "sniproxy"
 .SH NAME
-
 SNIProxy \- transparent session based TLS, HTTP, DTLS, XMPP, and Minecraft proxy
-
 .SH SYNOPSIS
-
 \fBsniproxy\fR [ -\fBc\fR \fIconfig\fR ] [ -\fBf\fR ] [ -\fBg\fR ] [ -\fBi\fR ] [ -\fBt\fR ]
 [ -\fBn\fR \fIfile-descriptor-limit\fR ] [ -\fBV\fR ] [ -\fBT\fR \fImin-tls-version\fR ] [ -\fBd\fR ]
-
 .SH DESCRIPTION
-
 Proxies incoming HTTP, TLS, DTLS, XMPP, and Minecraft Java Edition
 connections, including HTTP/2 requests, based on the hostname contained in
 the initial request. For TCP protocols (TLS, HTTP, XMPP, Minecraft) the
@@ -21,7 +15,7 @@ send SNI, such as CoAP. This enables HTTPS name-based virtual hosting
 to separate backend servers without installing the private key on the proxy
 machine\&. By default TLS 1.2 (and newer) client hellos are
 accepted\&.
-
+.PP
 For security reasons the configuration file must be owned by root or by
 the user reading it, which means root when sniproxy is started as root
 and, for a reload after the privilege drop, root or the configured user.
@@ -35,9 +29,7 @@ the log files that a start as root hands over to the configured user\&.
 sniproxy verifies the owner and the permissions after
 opening the file and aborts startup if they are not so; a
 reload with such a file is refused and keeps the running configuration\&.
-
 .SH OPTIONS
-
 .TP
 -c \fIconfig\fR
 Specify configuration file to use. The default is
@@ -46,14 +38,12 @@ path such as /dev/stdin or /dev/fd/63, as \fB<(...)\fR in a shell gives,
 but not a named pipe\&. A pipe is read once: a reload finds it empty
 and keeps the running configuration, as for any file that defines no
 listener\&.
-
 .TP
 -f
 Do not daemonize, and run in foreground\&. The
 .B pidfile
 directive is then ignored: no pidfile is checked, written or
 removed\&.
-
 .TP
 -g
 Allow group-read (0640) permissions on the configuration file\&.
@@ -62,7 +52,6 @@ to at most 0640 so the unprivileged process can re-read the config on
 SIGHUP reload\&. The config file should be owned by root with its group set to
 the sniproxy user group (e\&.g\&. root:_sniproxy)\&. A security warning is
 logged at startup when this flag is used\&.
-
 .TP
 -i
 Accept a configuration file that no one may write, as on an immutable
@@ -70,7 +59,6 @@ store such as the Nix store, whatever its read and execute permissions\&.
 Its mode must have no write bit, owner's included, so 0444 or 0555 is
 accepted while 0644 is not\&. A file that does not meet this rule is
 checked as without this flag\&. The owner check is unchanged\&.
-
 .TP
 -t
 Test configuration and exit\&. Parses the configuration file and reports
@@ -80,7 +68,6 @@ when not run as root, they must be the ones it runs as, since it cannot
 switch to others\&. The log files it names
 are opened as they would be at startup, so missing ones are created,
 and when run as root they are handed to that user, as a start would\&.
-
 .TP
 -n \fIfile-descriptor-limit\fR
 Set both the soft and the hard file descriptor limit to this value
@@ -96,11 +83,9 @@ in
 is then derived from the limit in force\&. The log files are opened before
 this limit is set, so a configuration with very many of them also needs a
 high enough soft limit at the start\&.
-
 .TP
 -V
 Print the version of SNIProxy and exit\&.
-
 .TP
 -T \fImin-tls-version\fR
 Set the minimum TLS ClientHello version that will be accepted\&. The
@@ -118,7 +103,6 @@ as an alert, or a ClientHello larger than the client buffer\&. One found
 invalid after its version was checked, as at its 65th extension, goes
 to the fallback, when there is one\&. The default is 1.2\&. It applies to TLS listeners only, not
 to DTLS\&.
-
 .TP
 -d
 Enable verbose resolver debug logging to aid DNS troubleshooting\&. The
@@ -127,14 +111,12 @@ to warning or stricter drops them\&. When the error log is a file, the
 resolver process hands them to the main process, which writes them there,
 see the ERROR_LOG section of
 \fBsniproxy.conf\fR(5)\&.
-
 .SH SIGNALS
 Signals are handled by the main process\&. The logger, binder and
 resolver helper processes ignore SIGHUP and SIGUSR1, so signalling every
 sniproxy process, as
 .B pkill -HUP sniproxy
 does, is safe\&.
-
 .TP
 .B SIGHUP
 Reopen log files and reload the configuration file\&. Connections
@@ -171,7 +153,6 @@ left a request unanswered for 30 seconds, as the binder that replaces
 it runs without that privilege, and one that needs the binder once it
 knows 4096 listener addresses, counting those reloads have added since
 startup, which the reload logs\&.
-
 .TP
 .B SIGUSR1
 Dump all active TCP connections and UDP sessions to a new
@@ -199,13 +180,11 @@ is private to the service, so the logged
 .I /tmp/sniproxy-<uid>
 path is found on the host under
 .IR /tmp/systemd-private-*-sniproxy.service-*/tmp \&.
-
 .TP
 .B SIGINT\fR, \fBSIGTERM
 Shut down: every connection and UDP session is closed at once without
 draining, the helper processes are stopped and the pidfile is
 removed, when the user sniproxy runs as may write to its directory\&.
-
 .SH SANDBOXING
 On OpenBSD,
 \fBsniproxy\fR
@@ -267,7 +246,6 @@ Its processes are also made non-dumpable, so that another process of
 the same user cannot reach their memory through
 .IR /proc ;
 they leave no core file\&.
-
 .SH FILES
 .TP
 .I /etc/sniproxy.conf
@@ -309,7 +287,6 @@ and
 .B SNIPROXY_OPTS
 (default
 .BR -g )\&.
-
 .SH "EXIT STATUS"
 \fBsniproxy\fR
 exits 0 on success, and >0 if an error occurs\&. Without
@@ -317,9 +294,7 @@ exits 0 on success, and >0 if an error occurs\&. Without
 it returns once the daemon has bound its listeners, dropped its
 privileges and written its pidfile, or has failed to, for which the
 reason is in the error log\&.
-
 .SH "SEE ALSO"
-.PP
 \fBsniproxy.conf\fR(5)\fR,
 \fBrc.subr\fR(8)\fR,
 \fBopenrc-run\fR(8)
