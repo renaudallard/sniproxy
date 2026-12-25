@@ -991,7 +991,12 @@ Table entries that contain no regex metacharacters (\fB\e * + ? [ ] ( ) { }
 ^ $ |\fR) are literal hostnames. They match only that hostname:
 \fBexample.com\fR matches "example.com", not "sub.example.com". A
 trailing dot is left out, \fBexample.com.\fR being the same entry, as
-it is stripped from the hostnames looked up. Entries that contain any regex
+it is stripped from the hostnames looked up. Requests are refused, or go
+to the fallback, when their hostname is not an IPv6 address in brackets
+and has anything but letters, digits, hyphens and underscores between its dots, or a label that is empty, longer
+than 63 characters, or starts or ends with a hyphen or an underscore. A
+literal entry for such a name never matches, which is logged as a warning
+when the configuration is loaded. Entries that contain any regex
 metacharacter are compiled as they are, giving full PCRE2 regex control.
 
 Patterns are matched case insensitively, since hostnames are, against

@@ -33,6 +33,7 @@
 #include <sys/queue.h>
 #include "backend.h"
 #include "address.h"
+#include "hostname_sanitize.h"
 #include "logger.h"
 
 #define BACKEND_REGEX_DEPTH_LIMIT 1000
@@ -54,6 +55,7 @@ static const char *backend_config_options(const struct Backend *);
 static uint32_t backend_regex_match_limit(size_t, size_t);
 static int pattern_has_regex_metachar(const char *);
 static int set_literal(struct Backend *);
+static int literal_can_match(const struct Backend *);
 static int compile_pattern(struct Backend *);
 
 static uint32_t
@@ -198,6 +200,20 @@ set_literal(struct Backend *backend) {
     return 1;
 }
 
+/* Whether a request can carry the name: the parsers refuse any that
+ * sanitize_hostname() does, such as .example.com or example.com:443 */
+static int
+literal_can_match(const struct Backend *backend) {
+    char name[256];
+    size_t len = backend->literal_len;
+
+    if (len >= sizeof(name))
+        return 0;
+    memcpy(name, backend->literal, len + 1);
+
+    return sanitize_hostname(name, &len, sizeof(name) - 1);
+}
+
 static int
 compile_pattern(struct Backend *backend) {
     int reerr;
@@ -253,6 +269,9 @@ init_backend(struct Backend *backend) {
                     backend->pattern);
             return 0;
         }
+        if (!literal_can_match(backend))
+            warn("\"%s\" is not a hostname a request can name: this table "
+                    "entry never matches", backend->pattern);
     } else if (!compile_pattern(backend)) {
         return 0;
     }

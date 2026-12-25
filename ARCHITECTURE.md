@@ -445,6 +445,7 @@ Abstraction for network addresses supporting both IP addresses and hostnames.
      bytes and anything but letters, digits, '-', '_' and '.', lowercases
      it and strips trailing dots
    - Validates hostname length and format, with labels of at most 63 bytes
+     that neither start nor end with '-' or '_'
    - Transitions to PARSED
 
 3. **Lookup**: Find backend for hostname

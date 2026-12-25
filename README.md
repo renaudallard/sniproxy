@@ -699,7 +699,8 @@ The proxy extracts the `to` attribute from the opening `<stream:stream>`
 element, whatever prefix the stream namespace is given, or none, and
 routes accordingly. The STARTTLS negotiation that follows is
 transparent. Hostnames are validated (alphanumeric, dot, hyphen,
-underscore, bracketed IPv6); control characters, path traversal and
+underscore, bracketed IPv6, no label that starts or ends with a hyphen or
+an underscore); control characters, path traversal and
 injection metacharacters are rejected. Maximum hostname length is 255
 bytes, maximum stream header size is 4096 bytes. Internationalized
 domains cannot be routed: XMPP clients send their labels in UTF-8 (RFC
