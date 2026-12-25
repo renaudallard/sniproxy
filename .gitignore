@@ -28,6 +28,8 @@ Makefile
 Makefile.in
 config.status
 config.log
+/configure.log
+/make.log
 INSTALL
 sniproxy-*.tar.gz
 tags
