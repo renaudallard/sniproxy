@@ -6,11 +6,7 @@
 #include <sys/socket.h>
 #include <arpa/inet.h>
 #include "ipc_crypto.h"
-#ifdef HAVE_CONFIG_H
-#include "config.h"
-#else
 #define PACKAGE_NAME "sniproxy"
-#endif
 
 struct Logger;
 
