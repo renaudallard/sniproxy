@@ -42,7 +42,7 @@ static void test_add_table(void);
 static void test_tables_reload(void);
 static int count_tables(const struct Table_head *);
 static void test_table_validation(void);
-static void test_literal_auto_anchor(void);
+static void test_literal_hostname(void);
 static void test_pattern_case_insensitive(void);
 static void test_first_match_wins(void);
 
@@ -55,7 +55,7 @@ int main(void) {
     test_invalid_regex_backend_removed();
     test_match_error_refused();
     test_table_validation();
-    test_literal_auto_anchor();
+    test_literal_hostname();
     test_pattern_case_insensitive();
     test_first_match_wins();
 }
@@ -349,13 +349,13 @@ test_match_error_refused(void) {
 }
 
 static void
-test_literal_auto_anchor(void) {
+test_literal_hostname(void) {
     struct Table *table = new_table();
     assert(table != NULL);
     table_ref_get(table);
-    accept_table_arg(table, "auto_anchor");
+    accept_table_arg(table, "literal");
 
-    /* Bare hostname: should be auto-anchored to ^example\.com$ */
+    /* Bare hostname: matches that name only */
     append_entry(table, "example.com", "192.0.2.10");
 
     /* Regex pattern (has metacharacters): left as-is */

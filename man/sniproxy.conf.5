@@ -988,15 +988,11 @@ error, as are a table without entries and a listener naming a table
 that is not defined.
 
 Table entries that contain no regex metacharacters (\fB\e * + ? [ ] ( ) { }
-^ $ |\fR) are treated as literal hostnames: dots are escaped and the
-pattern is anchored with \fB^\fR and \fB$\fR automatically. For example,
-\fBexample.com\fR is compiled as \fB^example\\.com$\fR and will only
-match the exact hostname "example.com", not "sub.example.com". A
-trailing dot is left out, \fBexample.com.\fR giving the same pattern, as
-it is stripped from the hostnames looked up. When
-auto-anchoring is applied a notice-level log message is emitted showing
-the original and rewritten pattern. Entries that contain any regex
-metacharacter are compiled as-is, giving full PCRE2 regex control.
+^ $ |\fR) are literal hostnames. They match only that hostname:
+\fBexample.com\fR matches "example.com", not "sub.example.com". A
+trailing dot is left out, \fBexample.com.\fR being the same entry, as
+it is stripped from the hostnames looked up. Entries that contain any regex
+metacharacter are compiled as they are, giving full PCRE2 regex control.
 
 Patterns are matched case insensitively, since hostnames are, against
 the hostname without its trailing dot.
@@ -1007,7 +1003,7 @@ character, so a backslash intended for the regex must be doubled. Write
 \fB.*\e.example\e.com$\fR reaches PCRE2 as \fB.*.example.com$\fR, where
 every dot matches any character and the pattern therefore also matches
 hostnames such as "evilexample.com", a different domain. Literal hostnames need no
-backslashes at all, since their dots are escaped automatically.
+backslashes at all.
 
 Since { and } end a word, a pattern using them must be quoted or have
 its braces escaped, with its other backslashes still doubled:

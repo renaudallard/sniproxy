@@ -53,7 +53,9 @@ struct Backend {
     enum proxy_protocol_mode use_proxy_header;
 
     /* Runtime fields */
-    pcre2_code *pattern_re;
+    char *literal;          /* a plain host name, compared as it is */
+    size_t literal_len;
+    pcre2_code *pattern_re; /* any other pattern */
     pcre2_match_data *pattern_match_data;
     STAILQ_ENTRY(Backend) entries;
 };

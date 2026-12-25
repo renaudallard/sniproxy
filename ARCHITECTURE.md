@@ -129,8 +129,8 @@ Tables contain routing rules that map hostnames to backend addresses.
 **Lookup behavior:**
 - Backends are evaluated in order
 - First matching pattern wins
-- Every pattern is a PCRE2 regular expression; literal hostnames are
-  anchored first so that they match exactly
+- Literal hostnames are compared as they are, other patterns are PCRE2
+  regular expressions
 - Regex match limits scale with hostname length to prevent ReDoS
 
 ### Backend
@@ -143,13 +143,15 @@ Backends represent destination servers with pattern-based routing rules.
 - `use_proxy_header`: Send a PROXY protocol v1 or v2 header to this backend
 
 **Runtime fields:**
-- `pattern_re`: Compiled PCRE2 regex; every pattern is compiled, case
-  insensitively, and JIT compiled when possible
+- `literal`, `literal_len`: A literal hostname in lower case and without
+  trailing dots, as the parsers give the names they look up
+- `pattern_re`: Any other pattern as a compiled PCRE2 regex, case
+  insensitive, and JIT compiled when possible
 - `pattern_match_data`: PCRE2 match data structure
 
 **Pattern matching:**
-- Literal hostnames (no metacharacter other than '.'): rewritten as an
-  anchored regex with the dots escaped, so they only match that hostname
+- Literal hostnames (no metacharacter other than '.'): compared byte by
+  byte, so they only match that hostname
 - Other patterns: compiled as they are, as unanchored PCRE2 regular
   expressions rather than glob wildcards
 - All patterns match case insensitively

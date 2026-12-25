@@ -53,7 +53,8 @@
 static const char *backend_config_options(const struct Backend *);
 static uint32_t backend_regex_match_limit(size_t, size_t);
 static int pattern_has_regex_metachar(const char *);
-static char *anchor_literal_pattern(const char *);
+static int set_literal(struct Backend *);
+static int compile_pattern(struct Backend *);
 
 static uint32_t
 backend_regex_match_limit(size_t name_len, size_t pattern_len) {
@@ -152,10 +153,9 @@ add_backend(struct Backend_head *backends, struct Backend *backend) {
 
 /*
  * Return non-zero if the pattern contains any PCRE2 metacharacter other
- * than the dot, which appears in every hostname.  When none of these
- * characters are present we treat the pattern as a literal hostname and
- * auto-anchor it so that "example.com" matches only "example.com", not
- * "sub.example.com".
+ * than the dot, which appears in every hostname. Without any of these
+ * characters the pattern is a literal hostname, so that "example.com"
+ * matches only "example.com", not "sub.example.com".
  */
 static int
 pattern_has_regex_metachar(const char *p) {
@@ -172,38 +172,69 @@ pattern_has_regex_metachar(const char *p) {
 }
 
 /*
- * Build "^<escaped>$" from a literal hostname: each '.' is escaped to
- * '\.', and trailing dots are left out, as the parsers strip them from
- * the names they look up. Caller must free the returned string. Returns
- * NULL on malloc failure.
+ * Keep a plain host name as the parsers give the names they look up, in
+ * lower case and without trailing dots, so that it can be compared byte
+ * by byte. Returns 0 on malloc failure.
  */
-static char *
-anchor_literal_pattern(const char *pattern) {
-    size_t len = strlen(pattern);
-    size_t dots = 0;
+static int
+set_literal(struct Backend *backend) {
+    size_t len = strlen(backend->pattern);
 
-    while (len > 1 && pattern[len - 1] == '.')
+    while (len > 1 && backend->pattern[len - 1] == '.')
         len--;
 
-    for (size_t i = 0; i < len; i++)
-        if (pattern[i] == '.')
-            dots++;
+    backend->literal = malloc(len + 1);
+    if (backend->literal == NULL)
+        return 0;
 
-    /* ^ + original chars + extra backslashes + $ + NUL */
-    char *buf = malloc(1 + len + dots + 1 + 1);
-    if (buf == NULL)
-        return NULL;
-
-    char *dst = buf;
-    *dst++ = '^';
     for (size_t i = 0; i < len; i++) {
-        if (pattern[i] == '.')
-            *dst++ = '\\';
-        *dst++ = pattern[i];
+        char c = backend->pattern[i];
+
+        backend->literal[i] = c >= 'A' && c <= 'Z' ? (char)(c + 'a' - 'A') : c;
     }
-    *dst++ = '$';
-    *dst = '\0';
-    return buf;
+    backend->literal[len] = '\0';
+    backend->literal_len = len;
+
+    return 1;
+}
+
+static int
+compile_pattern(struct Backend *backend) {
+    int reerr;
+    size_t reerroffset;
+
+    backend_regex_runtime_init();
+    if (backend_match_ctx == NULL) {
+        err("Failed to initialize regex match context");
+        return 0;
+    }
+
+    /* Hostnames are case insensitive, and the parsers lowercase them
+     * before lookup, so a pattern written with any uppercase letter
+     * would otherwise never match. */
+    backend->pattern_re =
+        pcre2_compile((const uint8_t *)backend->pattern, PCRE2_ZERO_TERMINATED,
+                PCRE2_CASELESS, &reerr, &reerroffset, NULL);
+    if (backend->pattern_re == NULL) {
+        err("Regex compilation of \"%s\" failed: %d, offset %zu",
+                backend->pattern, reerr, reerroffset);
+        return 0;
+    }
+
+    backend->pattern_match_data =
+        pcre2_match_data_create_from_pattern(backend->pattern_re, NULL);
+    if (backend->pattern_match_data == NULL) {
+        err("Failed to allocate regex match data for pattern \"%s\"",
+                backend->pattern);
+        pcre2_code_free(backend->pattern_re);
+        backend->pattern_re = NULL;
+        return 0;
+    }
+
+    /* JIT failure is non-fatal; pcre2_match falls back to interpreter */
+    pcre2_jit_compile(backend->pattern_re, PCRE2_JIT_COMPLETE);
+
+    return 1;
 }
 
 int
@@ -213,64 +244,24 @@ init_backend(struct Backend *backend) {
         return 0;
     }
 
-    /* Initialize global match context eagerly at config time */
-    backend_regex_runtime_init();
-    if (backend_match_ctx == NULL) {
-        err("Failed to initialize regex match context");
+    if (backend->literal != NULL || backend->pattern_re != NULL)
+        return 1;
+
+    if (!pattern_has_regex_metachar(backend->pattern)) {
+        if (!set_literal(backend)) {
+            err("Failed to copy hostname \"%s\": malloc failure",
+                    backend->pattern);
+            return 0;
+        }
+    } else if (!compile_pattern(backend)) {
         return 0;
     }
 
-    if (backend->pattern_re == NULL) {
-
-        int reerr;
-        size_t reerroffset;
-        char *anchored = NULL;
-        const char *compile_pat = backend->pattern;
-
-        if (!pattern_has_regex_metachar(backend->pattern)) {
-            anchored = anchor_literal_pattern(backend->pattern);
-            if (anchored == NULL) {
-                err("Failed to anchor literal pattern \"%s\": malloc failure",
-                        backend->pattern);
-                return 0;
-            }
-            compile_pat = anchored;
-            notice("Rewriting literal pattern \"%s\" as \"%s\"",
-                    backend->pattern, anchored);
-        }
-
-        /* Hostnames are case insensitive, and the parsers lowercase them
-         * before lookup, so a pattern written with any uppercase letter
-         * would otherwise never match. */
-        backend->pattern_re =
-            pcre2_compile((const uint8_t *)compile_pat, PCRE2_ZERO_TERMINATED,
-                    PCRE2_CASELESS, &reerr, &reerroffset, NULL);
-        free(anchored);
-        if (backend->pattern_re == NULL) {
-            err("Regex compilation of \"%s\" failed: %d, offset %zu",
-                    backend->pattern, reerr, reerroffset);
-            return 0;
-        }
-
-        backend->pattern_match_data =
-            pcre2_match_data_create_from_pattern(backend->pattern_re, NULL);
-        if (backend->pattern_match_data == NULL) {
-            err("Failed to allocate regex match data for pattern \"%s\"",
-                    backend->pattern);
-            pcre2_code_free(backend->pattern_re);
-            backend->pattern_re = NULL;
-            return 0;
-        }
-
-        pcre2_jit_compile(backend->pattern_re, PCRE2_JIT_COMPLETE);
-        /* JIT failure is non-fatal; pcre2_match falls back to interpreter */
-
-        char address[ADDRESS_BUFFER_SIZE];
-        debug("Parsed %s %s",
-                backend->pattern,
-                display_address(backend->address,
-                    address, sizeof(address)));
-    }
+    char address[ADDRESS_BUFFER_SIZE];
+    debug("Parsed %s %s",
+            backend->pattern,
+            display_address(backend->address,
+                address, sizeof(address)));
 
     return 1;
 }
@@ -305,20 +296,19 @@ lookup_backend(const struct Backend_head *head, const char *name,
         size_t name_len, int *match_error) {
     struct Backend *iter;
 
-    /* Match context should already be initialized by init_backend(),
-     * but check defensively in case lookup is called without init */
-    if (backend_match_ctx == NULL) {
-        backend_regex_runtime_init();
-        if (backend_match_ctx == NULL)
-            return NULL;
-    }
-
     if (name == NULL) {
         name = "";
         name_len = 0;
     }
 
     for (iter = STAILQ_FIRST(head); iter != NULL; iter = STAILQ_NEXT(iter, entries)) {
+        if (iter->literal != NULL) {
+            if (iter->literal_len == name_len &&
+                    memcmp(iter->literal, name, name_len) == 0)
+                return iter;
+            continue;
+        }
+
         if (iter->pattern_re == NULL)
             continue;
 
@@ -386,6 +376,7 @@ free_backend(struct Backend *backend) {
         return;
 
     free(backend->pattern);
+    free(backend->literal);
     free(backend->address);
     if (backend->pattern_match_data != NULL)
         pcre2_match_data_free(backend->pattern_match_data);
