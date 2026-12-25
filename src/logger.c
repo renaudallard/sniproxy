@@ -1750,6 +1750,9 @@ ensure_logger_process(void) {
         int child_fd = fd_child_setup(sockets[1]);
         if (child_fd < 0)
             _exit(EXIT_FAILURE);
+        /* The main process's syslog connection went with its descriptors,
+         * unknown to libc, which would use whatever takes its number */
+        closelog();
         if (fork_child_hook != NULL)
             fork_child_hook();
         if (logger_child_null_stdio) {
