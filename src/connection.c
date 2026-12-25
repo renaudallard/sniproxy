@@ -155,6 +155,8 @@ static int cache_client_local_addr(struct Connection *, int);
 static int client_reset(int);
 static void print_connection(FILE *, const struct Connection *);
 static void free_resolv_cb_data(void *);
+static void log_client_failed(const struct Connection *, int);
+static void warn_backend_failed(const struct Connection *, const char *);
 static void connection_idle_cb(struct ev_loop *, struct ev_timer *, int);
 static void connection_header_timeout_cb(struct ev_loop *, struct ev_timer *, int);
 static size_t connections_memory_usage_bytes(void);
@@ -974,8 +976,6 @@ static void
 connection_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
     struct Connection *con = (struct Connection *)w->data;
     int is_client = &con->client.watcher == w;
-    const char *socket_name =
-        is_client ? "client" : "server";
     struct Buffer *input_buffer =
         is_client ? con->client.buffer : con->server.buffer;
     struct Buffer *output_buffer =
@@ -1023,14 +1023,12 @@ connection_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
             reset_idle_timer(con, loop);
 
         if (bytes_received < 0 && !IS_TEMPORARY_SOCKERR(errno)) {
-            warn("recv(%s): %s, closing connection",
-                    socket_name,
-                    strerror(errno));
-
             if (is_client) {
+                log_client_failed(con, errno);
                 close_client_socket(con, loop);
                 client_open = 0;
             } else {
+                warn_backend_failed(con, strerror(errno));
                 server_failed(con, loop);
                 server_open = 0;
             }
@@ -1072,14 +1070,12 @@ connection_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
             reset_idle_timer(con, loop);
 
         if (bytes_transmitted < 0 && !IS_TEMPORARY_SOCKERR(errno)) {
-            warn("send(%s): %s, closing connection",
-                    socket_name,
-                    strerror(errno));
-
             if (is_client) {
+                log_client_failed(con, errno);
                 close_client_socket(con, loop);
                 client_open = 0;
             } else {
+                warn_backend_failed(con, strerror(errno));
                 read_server_rest(con, loop);
                 server_failed(con, loop);
                 server_open = 0;
@@ -2602,6 +2598,32 @@ data_moved_ago(int fd) {
 }
 #endif
 
+/* A client that resets its connection is nothing unusual */
+static void
+log_client_failed(const struct Connection *con, int error) {
+    char client[ADDRESS_BUFFER_SIZE];
+
+    (IS_PEER_GONE_SOCKERR(error) ? info : warn)("Client %s: %s, closing connection",
+            display_sockaddr(&con->client.addr, con->client.addr_len,
+                client, sizeof(client)),
+            strerror(error));
+}
+
+static void
+warn_backend_failed(const struct Connection *con, const char *reason) {
+    char client[ADDRESS_BUFFER_SIZE];
+    char server[ADDRESS_BUFFER_SIZE];
+
+    warn("Backend %s for %.*s from %s: %s, closing connection",
+            display_sockaddr(&con->server.addr, con->server.addr_len,
+                server, sizeof(server)),
+            con->hostname != NULL ? (int)con->hostname_len : 1,
+            con->hostname != NULL ? con->hostname : "-",
+            display_sockaddr(&con->client.addr, con->client.addr_len,
+                client, sizeof(client)),
+            reason);
+}
+
 static void
 connection_idle_cb(struct ev_loop *loop, struct ev_timer *w, int revents __attribute__((unused))) {
     struct Connection *con = w->data;
@@ -2651,11 +2673,7 @@ connection_idle_cb(struct ev_loop *loop, struct ev_timer *w, int revents __attri
             !con->spliced &&
 #endif
             !backend_answered(con) && backend_connect_pending(con)) {
-        warn("Backend of the connection from %s did not answer within "
-                "%.0f seconds",
-                display_sockaddr(&con->client.addr, con->client.addr_len,
-                    client, sizeof(client)),
-                con->idle_timeout);
+        warn_backend_failed(con, "no answer within idle_timeout");
         server_failed(con, loop);
         if (client_socket_open(con) && buffer_len(con->server.buffer) > 0) {
             reactivate_watchers(con, loop);
@@ -3386,6 +3404,12 @@ parse_client_request(struct Connection *con, struct ev_loop *loop) {
                         buffer_size(con->client.buffer)) == 0)))
                 return;
             rc = -2;
+        }
+        /* Closed without a byte, as the health check of a load balancer
+         * does: not a header, and nobody to send an error to */
+        if (rc == -2 && con->client_eof && con->client.buffer->rx_bytes == 0) {
+            close_client_socket(con, loop);
+            return;
         }
         if (rc == -2) {
             char client[INET6_ADDRSTRLEN + 8];
@@ -4527,7 +4551,7 @@ splice_server_failed(struct Connection *con, struct ev_loop *loop,
      * what the client sent once the backend had closed, such as a TLS
      * close_notify, which the splice moved before its end was seen */
     if (con->server.buffer->rx_bytes == 0)
-        warn("recv(server): %s, closing connection", strerror(server_error));
+        warn_backend_failed(con, strerror(server_error));
 
     ev_io_init(&con->client.watcher, connection_cb, con->client.watcher.fd,
             EV_READ);
