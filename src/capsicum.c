@@ -47,13 +47,13 @@ capsicum_enter(void) {
     return 0;
 }
 
-/* Leave an IPC socket the rights to be polled, read and written */
+/* Leave an IPC socket the rights to be polled, read, written and shut down */
 int
 capsicum_limit_ipc(int fd) {
     cap_rights_t rights;
 
     cap_rights_init(&rights, CAP_READ, CAP_WRITE, CAP_SEND, CAP_RECV,
-            CAP_EVENT);
+            CAP_EVENT, CAP_SHUTDOWN);
     return cap_rights_limit(fd, &rights) < 0 && errno != ENOSYS ? -1 : 0;
 }
 
