@@ -79,74 +79,11 @@ jobs:
           path: ~/msan-libs
           key: msan-libs-${{ runner.os }}-clang-${{ hashFiles('.github/workflows/sanitizers.yml') }}-v3
 
-      - name: Build instrumented libc++ and libc++abi
-        if: steps.cache-msan-libs.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-
-          # Create installation directory
-          mkdir -p ~/msan-libs
-          export MSAN_PREFIX=~/msan-libs
-
-          # Clone LLVM project for libc++ sources
-          cd /tmp
-          git clone --depth=1 --branch=release/17.x https://github.com/llvm/llvm-project.git
-          cd llvm-project
-
-          # Build non-sanitized llvm-tblgen to avoid MSAN aborts in TableGen
-          mkdir build-tools
-          cd build-tools
-          cmake -GNinja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DLLVM_TARGETS_TO_BUILD="X86" \
-            -DLLVM_INCLUDE_TESTS=OFF \
-            -DLLVM_ENABLE_WERROR=OFF \
-            -DLIBCXX_ENABLE_WERROR=OFF \
-            -DLIBCXXABI_ENABLE_WERROR=OFF \
-            ../llvm
-          ninja llvm-tblgen
-          export HOST_LLVM_TABLEGEN="$(pwd)/bin/llvm-tblgen"
-          cd ..
-
-          # Build instrumented libc++ and libc++abi
-          mkdir build-msan
-          cd build-msan
-
-          # Limit to X86 and skip utils/tests to avoid MSAN noise in TableGen and speed up
-          cmake -GNinja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DLLVM_ENABLE_RUNTIMES="libcxx;libcxxabi" \
-            -DLLVM_TARGETS_TO_BUILD="X86" \
-            -DLLVM_BUILD_UTILS=OFF \
-            -DLLVM_INCLUDE_UTILS=OFF \
-            -DLLVM_INCLUDE_TESTS=OFF \
-            -DLLVM_ENABLE_WERROR=OFF \
-            -DLIBCXX_ENABLE_WERROR=OFF \
-            -DLIBCXXABI_ENABLE_WERROR=OFF \
-            -DLLVM_TABLEGEN="$HOST_LLVM_TABLEGEN" \
-            -DCMAKE_C_COMPILER=clang \
-            -DCMAKE_CXX_COMPILER=clang++ \
-            -DCMAKE_INSTALL_PREFIX="$MSAN_PREFIX" \
-            -DLLVM_USE_SANITIZER=MemoryWithOrigins \
-            -DCMAKE_C_FLAGS="-fsanitize=memory -fsanitize-memory-track-origins -Wno-strict-overflow" \
-            -DCMAKE_CXX_FLAGS="-fsanitize=memory -fsanitize-memory-track-origins -Wno-deprecated-declarations -Wno-strict-overflow -Wno-user-defined-literals" \
-            -DRUNTIMES_CMAKE_ARGS="-DCMAKE_C_COMPILER=clang;-DCMAKE_CXX_COMPILER=clang++;-DCMAKE_LINKER=ld.lld;-DCMAKE_C_FLAGS=-fsanitize=memory -fsanitize-memory-track-origins -Wno-strict-overflow;-DCMAKE_CXX_FLAGS=-fsanitize=memory -fsanitize-memory-track-origins -Wno-deprecated-declarations -Wno-strict-overflow -Wno-user-defined-literals;-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=memory -fuse-ld=lld -rtlib=compiler-rt -Wl,--warn-unresolved-symbols;-DCMAKE_SHARED_LINKER_FLAGS=-fsanitize=memory -fuse-ld=lld -rtlib=compiler-rt -Wl,--warn-unresolved-symbols" \
-            ../llvm
-
-          # Disable MSAN error reporting during build (build tools use uninstrumented system libs)
-          export MSAN_OPTIONS=halt_on_error=0:exitcode=0
-
-          ninja cxx cxxabi
-          ninja install-cxx install-cxxabi
-
-          unset MSAN_OPTIONS
-
-          echo "✓ Instrumented libc++ built and installed to $MSAN_PREFIX"
-
       - name: Build instrumented libmd
         if: steps.cache-msan-libs.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
+          mkdir -p ~/msan-libs
           export MSAN_PREFIX=~/msan-libs
 
           cd /tmp
@@ -329,10 +266,9 @@ jobs:
           # Set MSAN flags explicitly so configure tests work correctly
           export PKG_CONFIG_PATH="$MSAN_PREFIX/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
           export CFLAGS="-fsanitize=memory -fsanitize-memory-track-origins -fno-omit-frame-pointer -g -I$MSAN_PREFIX/include"
-          export CXXFLAGS="-fsanitize=memory -fsanitize-memory-track-origins -fno-omit-frame-pointer -g -I$MSAN_PREFIX/include -stdlib=libc++ -nostdinc++ -isystem $MSAN_PREFIX/include/c++/v1"
-          export LDFLAGS="-fsanitize=memory -L$MSAN_PREFIX/lib -Wl,-rpath,$MSAN_PREFIX/lib -stdlib=libc++"
+          export LDFLAGS="-fsanitize=memory -L$MSAN_PREFIX/lib -Wl,-rpath,$MSAN_PREFIX/lib"
 
-          ./configure --disable-dependency-tracking
+          ./configure --disable-dependency-tracking --disable-seccomp
 
       - name: Build
         run: |
