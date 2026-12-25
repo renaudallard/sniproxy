@@ -2741,26 +2741,18 @@ resolver_child_process_nameservers(char **nameservers, char ***processed_out) {
 
     for (size_t i = 0; nameservers[i] != NULL; i++) {
         const char *entry = nameservers[i];
-        if (strncasecmp(entry, "dot://", 6) == 0) {
-            const char *target = entry + 6;
-            char *converted = NULL;
-            if (resolver_child_handle_dot_server(target, &converted) < 0) {
-                resolver_child_free_processed_nameservers(processed);
-                return -1;
-            }
-            if (converted == NULL)
-                continue;
-            if (resolver_child_append_processed_nameserver(&processed, &count, converted) < 0) {
-                free(converted);
-                resolver_child_free_processed_nameservers(processed);
-                return -1;
-            }
-            free(converted);
-        } else {
-            if (resolver_child_append_processed_nameserver(&processed, &count, entry) < 0) {
-                resolver_child_free_processed_nameservers(processed);
-                return -1;
-            }
+        char *converted = NULL;
+        int rc = 0;
+
+        if (strncasecmp(entry, "dot://", 6) == 0)
+            rc = resolver_child_handle_dot_server(entry + 6, &converted);
+        if (rc == 0)
+            rc = resolver_child_append_processed_nameserver(&processed,
+                    &count, converted != NULL ? converted : entry);
+        free(converted);
+        if (rc < 0) {
+            resolver_child_free_processed_nameservers(processed);
+            return -1;
         }
     }
 
@@ -2768,224 +2760,77 @@ resolver_child_process_nameservers(char **nameservers, char ***processed_out) {
     return 0;
 }
 
+/* Take apart ADDRESS[/HOSTNAME|/insecure[/tls1.2|tls1.3]]. Any other form
+ * is refused here as well, but accept_resolver_nameserver() has done so
+ * before and told what is wrong with it. */
 static int
 resolver_child_handle_dot_server(const char *target, char **converted) {
-    if (target == NULL || converted == NULL)
-        return -1;
+    struct ResolverDotServer server;
+    struct Address *addr = NULL;
+    struct Address *sni = NULL;
+    char *copy = strdup(target);
+    char *rest = copy;
+    const char *host = strsep(&rest, "/");
+    const char *name = strsep(&rest, "/");
+    const char *version = strsep(&rest, "/");
+    int insecure = name != NULL && strcasecmp(name, "insecure") == 0;
+    int rc = -1;
 
-    const char *address_part = target;
-    char *address_copy = NULL;
-    char *sni_override = NULL;
-    int insecure_override = 0;
-    enum dot_min_tls_version min_tls_version = DOT_TLS_VERSION_1_2;
+    memset(&server, 0, sizeof(server));
+    if (rest != NULL || (addr = new_address(host)) == NULL)
+        goto out;
 
-    const char *slash = strchr(target, '/');
-    if (slash != NULL) {
-        if (slash == target) {
-            warn("resolver child: DoT nameserver '%s' is missing an address before '/'", target);
-            return -1;
-        }
-
-        size_t addr_len = (size_t)(slash - target);
-        address_copy = malloc(addr_len + 1);
-        if (address_copy == NULL)
-            return -1;
-        memcpy(address_copy, target, addr_len);
-        address_copy[addr_len] = '\0';
-        address_part = address_copy;
-
-        const char *sni_part = slash + 1;
-        if (*sni_part == '\0') {
-            warn("resolver child: DoT nameserver '%s' is missing a TLS hostname after '/'", target);
-            free(address_copy);
-            return -1;
-        }
-
-        /* Check for optional third field (TLS version) */
-        const char *second_slash = strchr(sni_part, '/');
-        char *sni_copy = NULL;
-        const char *tls_version_part = NULL;
-
-        if (second_slash != NULL) {
-            /* Have a third field */
-            size_t sni_len = (size_t)(second_slash - sni_part);
-            if (sni_len == 0) {
-                warn("resolver child: DoT nameserver '%s' is missing TLS hostname between slashes", target);
-                free(address_copy);
-                return -1;
-            }
-            sni_copy = malloc(sni_len + 1);
-            if (sni_copy == NULL) {
-                free(address_copy);
-                return -1;
-            }
-            memcpy(sni_copy, sni_part, sni_len);
-            sni_copy[sni_len] = '\0';
-            sni_part = sni_copy;
-
-            tls_version_part = second_slash + 1;
-            if (*tls_version_part == '\0') {
-                warn("resolver child: DoT nameserver '%s' is missing TLS version after second '/'", target);
-                free(sni_copy);
-                free(address_copy);
-                return -1;
-            }
-            if (strchr(tls_version_part, '/') != NULL) {
-                warn("resolver child: DoT nameserver '%s' contains too many '/' characters", target);
-                free(sni_copy);
-                free(address_copy);
-                return -1;
-            }
-
-            /* Parse TLS version */
-            if (strcasecmp(tls_version_part, "tls1.2") == 0) {
-                min_tls_version = DOT_TLS_VERSION_1_2;
-            } else if (strcasecmp(tls_version_part, "tls1.3") == 0) {
-                min_tls_version = DOT_TLS_VERSION_1_3;
-            } else {
-                warn("resolver child: DoT nameserver '%s' has invalid TLS version '%s' (expected tls1.2 or tls1.3)", target, tls_version_part);
-                free(sni_copy);
-                free(address_copy);
-                return -1;
-            }
-        }
-
-        if (strcasecmp(sni_part, "insecure") == 0) {
-            insecure_override = 1;
-        } else {
-            struct Address *sni_addr = new_address(sni_part);
-            if (sni_addr == NULL || !address_is_hostname(sni_addr)) {
-                /* sni_part points into sni_copy or target */
-                warn("resolver child: DoT nameserver '%s' has invalid TLS hostname '%s'", target, sni_part);
-                free(sni_addr);
-                free(sni_copy);
-                free(address_copy);
-                return -1;
-            }
-            const char *canon = address_hostname(sni_addr);
-            if (canon == NULL) {
-                free(sni_addr);
-                free(sni_copy);
-                free(address_copy);
-                return -1;
-            }
-            sni_override = strdup(canon);
-            free(sni_addr);
-            if (sni_override == NULL) {
-                free(sni_copy);
-                free(address_copy);
-                return -1;
-            }
-        }
-        free(sni_copy);
-    }
-
-    struct Address *addr = new_address(address_part);
-    if (addr == NULL) {
-        free(address_copy);
-        free(sni_override);
-        return -1;
-    }
-
-    *converted = NULL;
+    if (version != NULL && strcasecmp(version, "tls1.3") == 0)
+        server.min_tls_version = DOT_TLS_VERSION_1_3;
+    else if (version != NULL && strcasecmp(version, "tls1.2") != 0)
+        goto out;
 
     uint16_t port = address_port(addr);
     if (port == 0)
         port = 853;
     address_set_port(addr, port);
 
-    struct ResolverDotServer server;
-    memset(&server, 0, sizeof(server));
-
     if (address_is_sockaddr(addr)) {
-        const struct sockaddr *sa = address_sa(addr);
         socklen_t len = address_sa_len(addr);
-        if (sa == NULL || len == 0) {
-            free(addr);
-            free(address_copy);
-            free(sni_override);
-            return -1;
-        }
-        if (len > (socklen_t)sizeof(server.addr[0])) {
-            free(addr);
-            free(address_copy);
-            free(sni_override);
-            return -1;
-        }
-        memcpy(&server.addr[0], sa, len);
+        if (len > (socklen_t)sizeof(server.addr[0]))
+            goto out;
+        memcpy(&server.addr[0], address_sa(addr), len);
         server.addr_len[0] = len;
         server.addr_count = 1;
-        if (insecure_override) {
-            warn("SECURITY WARNING: DoT nameserver '%s' configured without certificate verification; DNS responses may be tampered with", target);
-        } else if (sni_override != NULL) {
-            server.sni_hostname = sni_override;
-            sni_override = NULL;
-        } else {
-            free(addr);
-            free(address_copy);
-            free(sni_override);
-            warn("resolver child: DoT nameserver '%s' must specify a TLS hostname or '/insecure' when using an IP literal", target);
-            return -1;
-        }
-    } else if (address_is_hostname(addr)) {
-        if (insecure_override) {
-            free(addr);
-            free(address_copy);
-            free(sni_override);
-            warn("resolver child: DoT nameserver '%s' cannot use '/insecure' with a hostname; specify a TLS hostname instead", target);
-            return -1;
-        }
-        const char *hostname = address_hostname(addr);
-        if (hostname == NULL) {
-            free(addr);
-            free(address_copy);
-            free(sni_override);
-            return -1;
-        }
+    } else if (address_is_hostname(addr) && !insecure) {
         /* The address is looked up through c-ares once the sandbox is
          * in place, see resolver_child_start_dot_bootstrap(). */
-        server.lookup_hostname = strdup(hostname);
-        if (server.lookup_hostname == NULL) {
-            free(addr);
-            free(address_copy);
-            free(sni_override);
-            return -1;
-        }
+        server.lookup_hostname = strdup(address_hostname(addr));
+        if (server.lookup_hostname == NULL)
+            goto out;
         server.lookup_port = port;
-        if (sni_override != NULL) {
-            server.sni_hostname = sni_override;
-            sni_override = NULL;
-        } else {
-            server.sni_hostname = strdup(hostname);
-            if (server.sni_hostname == NULL) {
-                free(server.lookup_hostname);
-                free(addr);
-                free(address_copy);
-                free(sni_override);
-                return -1;
-            }
-        }
+        if (name == NULL)
+            name = server.lookup_hostname;
     } else {
-        free(addr);
-        free(address_copy);
-        free(sni_override);
-        return -1;
+        goto out;
     }
 
-    free(addr);
-    free(address_copy);
-    free(sni_override);
+    if (insecure) {
+        warn("SECURITY WARNING: DoT nameserver '%s' configured without certificate verification; DNS responses may be tampered with", target);
+    } else {
+        sni = new_address(name);
+        if (sni == NULL || !address_is_hostname(sni))
+            goto out;
+        server.sni_hostname = strdup(address_hostname(sni));
+        if (server.sni_hostname == NULL)
+            goto out;
 
-    server.min_tls_version = min_tls_version;
-
-    struct ResolverDotServer *tmp = reallocarray(child_dot_servers,
-            child_dot_server_count + 1, sizeof(*tmp));
-    if (tmp == NULL) {
-        free(server.sni_hostname);
-        free(server.lookup_hostname);
-        return -1;
+        /* A final dot is no part of the name in a certificate or in SNI */
+        size_t sni_len = strlen(server.sni_hostname);
+        if (sni_len > 1 && server.sni_hostname[sni_len - 1] == '.')
+            server.sni_hostname[sni_len - 1] = '\0';
     }
-    child_dot_servers = tmp;
+
+    struct ResolverDotServer *servers = reallocarray(child_dot_servers,
+            child_dot_server_count + 1, sizeof(*servers));
+    if (servers == NULL)
+        goto out;
+    child_dot_servers = servers;
 
     /* A server still to be looked up keeps its place in the nameserver
      * list with an empty entry, filled in by
@@ -2994,22 +2839,21 @@ resolver_child_handle_dot_server(const char *target, char **converted) {
     if (server.lookup_hostname == NULL)
         display_sockaddr(&server.addr[0], server.addr_len[0], buffer, sizeof(buffer));
     *converted = strdup(buffer);
-    if (*converted == NULL) {
+    if (*converted == NULL)
+        goto out;
+
+    child_dot_servers[child_dot_server_count++] = server;
+    rc = 0;
+
+out:
+    if (rc < 0) {
         free(server.sni_hostname);
         free(server.lookup_hostname);
-        return -1;
     }
-
-    /* A final dot is no part of the name in a certificate or in SNI */
-    size_t sni_len = server.sni_hostname != NULL ?
-            strlen(server.sni_hostname) : 0;
-    if (sni_len > 1 && server.sni_hostname[sni_len - 1] == '.')
-        server.sni_hostname[sni_len - 1] = '\0';
-
-    child_dot_servers[child_dot_server_count] = server;
-    child_dot_server_count++;
-
-    return 0;
+    free(sni);
+    free(addr);
+    free(copy);
+    return rc;
 }
 
 static void
