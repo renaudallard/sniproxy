@@ -1167,6 +1167,8 @@ resolver_send_message(uint32_t type, uint32_t id, const void *payload, size_t pa
 
 static void
 resolver_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
+    int reset = 0;
+
     if (!(revents & EV_READ))
         return;
 
@@ -1178,12 +1180,18 @@ resolver_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
         uint8_t buffer[RESOLVER_IPC_MAX_FRAME];
         ssize_t len = recv(w->fd, buffer, sizeof(buffer), 0);
         if (len < 0) {
-            if (errno == EAGAIN || errno == EWOULDBLOCK)
+            if (!reset && (errno == EAGAIN || errno == EWOULDBLOCK))
                 break;
             if (errno == EINTR)
                 continue;
+            /* A child that exited with queries unread: what it sent
+             * before is still queued, its last messages among it */
+            if (!reset && errno == ECONNRESET) {
+                reset = 1;
+                continue;
+            }
 
-            int saved_errno = errno;
+            int saved_errno = reset ? ECONNRESET : errno;
             err("resolver recv failed: %s", strerror(saved_errno));
             /* Trigger restart on recv failures indicating dead child */
             pthread_mutex_lock(&resolver_restart_lock);
