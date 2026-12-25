@@ -1439,6 +1439,16 @@ obtain_file_sink(const char *filepath) {
                 return NULL;
             }
         }
+    } else {
+        /* Only the paths named at the start can still be opened */
+        FILE *file = open_log_file_checked(filepath);
+        if (file != NULL) {
+            fd_for_child = logger_dup_for_child(file);
+            fclose(file);
+        }
+        if (fd_for_child < 0)
+            warn("Log file %s cannot be opened before a restart: %s",
+                    filepath, strerror(errno));
     }
 
     if (logger_process_enabled) {
@@ -2433,9 +2443,7 @@ logger_child_handle_message(int sockfd, struct logger_ipc_header *header,
                     sink->file = logger_child_open_file(sink->filepath,
                             sink->dirfd, sink->file_basename);
                     if (sink->file == NULL) {
-                        logger_child_warn(&child_sink_head,
-                                "logger child: failed to open new log file %s: %s",
-                                sink->filepath, strerror(errno));
+                        /* The main process has said so */
                         free(sink->file_basename);
                         if (sink->dirfd >= 0)
                             close(sink->dirfd);
