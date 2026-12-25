@@ -1,3 +1,55 @@
+2026-12-25  Renaud Allard  <renaud@allard.it>
+
+	* Release 0.27.0
+	- resolv: one UDP socket for each query; timeout and tries set
+	  explicitly; a silent DNS over TLS connection is given up after 5
+	  seconds, a broken answer on one is left out, renegotiation is
+	  refused.
+	- resolv: '*' names get no search domains with c-ares before 1.23
+	  either, and EDNS0 with dnssec_validation off.
+	- resolv: a resolver that hangs is replaced; a reload that changes
+	  its settings or resolv.conf starts a new one.
+	- resolv, connection: an address family without a route is skipped.
+	- resolv: SSL_CERT_FILE and SSL_CERT_DIR narrow the CAs of dot://
+	  servers; a final dot in the name of one is accepted.
+	- connection: the 503 and early answers reach a client that still
+	  sends; a reset when idle_timeout cuts an answer; slow readers are
+	  kept on Linux; needed buffers do not count as memory pressure.
+	- connection: no SO_REUSEADDR for a "source" without a port; pending
+	  TCP Fast Open connects are recognised.
+	- connection: a half-closed spliced connection on OpenBSD gets a full
+	  idle_timeout.
+	- udp_connection: sessions wait 30 seconds for the ClientHello, one
+	  session for each local address; messages limited to one a second.
+	- xmpp: only the stream header counts against the 4096 bytes.
+	- listener: "source client" is refused on a unix socket; a mapped
+	  IPv4 address is taken as the IPv4 one.
+	- table, backend: plain hostnames are compared without PCRE2;
+	  warnings for entries that cannot match and mistyped addresses.
+	- logger: main does not wait for a logger on hanging storage nor on a
+	  standard error nobody reads; syslog works after a replacement; the
+	  number of dropped lines is right; the owner's read bit goes from
+	  rotated files; no rpath and unix in the OpenBSD pledge.
+	- sniproxy: daemon mode returns the result of the whole start; stray
+	  arguments are refused; SIGTERM is held back while root opens the
+	  logs; kqueue on OpenBSD and FreeBSD; the IPC key is no longer locked
+	  in memory.
+	- seccomp: memfd_create for a PCRE2 with --enable-jit-sealloc.
+	- binder: keeps only the capabilities for binding without root too.
+	- config: warnings for extra words; reasons for files that cannot be
+	  opened or parsed.
+	- packaging: systemd unit works before systemd 257 and reloads;
+	  init script reloads and reports failures; log directory
+	  root:daemon; deb purge removes the logs; rpm restarts on upgrade;
+	  licenses included; unit tests run for the deb and the apk.
+	- ci: read-only tokens, except to release and to open issues; the
+	  autoconf tarball is checked.
+	- tests: new relay_test and access_test; more parser, buffer and
+	  DTLS cases; the bench scripts are gone.
+	- much code that never ran or stood there twice is gone.
+	- docs: README, ARCHITECTURE, sniproxy(8) and sniproxy.conf(5)
+	  corrected.
+
 2026-11-05  Renaud Allard  <renaud@allard.it>
 
 	* Release 0.26.0

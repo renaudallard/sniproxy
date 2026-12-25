@@ -1,3 +1,82 @@
+sniproxy 0.27.0 (2026-12-25)
+===============================
+
+Fixes from a check of the whole code of 0.26.0.
+
+Upgrade note: a start in daemon mode now returns only when the listeners
+are bound and the pidfile is written, and fails when that failed. Command
+line arguments that are not options are refused, so -c can no longer be
+forgotten without notice. A name server that needs more than 3 seconds
+for every query can no longer be used over UDP. The duration in the
+access log now lasts until the connection is closed. Purging the Debian
+package removes the logs, and an upgrade of the rpm restarts a running
+sniproxy. /var/log/sniproxy now belongs to root:daemon; on Alpine an
+upgrade keeps the old owner, see README.
+
+Highlights:
+
+* The packaged systemd unit could not start sniproxy with systemd before
+  257, as on Debian 12, Ubuntu 24.04 and Rocky Linux 9, and "systemctl
+  reload" failed everywhere.
+
+* A client asking a '*' entry for names whose DNS server sends broken
+  answers made the lookups of all other clients fail. Each query now has
+  a socket of its own, and over DNS over TLS such an answer is left out.
+
+* A DNS over TLS connection that went silent was kept as long as new
+  lookups came, and all of them failed. It is now given up after 5
+  seconds. A resolver process that hangs is replaced, and one that
+  reports many failed lookups is no longer taken for a flooding one.
+
+* On a host with a route for only one of IPv4 and IPv6, names with both
+  kinds of addresses failed when the answer for the other one came
+  first. The family with a route is now used, except with ipv4_only and
+  ipv6_only.
+
+* A reload applies changes of the resolver block and of
+  /etc/resolv.conf, which needed a restart before.
+
+* A DTLS handshake never completed when one of its first two datagrams
+  was lost, or when someone had sent a datagram from the client's
+  address. The session now waits 30 seconds for its ClientHello, and
+  another ClientHello takes the place of the held one. A client that
+  talks to two addresses of a wildcard listener gets a session for each.
+
+* With "source" on OpenBSD, and now and then on FreeBSD, two connections
+  could get the same port, and clients got a 503 at random.
+
+* A client that still sends a large request sees the 503 of a refused
+  one, and an early answer of the backend such as a 413, instead of a
+  reset. An answer that idle_timeout cuts short ends in a reset, so that
+  it no longer looks complete. On Linux a client that reads slowly but
+  steadily is no longer closed as idle.
+
+* From about 1600 open connections on, every request over 64 KiB was
+  refused. The buffers each connection needs anyway no longer count.
+
+* A log file on storage that hangs, or a standard error nobody reads,
+  as with a stopped container log driver, stopped the whole proxy. Log
+  lines are now dropped and counted instead. A logger that was replaced
+  writes to syslog again, and a slow one is no longer killed on reload.
+
+* Plain hostnames in a table are compared without PCRE2, ten times less
+  work with 20,000 names, for a request without a match and for a reload.
+  OpenBSD and FreeBSD use kqueue, so a new connection no longer costs
+  more with every open one.
+
+* A failed connection is logged with the client and the backend, and a
+  client over its connection limits gets a notice. New warnings tell of
+  table entries that can never match, mistyped IP addresses, extra words
+  in a directive and a sandbox disabled through the environment.
+
+* With a PCRE2 built with --enable-jit-sealloc, as on NixOS, a reload
+  with 64 or more patterns killed the main process.
+
+* The Debian init script can reload, no longer restarts on force-reload,
+  and reports a start or stop that failed.
+
+See ChangeLog for the other changes.
+
 sniproxy 0.26.0 (2026-11-05)
 ===============================
 

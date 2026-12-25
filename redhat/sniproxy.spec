@@ -1,5 +1,5 @@
 Name: sniproxy
-Version: 0.26.0
+Version: 0.27.0
 Release: 1%{?dist}
 Summary: Proxy routing TLS, DTLS, HTTP, XMPP and Minecraft by hostname
 
@@ -79,6 +79,11 @@ fi
 
 
 %changelog
+* Fri Dec 25 2026 Renaud Allard <renaud@allard.it> 0.27.0-1
+- Fixes from a check of the whole code of 0.26.0. An upgrade now
+  restarts a running sniproxy, and the unit works with systemd before
+  257 and can reload. See NEWS.
+
 * Thu Nov 05 2026 Renaud Allard <renaud@allard.it> 0.26.0-1
 - Fixes from a security review of 0.25.0. The log directory now belongs
   to root, and a name a client asks a '*' entry for no longer gets the
