@@ -129,7 +129,6 @@ static inline size_t string_vector_len(char **);
 static int append_to_string_vector(char ***, const char *) __attribute__((nonnull(1)));
 static void free_string_vector(char **);
 static int string_vectors_equal(char **, char **);
-static void print_resolver_config(FILE *, struct ResolverConfig *);
 static int validate_config_path(const char *setting, const char *path,
         char **normalized_out);
 static int table_serves_port_listener(const struct Config *,
@@ -528,11 +527,6 @@ static const char *const resolver_mode_names[] = {
     "ipv6_only",
     "ipv4_first",
     "ipv6_first",
-};
-
-static const char *const dnssec_validation_mode_names[] = {
-    "off",
-    "relaxed",
 };
 
 
@@ -996,74 +990,6 @@ reload_config(struct Config *config, struct ev_loop *loop) {
     connections_set_tcp_fastopen(config->tcp_fastopen);
 
     free_config(new_config, loop);
-}
-
-void
-print_config(FILE *file, struct Config *config) {
-    struct Listener *listener = NULL;
-    struct Table *table = NULL;
-
-    if (config->filename)
-        fprintf(file, "# Config loaded from %s\n\n", config->filename);
-
-    if (config->user)
-        fprintf(file, "username %s\n\n", config->user);
-
-    if (config->group)
-        fprintf(file, "groupname %s\n\n", config->group);
-
-    if (config->pidfile)
-        fprintf(file, "pidfile %s\n\n", config->pidfile);
-
-    if (config->per_ip_connection_rate > 0.0)
-        fprintf(file, "per_ip_connection_rate %.3f\n\n", config->per_ip_connection_rate);
-
-    if (config->per_ip_max_connections > 0)
-        fprintf(file, "per_ip_max_connections %zu\n\n", config->per_ip_max_connections);
-
-    if (config->per_ip_ipv6_prefix != DEFAULT_PER_IP_IPV6_PREFIX)
-        fprintf(file, "per_ip_ipv6_prefix %u\n\n", config->per_ip_ipv6_prefix);
-
-    if (config->max_connections > 0)
-        fprintf(file, "max_connections %zu\n\n", config->max_connections);
-
-    if (config->io_collect_interval > 0.0)
-        fprintf(file, "io_collect_interval %.6f\n\n", config->io_collect_interval);
-
-    if (config->timeout_collect_interval > 0.0)
-        fprintf(file, "timeout_collect_interval %.6f\n\n", config->timeout_collect_interval);
-
-    if (config->client_buffer_limit == config->server_buffer_limit)
-        fprintf(file, "connection_buffer_limit %zu\n\n",
-                config->client_buffer_limit);
-    else {
-        fprintf(file, "client_buffer_limit %zu\n", config->client_buffer_limit);
-        fprintf(file, "server_buffer_limit %zu\n\n", config->server_buffer_limit);
-    }
-
-    if (config->http_max_headers != HTTP_DEFAULT_MAX_HEADERS)
-        fprintf(file, "http_max_headers %zu\n\n", config->http_max_headers);
-
-    if (config->idle_timeout != CONNECTION_DEFAULT_IDLE_TIMEOUT)
-        fprintf(file, "idle_timeout %.0f\n\n", config->idle_timeout);
-
-    if (config->tcp_fastopen)
-        fprintf(file, "tcp_fastopen on\n\n");
-
-    if (config->backend_acl_mode == LISTENER_ACL_MODE_ALLOW_EXCEPT)
-        fprintf(file, "backend_acl allow_except { ... }\n\n");
-    else if (config->backend_acl_mode == LISTENER_ACL_MODE_DENY_EXCEPT)
-        fprintf(file, "backend_acl deny_except { ... }\n\n");
-
-    print_resolver_config(file, &config->resolver);
-
-    SLIST_FOREACH(listener, &config->listeners, entries) {
-        print_listener_config(file, listener);
-    }
-
-    SLIST_FOREACH(table, &config->tables, entries) {
-        print_table_config(file, table);
-    }
 }
 
 static int
@@ -2532,27 +2458,6 @@ end_resolver_stanza(struct Config *config, struct ResolverConfig *resolver) {
     free(resolver);
 
     return 1;
-}
-
-static void
-print_resolver_config(FILE *file, struct ResolverConfig *resolver) {
-    fprintf(file, "resolver {\n");
-
-    for (int i = 0; resolver->nameservers != NULL && resolver->nameservers[i] != NULL; i++)
-        fprintf(file, "\tnameserver %s\n", resolver->nameservers[i]);
-
-    for (int i = 0; resolver->search != NULL && resolver->search[i] != NULL; i++)
-        fprintf(file, "\tsearch %s\n", resolver->search[i]);
-
-    fprintf(file, "\tmode %s\n", resolver_mode_names[resolver->mode]);
-    fprintf(file, "\tmax_concurrent_queries %zu\n", resolver->max_concurrent_queries);
-    fprintf(file, "\tmax_concurrent_queries_per_client %zu\n",
-            resolver->max_queries_per_client);
-    fprintf(file, "\tdnssec_validation %s\n",
-            dnssec_validation_mode_names[resolver->dnssec_validation_mode]);
-    fprintf(file, "\tcache_ttl %u\n", resolver->cache_ttl);
-
-    fprintf(file, "}\n\n");
 }
 
 void

@@ -590,8 +590,6 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    print_config(stdout, config);
-
     free_config(config, EV_DEFAULT);
     if (generated != NULL) {
         unlink(generated);
