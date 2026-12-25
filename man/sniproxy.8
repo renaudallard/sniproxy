@@ -307,6 +307,14 @@ and
 (default
 .BR -g )\&.
 
+.SH "EXIT STATUS"
+\fBsniproxy\fR
+exits 0 on success, and >0 if an error occurs\&. Without
+.BR -f ,
+it returns once the daemon has bound its listeners, dropped its
+privileges and written its pidfile, or has failed to, for which the
+reason is in the error log\&.
+
 .SH "SEE ALSO"
 .PP
 \fBsniproxy.conf\fR(5)\fR,

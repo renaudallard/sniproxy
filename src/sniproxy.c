@@ -127,6 +127,9 @@ static struct ev_child child_watcher;
 /* A reload or dump requested before the event loop took the signals */
 static volatile sig_atomic_t early_sighup = 0;
 static volatile sig_atomic_t early_sigusr1 = 0;
+/* The write end of the pipe on which the starting process waits to learn
+ * whether the daemon came up, -1 when there is none */
+static int daemon_ready_fd = -1;
 static const char *pidfile_path_at_exit = NULL;
 
 /* Remove a leftover pidfile only when the process it names is gone.
@@ -857,6 +860,14 @@ main(int argc, char **argv) {
     /* Start logger health check watchdog */
     logger_start_health_check(loop);
 
+    /* The helpers closed their copy of this descriptor */
+    if (daemon_ready_fd >= 0) {
+        if (write(daemon_ready_fd, "", 1) < 0)
+            debug("nobody waits for the start: %s", strerror(errno));
+        close(daemon_ready_fd);
+        daemon_ready_fd = -1;
+    }
+
     ev_run(loop, 0);
 
     logger_stop_health_check();
@@ -876,6 +887,30 @@ main(int argc, char **argv) {
 
 static void
 daemonize(void) {
+    int ready[2];
+    pid_t child;
+
+    /* The process that was started waits until the daemon serves, or is
+     * gone, so that its exit status covers the whole start */
+    if (pipe(ready) < 0)
+        perror_exit("pipe()");
+    child = fork();
+    if (child < 0)
+        perror_exit("fork()");
+    if (child != 0) {
+        char byte;
+        ssize_t len;
+
+        close(ready[1]);
+        while ((len = read(ready[0], &byte, 1)) < 0 && errno == EINTR)
+            ;
+        if (len != 1)
+            fprintf(stderr, "sniproxy did not start, see its error log\n");
+        _exit(len == 1 ? EXIT_SUCCESS : EXIT_FAILURE);
+    }
+    close(ready[0]);
+    daemon_ready_fd = ready[1];
+
 #if defined(HAVE_DAEMON) || defined(__OpenBSD__)
     if (daemon(0, 0) < 0)
         perror_exit("daemon()");
