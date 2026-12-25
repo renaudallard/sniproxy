@@ -42,9 +42,8 @@
 #endif
 
 /*
- * musl libc (Alpine) provides closefrom() but does not declare it in
- * any header.  Provide our own declaration to avoid implicit-function-
- * declaration errors with -Werror.
+ * musl libc (Alpine) has no closefrom(), it comes from libbsd there.
+ * Declare it here, as <bsd/unistd.h> is not included.
  */
 #if defined(HAVE_CLOSEFROM) && !defined(__GLIBC__) && \
     !defined(__OpenBSD__) && !defined(__FreeBSD__) && !defined(__NetBSD__)
@@ -105,10 +104,10 @@ close_descriptors_from(int lowfd)
  * signalfd it does not own or pointing at a handler that writes to the
  * parent's event pipe, which is closed below. Reload and the connection
  * dump are the parent's business, so SIGHUP and SIGUSR1 are ignored and
- * signalling the whole process group, as "pkill -HUP sniproxy" does,
- * kills no helper. So is SIGINT, which Ctrl-C sends to the whole group:
- * the parent stops its helpers itself. SIGTERM and SIGCHLD get their
- * default action back so that termination works.
+ * a "pkill -HUP sniproxy", which goes by name, kills no helper. So is
+ * SIGINT, which Ctrl-C sends to the whole process group: the parent stops
+ * its helpers itself. SIGTERM and SIGCHLD get their default action back so
+ * that termination works.
  *
  * Then move the IPC socket to fd 0, close every other inherited
  * descriptor except stdout and stderr, and point stdout or stderr at
@@ -184,10 +183,10 @@ listen_socket_reuseaddr(int sock_type) {
 
 /*
  * Create an IP socket for the user sniproxy runs as when running as root.
- * The kernels let sockets share an address or a port, as SO_REUSEADDR
- * and SO_REUSEPORT allow, only between sockets the same user created,
- * and on the BSDs they do not check a socket root created: one of root's
- * could take the port of another service on a more specific address.
+ * The kernels let sockets share a port, as SO_REUSEPORT allows, only when
+ * the same user created them, and on the BSDs they do not check a socket
+ * root created: one of root's could take the port of another service on a
+ * more specific address.
  * Only the socket belongs to the user, the bind is still done as root,
  * which privileged ports need. uid is (uid_t)-1 when there is none.
  */
@@ -258,7 +257,7 @@ helper_signal_from_fault(const siginfo_t *info)
 
 /*
  * Say on stderr that a helper process crashed, and with which signal: the
- * main process cannot tell, as libev reaps its children. Only
+ * main process does too, but it may be gone or blocked. Only
  * async-signal-safe calls: write() to stderr and raise(), no IPC, no
  * allocation. SA_RESETHAND has restored the default action, under which
  * the helper then ends.

@@ -33,11 +33,8 @@
 #define HTTP2_MAX_HEADER_BLOCK_SIZE (1U << 16)
 
 /*
- * Limit the total amount of memory the dynamic table can consume while decoding
- * HPACK headers.  Clients are allowed to advertise very large table sizes via
- * SETTINGS frames, but honouring those values would allow an attacker to force
- * the proxy to allocate large amounts of memory.  Cap the accepted value so we
- * can safely bound allocations.
+ * Largest dynamic table a size update in a header block may ask for, which
+ * bounds the memory an attacker can make the proxy allocate.
  */
 #define HTTP2_MAX_DYNAMIC_TABLE_SIZE (1U << 16)
 
@@ -61,9 +58,8 @@
 #define HTTP2_DEFAULT_MAX_CONTINUATION_FRAMES 32
 
 /*
- * Maximum frame payload size. RFC 7540 allows up to 16MB but we limit to
- * 16KB by default to prevent memory exhaustion. Clients can request larger
- * via SETTINGS but we reject frames exceeding this limit.
+ * Largest frame a client may send until SETTINGS from the server allow
+ * more, which sniproxy never sends (RFC 9113 section 4.2).
  */
 #define HTTP2_DEFAULT_MAX_FRAME_SIZE (16 * 1024)
 

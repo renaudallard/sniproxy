@@ -1092,11 +1092,11 @@ warn_refused_name(const struct Listener *listener, const char *reason,
 }
 
 /*
- * Allocate a new server address trying:
- *      1. lookup name in table for hostname or socket address
- *      2. lookup name in table for a wildcard address, then create a new
- *         address based on the request hostname (if valid)
- *      3. use the fallback address
+ * Look up the server for a name: the first matching table entry, a new
+ * address made from the name when that entry's target is '*', or the
+ * fallback when none matches or the name cannot be such an address. The
+ * result is refused, with no address, when a pattern could not be
+ * matched. The caller frees the address when caller_free_address is set.
  */
 struct LookupResult
 listener_lookup_server_address(const struct Listener *listener,
@@ -1463,13 +1463,13 @@ free_listeners(struct Listener_head *listeners, struct ev_loop *loop) {
  * Listener reference counting
  *
  * Since when reloading the configuration a listener with active connections
- * could be removed and connections require a reference to to the listener on
- * which they where received we need to allow listeners to linger outside the
+ * could be removed and connections require a reference to the listener on
+ * which they were received we need to allow listeners to linger outside the
  * listeners list in the active configuration, and free them when their last
  * connection closes.
  *
  * Accomplishing this with reference counting: membership in a Config listener
- * list counts as one as does each connection.
+ * list counts as one as does each connection and each UDP session.
  */
 void
 listener_ref_put(struct Listener *listener) {

@@ -93,14 +93,13 @@ const struct Protocol *const tls_protocol = &(struct Protocol){
 
 
 /* Parse a TLS packet for the Server Name Indication extension in the client
- * hello handshake, returning the first servername found (pointer to static
- * array)
+ * hello handshake, returning the first servername found
  *
  * Returns:
  *  >=0  - length of the hostname and updates *hostname
  *         caller is responsible for freeing *hostname
  *  -1   - Incomplete request
- *  -2   - No Host header included in this request
+ *  -2   - No server_name in this ClientHello
  *  -3   - Invalid hostname pointer
  *  -4   - malloc failure
  *  < -4 - Invalid TLS client hello

@@ -714,8 +714,8 @@ resolv_init(struct ev_loop *loop, char **nameservers, char **search, int mode,
         /* Close the inherited descriptors first and only then detach the
          * parent's logging state: the detach opens this child's own
          * syslog connection, which has to survive the cleanup, and it
-         * must run before anything logs, or a failed IPC send would
-         * SIGKILL the parent's logger child. */
+         * must run before anything logs, or the message would go to a
+         * closed IPC socket and be lost. */
         int child_fd = fd_child_setup(sockets[1]);
         int setup_errno = errno;
         logger_post_fork_child_disinherit();
@@ -799,9 +799,9 @@ resolv_shutdown(struct ev_loop *loop) {
                 err("waitpid on resolver failed: %s", strerror(errno));
         } else if (result == 0) {
             /* A child that has not reached its IPC loop yet, for example
-             * one still blocked resolving a dot:// nameserver hostname,
-             * never sees the closed socket. Signal it so shutdown does
-             * not wait out the system resolver timeout. One being
+             * one still looking up the hostname of a dot:// nameserver,
+             * does not see the closed socket yet. Signal it so shutdown
+             * does not wait for that lookup to end. One being
              * replaced is killed outright and reaped by the child
              * watcher: a child that closed its socket and ignores SIGTERM
              * must not keep the main loop waiting for it. */
@@ -1763,7 +1763,7 @@ resolver_resubmit_pending_queries(void) {
         pending_list->next_host = NULL;
         pending_list->next_id = NULL;
 
-        /* Every client cancelled while the child was down */
+        /* Every client cancelled before the child was lost */
         if (!resolver_pending_wanted(pending_list)) {
             resolver_free_pending_list(pending_list, 0);
             pending_list = next;
@@ -2223,9 +2223,8 @@ resolver_child_shutdown_dns(struct ev_loop *loop) {
     resolver_child_free_dot_ssl_ctx();
     resolver_child_free_dot_servers();
 
-    /* Free any remaining queries that weren't freed by callbacks.
-     * This can happen if callbacks failed to allocate memory or
-     * if there were internal c-ares issues. */
+    /* ares_destroy() has called back for every query, so none should be
+     * left here */
     struct ResolverChildQuery *query = child_queries;
     child_queries = NULL;
     while (query != NULL) {
@@ -2525,8 +2524,8 @@ resolver_child_send(uint32_t type, uint32_t id, const uint8_t *payload,
 
         /* The parent has not drained the socket yet. Waiting for room is
          * better than dropping the frame: the query is already off the
-         * child's list, so a dropped result leaves the client hanging
-         * until its idle timeout expires. */
+         * child's list, so the client of a dropped result waits until
+         * the parent gives the lookup up. */
         struct pollfd pfd;
         pfd.fd = child_sock;
         pfd.events = POLLOUT;
@@ -2884,8 +2883,6 @@ resolver_child_process_callback(struct ResolverChildQuery *query, int family) {
             }
     }
 
-    /* During shutdown, keep queries in the list so cleanup can free them all.
-     * During normal operation, remove from list so it can be freed when ready. */
     if (!child_shutting_down) {
         debug_log("resolver child: removing query_id=%u from list", query->id);
         resolver_child_remove_query(query);
@@ -3268,7 +3265,7 @@ resolver_child_handle_dot_server(const char *target, char **converted) {
         } else {
             struct Address *sni_addr = new_address(sni_part);
             if (sni_addr == NULL || !address_is_hostname(sni_addr)) {
-                /* sni_part points into sni_copy or address_copy */
+                /* sni_part points into sni_copy or target */
                 warn("resolver child: DoT nameserver '%s' has invalid TLS hostname '%s'", target, sni_part);
                 free(sni_addr);
                 free(sni_copy);
@@ -4093,13 +4090,12 @@ resolver_child_maybe_free_query(struct ResolverChildQuery *query) {
 
         /* Move the query onto the deferred free list, taking it off the
          * active list first so it lives on exactly one list. During normal
-         * operation it was already removed in process_callback/cancel (so
+         * operation it was already removed in process_callback (so
          * this is a no-op), but when the final callback fires from
          * ares_destroy() during shutdown the query is still on child_queries;
          * removing it here prevents both a leak (an orphan that shutdown_dns
-         * would never free) and a double free. Freeing stays deferred so a
-         * later c-ares callback with the same pointer cannot use freed
-         * memory. */
+         * would never free) and a double free. Freeing stays deferred, as
+         * the callers up to c-ares still use the query. */
         resolver_child_remove_query(query);
         query->next = child_queries_to_free;
         child_queries_to_free = query;

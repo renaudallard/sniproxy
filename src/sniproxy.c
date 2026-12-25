@@ -129,8 +129,8 @@ static volatile sig_atomic_t early_sigusr1 = 0;
 static int daemon_ready_fd = -1;
 static const char *pidfile_path_at_exit = NULL;
 
-/* Remove a leftover pidfile only when the process it names is gone.
- * Returns -1 when the pid is alive, meaning another instance runs. */
+/* Remove a leftover pidfile, unless it names a process that is alive:
+ * then returns -1, as another instance runs. */
 static int
 pidfile_remove_stale(const char *path) {
     int open_flags = O_RDONLY | O_NONBLOCK;
@@ -960,11 +960,8 @@ daemonize(void) {
     return;
 }
 
-/**
- * Raise file handle limit to reasonable level
- * At some point we should make this a config parameter
- */
-/* Returns the file descriptor limit in force afterwards. */
+/* Set the file descriptor limit to that of -n, or as near as allowed.
+ * Returns the one in force afterwards. */
 static rlim_t
 set_limits(rlim_t max_nofiles) {
     struct rlimit fd_limit = {
@@ -1099,16 +1096,6 @@ drop_perms(const char *username, const char *groupname) {
         return;
     }
 
-    /* SECURITY: Drop main process privileges FIRST before communicating
-     * with child processes over IPC. This prevents a window where the
-     * main process has root and could be exploited if IPC is compromised.
-     * Correct privilege dropping order per security best practices:
-     * 1. setgroups() - clear supplementary groups
-     * 2. setgid()    - drop group privileges
-     * 3. setuid()    - drop user privileges (irreversible)
-     * 4. Verify drop succeeded
-     * 5. Then communicate with child processes */
-
     /* drop any supplementary groups */
     if (setgroups(1, &gid) < 0)
         fatal("setgroups(): %s", strerror(errno));
@@ -1138,7 +1125,7 @@ drop_perms(const char *username, const char *groupname) {
      * from that user */
     logger_restrict_files();
 
-    /* setuid() cleared the others, unless the securebits say otherwise */
+    /* setuid() cleared them all, unless kept above or by the securebits */
     if (keep_net_raw && caps_limit_to_net_raw() < 0)
         fatal("limiting capabilities to CAP_NET_RAW: %s", strerror(errno));
     if (!keep_net_raw && caps_drop_all() < 0)

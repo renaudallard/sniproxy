@@ -291,6 +291,8 @@ Protocol handlers parse application-layer headers to extract hostnames.
 - `parse_packet`: Function pointer to header parser
 - `abort_message`: Message sent to client on parse failure
 - `abort_message_len`: Length of abort message
+- `request_may_complete`: Optional, whether new data can have completed a
+  request that the last parse found incomplete
 
 **Supported protocols:**
 
@@ -441,7 +443,7 @@ Abstraction for network addresses supporting both IP addresses and hostnames.
    - Protocol parser extracts hostname
    - Sanitizes hostname: rejects control characters, spaces, non-ASCII
      bytes and anything but letters, digits, '-', '_' and '.', lowercases
-     it and strips trailing dots
+     it and strips a trailing dot
    - Validates hostname length and format, with labels of at most 63 bytes
      that neither start nor end with '-' or '_'
    - Transitions to PARSED

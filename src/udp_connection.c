@@ -26,7 +26,7 @@
 /*
  * UDP session manager for DTLS proxying.
  *
- * Each unique (client IP, client port) pair maps to a UDPSession that holds
+ * Each (client IP, client port) pair on a listener maps to a UDPSession that holds
  * a connected server socket.  Datagrams from the client are forwarded to the
  * server via this socket; responses are sent back to the client via the
  * shared listener socket, from the local address the client sent to.
@@ -901,7 +901,7 @@ udp_parse_and_resolve(struct UDPSession *session, const char *data,
         }
 
         /* Count this lookup against the global and per-client DNS limits,
-         * the same caps the TCP path enforces, so UDP/DTLS cannot drive
+         * of which UDP sessions may use half, so UDP/DTLS cannot drive
          * unbounded concurrent upstream resolutions. */
         enum dns_acquire_status dns_status =
                 connections_dns_query_acquire_addr(&session->client_addr, 1,

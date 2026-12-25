@@ -26,7 +26,7 @@
 /*
  * Minimal DTLS ClientHello parser for extracting the Server Name Indication
  * extension.  DTLS is TLS over UDP; the record and handshake headers differ
- * from TLS but the ClientHello body and extensions are identical.
+ * from TLS, and the ClientHello has a cookie besides.
  *
  * Reference: RFC 6347 (DTLS 1.2), RFC 9147 (DTLS 1.3)
  */
@@ -91,7 +91,8 @@ dtls_is_late_record(const char *data_char, size_t data_len) {
 
 /*
  * Copy the random of the ClientHello a datagram carries into random, when
- * it holds one in an unfragmented epoch 0 handshake record, and return 1.
+ * an epoch 0 handshake record holds it, be it only the first fragment of
+ * the hello, and return 1.
  * The retransmissions of a ClientHello, and the one that answers a
  * HelloVerifyRequest, carry the same random (RFC 6347 section 4.2.1), so
  * it tells the datagrams of one handshake from those of any other.

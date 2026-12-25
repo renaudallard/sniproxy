@@ -49,6 +49,8 @@ union ipc_fd_control {
     char buf[CMSG_SPACE(sizeof(int))];
 };
 
+/* The halves are in network byte order, but not swapped with each other:
+ * both ends of a channel are the same program. */
 static uint64_t host_to_be64(uint64_t host) {
     uint32_t high = (uint32_t)(host >> 32);
     uint32_t low = (uint32_t)(host & 0xffffffffu);
@@ -435,10 +437,8 @@ ipc_crypto_rekey_send(struct ipc_crypto_state *state) {
     /* Check for generation overflow (extremely unlikely but handle safely).
      * This would require ~4 billion rekeys to trigger. Each rekey happens
      * after 2^63 messages or 7 days, making this practically impossible. */
-    if (state->send_generation == UINT32_MAX) {
-        /* Log this impossible event for debugging if it ever happens */
+    if (state->send_generation == UINT32_MAX)
         return -1;
-    }
 
     uint32_t new_generation = state->send_generation + 1;
 
@@ -965,7 +965,7 @@ ipc_crypto_send_msg(struct ipc_crypto_state *state, int sockfd,
 }
 
 /* Walk the ancillary data of a recvmsg result.  Capture the first
- * SCM_RIGHTS fd into *out_fd (if NULL there); close every other fd
+ * SCM_RIGHTS fd into *out_fd (if none is there yet); close every other fd
  * that arrived (multi-fd payloads, additional SCM_RIGHTS cmsgs).
  * The kernel installs each fd in our process before recvmsg returns,
  * so any fd we do not explicitly keep must be explicitly closed. */
@@ -1118,8 +1118,8 @@ ipc_crypto_recv_msg(struct ipc_crypto_state *state, int sockfd,
         return -1;
     }
 
-    /* Merge fd from prefix read and frame read. The fd typically arrives
-     * with the prefix since the sender uses a single sendmsg(). */
+    /* Merge fd from prefix read and frame read. The fd arrives with
+     * the prefix, since the sender uses a single sendmsg(). */
     int fd_received = -1;
     if (received_fd != NULL)
         *received_fd = -1;

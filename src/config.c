@@ -743,7 +743,7 @@ init_config(const char *filename, struct ev_loop *loop, int fatal_on_perm_error)
         config = NULL;
     }
 
-    /* Listeners without access logger defined used global access log */
+    /* Listeners without an access log use the global one */
     if (config != NULL && config->access_log != NULL) {
         struct Listener *listener = SLIST_FIRST(&config->listeners);
         while (listener != NULL) {

@@ -1023,10 +1023,10 @@ binder_validate_sockaddr(const struct sockaddr *addr, size_t addr_len,
                 return 1;
             /* Confine binder-created unix sockets to the conventional
              * runtime directories. A unix listener whose directory is
-             * root-owned is the only case that reaches the root binder
+             * root-owned is the only case that reaches the privileged binder
              * (the unprivileged main binds user-writable directories
              * directly), so this does not affect normal use but stops a
-             * compromised main from driving the root binder to create a
+             * compromised main from driving the binder to create a
              * socket node at an arbitrary, sensitive path. The confinement
              * applies only when actually binding so that allowlist
              * registration of user-bindable listener paths cannot fail.

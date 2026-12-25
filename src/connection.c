@@ -40,7 +40,7 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
-#include <netdb.h> /* getaddrinfo */
+#include <netdb.h>
 #include <fcntl.h>
 #include <arpa/inet.h>
 #include <time.h>
@@ -437,7 +437,8 @@ init_connections(void) {
 /**
  * Accept a new incoming connection
  *
- * Returns 1 on success or 0 on error;
+ * Returns 1, also for a connection that was refused by the ACL or a
+ * limit, or 0 on error
  */
 int
 accept_connection(struct Listener *listener, struct ev_loop *loop) {
@@ -677,13 +678,13 @@ free_connections(struct ev_loop *loop) {
     stop_buffer_shrink_timer(loop);
 }
 
+static int tempdir_fd = -1;
+
 /*
  * Get or create a secure directory for temporary files.
  * Returns a static buffer containing the path, or NULL on error.
  * The directory is created with mode 0700 (owner-only access).
  */
-static int tempdir_fd = -1;
-
 static const char *
 get_secure_temp_dir(void) {
     static char temp_dir[PATH_MAX];
@@ -727,9 +728,8 @@ get_secure_temp_dir(void) {
                 }
 
                 /* SECURITY: Open directory with O_DIRECTORY to atomically verify it's
-                 * a directory and not a symlink (TOCTOU-safe validation).
-                 * O_DIRECTORY fails if path is a symlink, and O_NOFOLLOW provides
-                 * additional protection. fstat() on the fd ensures we're checking
+                 * a directory, and with O_NOFOLLOW to refuse a symlink (TOCTOU-safe
+                 * validation). fstat() on the fd ensures we're checking
                  * the actual directory we opened, not a replacement. */
                 int dir_fd = open(temp_dir, O_RDONLY | O_DIRECTORY
 #ifdef O_NOFOLLOW
@@ -940,7 +940,7 @@ print_connections(void) {
 }
 
 /*
- * Test is client socket is open
+ * Test if client socket is open
  *
  * Returns true iff the client socket is opened based on connection state.
  */
@@ -955,7 +955,7 @@ client_socket_open(const struct Connection *con) {
 }
 
 /*
- * Test is server socket is open
+ * Test if server socket is open
  *
  * Returns true iff the server socket is opened based on connection state.
  */
@@ -2823,8 +2823,8 @@ shrink_candidate_insert(struct Connection *con) {
         static ev_tstamp last_warning = 0.0;
         ev_tstamp now = ev_time();
 
-        /* Throttle warnings to once per minute, or the wall clock set
-         * back would silence them for as long */
+        /* Once per minute. A clock set back would silence the message for
+         * as long, so it counts as a minute gone by. */
         if (now < last_warning || now - last_warning > 60.0) {
             debug("More than %zu connections with idle buffers, trimming "
                     "the oldest early", (size_t)SHRINK_CANDIDATES_MAX_SIZE);
@@ -2974,7 +2974,7 @@ connection_memory_apply_pressure(void) {
 
     /* Record the run time before shrinking: shrink_idle_buffers can re-enter
      * this function via the buffer memory observer, and the cooldown check
-     * above should suppress those reentrant passes (the loop below already
+     * above should suppress those reentrant passes (its loop already
      * drains the whole candidate queue on its own). */
     buffer_pressure_last_run = now;
     shrink_idle_buffers(now, 1);
@@ -3788,7 +3788,7 @@ resolv_cb(struct Address *result, void *data) {
             err("resolved address length exceeds storage");
             abort_connection(con, loop);
         } else {
-            /* copy port from server_address */
+            /* The answer has no port, take that of the entry */
             address_set_port(result, address_port(cb_data->address));
 
             con->server.addr_len = address_sa_len(result);
@@ -4454,8 +4454,8 @@ try_splice(struct Connection *con, struct ev_loop *loop) {
     ev_io_stop(loop, &con->client.watcher);
     ev_io_stop(loop, &con->server.watcher);
 
-    /* Watch both sockets for readability: when a splice ends (peer close,
-     * error, or idle timeout), the source socket becomes readable with 0
+    /* Watch both sockets for readability: when a splice ends (peer close
+     * or error), the source socket becomes readable with 0
      * bytes or an error. */
     ev_io_init(&con->client.watcher, splice_cb, client_fd, EV_READ);
     con->client.watcher.data = con;
@@ -4624,8 +4624,8 @@ splice_cb(struct ev_loop *loop, struct ev_io *w, int revents __attribute__((unus
     if (server_error != 0 && !client_gone)
         con->reset_client = 1;
 
-    /* Close the connection: after a splice ends there is no attempt to
-     * fall back to user-space forwarding, both directions are finished. */
+    /* A splice that failed goes on in user space, see
+     * splice_server_failed(). Here both directions are finished. */
     close_connection(con, loop);
 
     TAILQ_REMOVE(&connections, con, entries);

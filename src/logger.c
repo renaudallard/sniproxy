@@ -2194,8 +2194,8 @@ child_sink_free(struct ChildSink_head *head, struct ChildSink *sink) {
 }
 
 /* Write a short warning message to all existing file/syslog sinks held
- * by the logger child.  Used when a NEW_SINK or REOPEN command fails so
- * that operators see the error rather than silently losing log lines. */
+ * by the logger child, so that a NEW_SINK command that fails is seen
+ * and does not lose log lines silently. */
 static void
 logger_child_warn(struct ChildSink_head *head, const char *fmt, ...) {
     char buf[512];
@@ -2827,8 +2827,8 @@ logger_set_fork_child_hook(void (*hook)(void)) {
  * Reset the logging state inherited from the parent. Called by sibling
  * children (binder, resolver) right after fd_child_setup() has closed
  * the inherited descriptors. Without this, any err()/warn()/notice() in
- * the child would attempt IPC on a closed fd, hit EBADF, fall through to
- * disable_logger_process(), and SIGKILL the parent's logger child.
+ * the child would attempt IPC on a closed fd and lose the
+ * message.
  *
  * The parent's log files are closed in this process as well, so a file
  * sink left in place would write into whatever descriptor later reuses
@@ -2939,8 +2939,8 @@ logger_forward_to_parent(int (*forward)(int, const char *, size_t)) {
  * Logger health check implementation
  *
  * Periodically sends a PING to the logger child process and waits for a PONG
- * response. If the logger fails to respond, it is considered dead and the
- * process terminates with a fatal error.
+ * response. If the logger fails to respond, it is considered dead and is
+ * replaced.
  */
 
 static int
@@ -2970,7 +2970,7 @@ logger_check_pong(void) {
         return -1;
 
     /* Non-blocking check: the parent socket is already O_NONBLOCK
-     * and the child had 30 seconds to respond since the ping was sent.
+     * and the child had LOGGER_HEALTH_CHECK_TIMEOUT at least to respond.
      * Using poll(0) avoids blocking the event loop. */
     struct pollfd pfd;
     pfd.fd = logger_sock;
