@@ -253,6 +253,9 @@ static int logger_priv_recorded = 0;
 #define LOGGER_HEALTH_CHECK_INTERVAL 30.0
 #define LOGGER_HEALTH_CHECK_TIMEOUT 5.0
 #define LOGGER_CONTROL_TIMEOUT_MS 1000
+#define LOGGER_CONTROL_RETRY_MS 10
+/* What the messages of one reload have waited, together */
+static int logger_control_waited_ms = 0;
 static struct ev_timer logger_health_timer;
 static struct ev_loop *logger_health_loop = NULL;
 static uint32_t logger_ping_id = 0;
@@ -695,6 +698,9 @@ open_log_file_checked(const char *filepath) {
 void
 reopen_loggers(void) {
     struct LogSink *sink;
+
+    /* First in a reload, which shares one second to wait for the logger */
+    logger_control_waited_ms = 0;
 
     sink = SLIST_FIRST(&sinks);
     while (sink != NULL) {
@@ -1772,6 +1778,7 @@ ensure_logger_process(void) {
 
     close(sockets[1]);
     logger_sock = sockets[0];
+    logger_control_waited_ms = 0;
     logger_pid = pid;
     /* Only the first logger is forked before sniproxy daemonizes; later
      * ones share the main process's /dev/null, and on OpenBSD could not
@@ -1885,25 +1892,22 @@ send_logger_message(const struct logger_ipc_header *header,
 static int
 send_logger_control(const struct logger_ipc_header *header,
         const void *payload, size_t payload_len, int fd_to_send) {
-    struct timespec start;
-    clock_gettime(CLOCK_MONOTONIC, &start);
-
     for (;;) {
         int rc = send_logger_message(header, payload, payload_len,
                 fd_to_send);
         if (rc >= 0 || (errno != EAGAIN && errno != EWOULDBLOCK))
             return rc;
 
-        struct timespec now;
-        clock_gettime(CLOCK_MONOTONIC, &now);
-        long waited_ms = (now.tv_sec - start.tv_sec) * 1000 +
-                (now.tv_nsec - start.tv_nsec) / 1000000;
-        struct pollfd pfd = { .fd = logger_sock, .events = POLLOUT };
-        if (waited_ms >= LOGGER_CONTROL_TIMEOUT_MS ||
-                poll(&pfd, 1, (int)(LOGGER_CONTROL_TIMEOUT_MS - waited_ms)) <= 0) {
+        if (logger_control_waited_ms >= LOGGER_CONTROL_TIMEOUT_MS) {
             errno = ETIMEDOUT;
             return -1;
         }
+
+        /* Linux calls the socket writable only once three quarters of it
+         * are free, so try again before that */
+        struct pollfd pfd = { .fd = logger_sock, .events = POLLOUT };
+        (void)poll(&pfd, 1, LOGGER_CONTROL_RETRY_MS);
+        logger_control_waited_ms += LOGGER_CONTROL_RETRY_MS;
     }
 }
 
