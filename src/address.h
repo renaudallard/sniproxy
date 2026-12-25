@@ -40,6 +40,7 @@
 
 struct Address;
 
+int hostname_last_label_numeric(const char *, size_t);
 struct Address *new_address(const char *);
 struct Address *new_address_sa(const struct sockaddr *, socklen_t);
 struct Address *copy_address(const struct Address *);

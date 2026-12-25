@@ -750,3 +750,24 @@ sockaddr_addr_port_equal(const struct sockaddr_storage *a,
         return 0;
     }
 }
+
+/*
+ * c-ares resolves a name made of digits and dots as an IPv4 address by
+ * itself, in forms inet_pton() refuses such as 127.0.0.01. No top-level
+ * domain is numeric, so a name whose last label is all digits is an
+ * address literal.
+ */
+int
+hostname_last_label_numeric(const char *name, size_t name_len) {
+    size_t start = name_len;
+    while (start > 0 && name[start - 1] != '.')
+        start--;
+    if (start == name_len)
+        return 0;
+
+    for (size_t i = start; i < name_len; i++)
+        if (!isdigit((unsigned char)name[i]))
+            return 0;
+
+    return 1;
+}

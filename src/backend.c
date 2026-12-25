@@ -113,6 +113,12 @@ accept_backend_arg(struct Backend *backend, const char *arg) {
             err("invalid address: %s", arg);
             return -1;
         }
+
+        const char *hostname = address_hostname(backend->address);
+        if (hostname != NULL &&
+                hostname_last_label_numeric(hostname, strlen(hostname)))
+            warn("%s is not an IP address and is looked up as a hostname",
+                    arg);
     } else if (address_port(backend->address) == 0 && is_numeric(arg)) {
         /* A unix socket address has no port, so it would stay at 0 and
          * accept any number of them */
