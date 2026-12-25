@@ -550,6 +550,29 @@ path_names_fifo(const char *path) {
     return fifo;
 }
 
+/* Quote what comes before and after the place where parsing stopped. A
+ * pipe cannot be read again. */
+static void
+print_parse_position(FILE *file, const char *filename) {
+    off_t whence = ftello(file);
+    char line[256];
+
+    if (whence < 0 ||
+            fseeko(file, whence > 20 ? whence - 20 : 0, SEEK_SET) != 0) {
+        err("error parsing %s", filename);
+        return;
+    }
+
+    err("error parsing %s at %jd near:", filename, (intmax_t)whence);
+    for (int i = 0; i < 5; i++) {
+        off_t line_pos = ftello(file);
+        if (line_pos < 0 || fgets(line, sizeof(line), file) == NULL)
+            break;
+        line[strcspn(line, "\n")] = '\0';
+        err(" %jd\t%s", (intmax_t)line_pos, line);
+    }
+}
+
 struct Config *
 init_config(const char *filename, struct ev_loop *loop, int fatal_on_perm_error) {
     struct Config *config = calloc(1, sizeof(struct Config));
@@ -591,12 +614,14 @@ init_config(const char *filename, struct ev_loop *loop, int fatal_on_perm_error)
     int config_fd = open(config->filename, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     int config_flags;
     FILE *file = NULL;
+    int open_errno;
     if (config_fd >= 0 && (config_flags = fcntl(config_fd, F_GETFL)) != -1 &&
             fcntl(config_fd, F_SETFL, config_flags & ~O_NONBLOCK) != -1)
         file = fdopen(config_fd, "r");
+    open_errno = errno;
     if (file == NULL) {
-        err("%s: unable to open configuration file: %s",
-                __func__, config->filename);
+        err("%s: unable to open configuration file %s: %s",
+                __func__, config->filename, strerror(open_errno));
         if (config_fd >= 0)
             close(config_fd);
         free_config(config, loop);
@@ -698,28 +723,7 @@ init_config(const char *filename, struct ev_loop *loop, int fatal_on_perm_error)
     }
 
     if (parsed <= 0) {
-        off_t whence = ftello(file);
-        char line[256];
-
-        err("error parsing %s at %jd near:", filename, (intmax_t)whence);
-
-        /* SECURITY: Validate seek position to prevent reading before file start.
-         * Only seek back if we're at least 20 bytes into the file to avoid
-         * negative positions which could expose unintended data. */
-        if (whence >= 20) {
-            fseeko(file, (off_t)-20, SEEK_CUR);
-        } else if (whence > 0) {
-            /* Seek to start of file if we're less than 20 bytes in */
-            fseeko(file, 0, SEEK_SET);
-        }
-        /* Else: already at start, no seek needed */
-
-        for (int i = 0; i < 5; i++) {
-            off_t line_pos = ftello(file);
-            if (line_pos < 0) break;  /* ftello error */
-            if (fgets(line, sizeof(line), file) != NULL)
-                err(" %jd\t%s", (intmax_t)line_pos, line);
-        }
+        print_parse_position(file, filename);
 
         free_config(config, loop);
         config = NULL;

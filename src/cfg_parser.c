@@ -83,7 +83,8 @@ parse_config_depth(void *context, FILE *cfg, const struct Keyword *grammar,
                     err("Configuration word longer than %d bytes",
                             MAX_WORD_LEN);
                 else
-                    err("%s: tokenizer error", __func__);
+                    err("Unterminated quote or escape at the end of the "
+                            "configuration, or a NUL byte in it");
                 cleanup_keyword_context(keyword, context, sub_context);
                 return -1;
             case TOKEN_WORD:
@@ -138,7 +139,7 @@ parse_config_depth(void *context, FILE *cfg, const struct Keyword *grammar,
                         break;
                     }
 
-                    err("%s: unknown keyword %s in %s context", __func__,
+                    err("Unknown keyword %s in %s context",
                             buffer, active_context);
                     cleanup_keyword_context(keyword, context, sub_context);
                     return -1;
@@ -165,7 +166,8 @@ parse_config_depth(void *context, FILE *cfg, const struct Keyword *grammar,
                     keyword = NULL;
                     sub_context = NULL;
                 } else {
-                    err("%s: block without context", __func__);
+                    err("Block without a directive before it in %s context",
+                            active_context);
                     cleanup_keyword_context(keyword, context, sub_context);
                     return -1;
                 }
