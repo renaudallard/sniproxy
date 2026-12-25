@@ -265,7 +265,7 @@ Dynamic ring buffers for efficient data transfer with minimal copying.
 - **Performance optimization (0.9.0)**: Buffers are shrunk by a timer that runs
   every second rather than on each I/O event; an event only moves the
   connection within a deadline-ordered queue of shrink candidates, and only
-  when both of its buffers are empty
+  when both of its buffers are empty and one is larger than its minimum
 - **Memory tracking (0.9.0)**: A global memory observer, called on every buffer
   allocation, resize and free, tracks total buffer memory across all
   connections. Above 64 MiB it also shrinks idle buffers, at most every 0.25

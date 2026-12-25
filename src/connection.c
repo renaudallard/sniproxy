@@ -2596,9 +2596,12 @@ shrink_candidate_update(struct Connection *con, struct ev_loop *loop, ev_tstamp 
         return;
     }
 
+    /* Buffers in use, or both at the size they are shrunk to already */
     if (con->state == CLOSED ||
             buffer_len(con->client.buffer) != 0 ||
-            buffer_len(con->server.buffer) != 0) {
+            buffer_len(con->server.buffer) != 0 ||
+            (buffer_size(con->client.buffer) <= con->client.buffer->min_size &&
+             buffer_size(con->server.buffer) <= con->server.buffer->min_size)) {
         shrink_candidate_remove(con);
         return;
     }
