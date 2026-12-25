@@ -70,8 +70,11 @@
 #endif
 
 
+/* EINPROGRESS: the first write to a TCP Fast Open backend started an
+ * ordinary connect, as the kernel no longer had a cookie for it */
 #define IS_TEMPORARY_SOCKERR(_errno) ((_errno) == EAGAIN || \
                                       (_errno) == EWOULDBLOCK || \
+                                      (_errno) == EINPROGRESS || \
                                       (_errno) == EINTR)
 /* shutdown() of a socket whose peer has already gone away */
 #define IS_PEER_GONE_SOCKERR(_errno) ((_errno) == ENOTCONN || \
