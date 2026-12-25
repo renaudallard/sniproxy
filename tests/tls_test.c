@@ -446,7 +446,7 @@ const unsigned char bad_data_3[] = {
     0x16, 0x03, 0x01, 0x00
 };
 
-const unsigned char bad_data_4[] = {
+const unsigned char good_data_8[] = {
     // TLS record
     0x16, // Content Type: Handshake
     0x03, 0x01, // Version: TLS 1.0
@@ -665,7 +665,8 @@ static struct test_packet good[] = {
     { (char *)good_data_4, sizeof(good_data_4) },
     { (char *)good_data_5, sizeof(good_data_5) },
     { (char *)good_data_6, sizeof(good_data_6) },
-    { (char *)good_data_7, sizeof(good_data_7) }
+    { (char *)good_data_7, sizeof(good_data_7) },
+    { (char *)good_data_8, sizeof(good_data_8) }
 };
 
 static struct test_packet bad[] = {
