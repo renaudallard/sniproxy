@@ -99,6 +99,9 @@ struct binder_request {
     struct sockaddr address[];
 };
 
+static int binder_handle_request(const struct binder_request *, size_t, char *,
+        size_t);
+static int binder_open_socket(const struct binder_request *, char *, size_t);
 
 #define BINDER_CMD_BIND     1
 #define BINDER_CMD_REGISTER 2
@@ -702,209 +705,155 @@ binder_main(int sockfd) {
     for (;;) {
         uint8_t *plain = NULL;
         size_t plain_len = 0;
+        char error[128] = "";
+        int fd = -1;
         int rc = ipc_crypto_recv_msg(&binder_crypto_child, sockfd,
                 BINDER_IPC_MAX_PAYLOAD, &plain, &plain_len, NULL);
-        if (rc == 0) {
-            logger_forward_to_parent(NULL);
-            binder_child_sock = -1;
-            close(sockfd);
+        if (rc == 0)
             break;
-        } else if (rc < 0) {
-            char errbuf[128];
-            snprintf(errbuf, sizeof(errbuf), "recv(): %s", strerror(errno));
-            ipc_crypto_send_msg(&binder_crypto_child, sockfd,
-                    errbuf, strlen(errbuf), -1);
-            continue;
-        }
+        if (rc < 0)
+            snprintf(error, sizeof(error), "recv(): %s", strerror(errno));
+        else
+            fd = binder_handle_request((const struct binder_request *)plain,
+                    plain_len, error, sizeof(error));
+        free(plain);
 
-        if (plain_len < sizeof(struct binder_request)) {
-            const char *msg = "Incomplete request";
-            ipc_crypto_send_msg(&binder_crypto_child, sockfd,
-                    msg, strlen(msg), -1);
-            free(plain);
-            continue;
-        }
+        /* The answer is what went wrong, or a zero byte, which the socket
+         * of a bind comes with */
+        if (ipc_crypto_send_msg(&binder_crypto_child, sockfd, error,
+                    error[0] != '\0' ? strlen(error) : 1, fd) < 0 && fd >= 0)
+            err("binder child: failed to send bound socket");
+        if (fd >= 0)
+            close(fd);
+    }
+}
 
-        struct binder_request *req = (struct binder_request *)plain;
-        size_t header_size = sizeof(*req);
-        if (req->address_len == 0 ||
-                req->address_len > plain_len - header_size) {
-            char errbuf[128];
-            snprintf(errbuf, sizeof(errbuf),
-                    "Invalid address length: %zu", req->address_len);
-            ipc_crypto_send_msg(&binder_crypto_child, sockfd,
-                    errbuf, strlen(errbuf), -1);
-            free(plain);
-            continue;
-        }
+/* Do what a request of the main process asks for. Returns the socket of a
+ * bind, and -1 after a registration, or a failure which error then tells. */
+static int
+binder_handle_request(const struct binder_request *req, size_t len,
+        char *error, size_t error_size) {
+    if (len < sizeof(*req)) {
+        snprintf(error, error_size, "Incomplete request");
+        return -1;
+    }
 
-        if (req->cmd != BINDER_CMD_BIND && req->cmd != BINDER_CMD_REGISTER) {
-            const char *msg = "Unknown binder command";
-            ipc_crypto_send_msg(&binder_crypto_child, sockfd,
-                    msg, strlen(msg), -1);
-            free(plain);
-            continue;
-        }
+    if (req->address_len == 0 || req->address_len > len - sizeof(*req)) {
+        snprintf(error, error_size, "Invalid address length: %zu",
+                req->address_len);
+        return -1;
+    }
 
-        if (!binder_validate_sockaddr(req->address, req->address_len,
-                req->cmd == BINDER_CMD_BIND)) {
-            const char *msg = "Address family or format not permitted";
-            ipc_crypto_send_msg(&binder_crypto_child, sockfd,
-                    msg, strlen(msg), -1);
-            free(plain);
-            continue;
-        }
+    if (req->cmd != BINDER_CMD_BIND && req->cmd != BINDER_CMD_REGISTER) {
+        snprintf(error, error_size, "Unknown binder command");
+        return -1;
+    }
 
-        if (req->cmd == BINDER_CMD_REGISTER) {
-            if (allowlist_add(&allowed_addrs, &allowed_count,
-                        &allowed_capacity, req->address,
-                        req->address_len) < 0) {
-                const char *msg = "Unable to add to the allowlist";
-                ipc_crypto_send_msg(&binder_crypto_child, sockfd,
-                        msg, strlen(msg), -1);
-            } else {
-                uint8_t status = 0;
-                ipc_crypto_send_msg(&binder_crypto_child, sockfd,
-                        &status, sizeof(status), -1);
-            }
-            free(plain);
-            continue;
-        }
+    if (!binder_validate_sockaddr(req->address, req->address_len,
+            req->cmd == BINDER_CMD_BIND)) {
+        snprintf(error, error_size, "Address family or format not permitted");
+        return -1;
+    }
 
-        if (allowed_count == 0) {
-            const char *msg = "Binder allowlist empty; cannot bind";
-            ipc_crypto_send_msg(&binder_crypto_child, sockfd,
-                    msg, strlen(msg), -1);
-            free(plain);
-            continue;
-        }
+    if (req->cmd == BINDER_CMD_REGISTER) {
+        if (allowlist_add(&allowed_addrs, &allowed_count, &allowed_capacity,
+                    req->address, req->address_len) < 0)
+            snprintf(error, error_size, "Unable to add to the allowlist");
+        return -1;
+    }
 
-        if (!allowlist_contains(allowed_addrs, allowed_count,
-                    req->address, req->address_len)) {
-            const char *msg = "Requested bind address not in allowlist";
-            ipc_crypto_send_msg(&binder_crypto_child, sockfd,
-                    msg, strlen(msg), -1);
-            free(plain);
-            continue;
-        }
+    if (allowed_count == 0) {
+        snprintf(error, error_size, "Binder allowlist empty; cannot bind");
+        return -1;
+    }
 
-        int socket_type = req->reserved[0] ? SOCK_DGRAM : SOCK_STREAM;
+    if (!allowlist_contains(allowed_addrs, allowed_count,
+                req->address, req->address_len)) {
+        snprintf(error, error_size, "Requested bind address not in allowlist");
+        return -1;
+    }
+
+    return binder_open_socket(req, error, error_size);
+}
+
+/* The socket a validated request asks for, bound, or -1 with the reason in
+ * error */
+static int
+binder_open_socket(const struct binder_request *req, char *error,
+        size_t error_size) {
+    int on = 1;
+    int type = req->reserved[0] ? SOCK_DGRAM : SOCK_STREAM;
+    int flags = 0;
 #ifdef SOCK_CLOEXEC
-        socket_type |= SOCK_CLOEXEC;
+    flags = SOCK_CLOEXEC;
 #endif
-        int fd = socket_as_user(req->address[0].sa_family, socket_type,
-                binder_run_uid);
-        if (fd < 0) {
-            char errbuf[128];
-            snprintf(errbuf, sizeof(errbuf), "socket(): %s", strerror(errno));
-            ipc_crypto_send_msg(&binder_crypto_child, sockfd,
-                    errbuf, strlen(errbuf), -1);
-            free(plain);
-            continue;
-        }
+    const char *step = "socket()";
+    int fd = socket_as_user(req->address[0].sa_family, type | flags,
+            binder_run_uid);
+    if (fd < 0)
+        goto fail;
 
-        if (set_cloexec(fd) < 0) {
-            int saved_errno = errno;
-            char errbuf[128];
-            snprintf(errbuf, sizeof(errbuf), "fcntl(FD_CLOEXEC): %s",
-                    strerror(saved_errno));
-            close(fd);
-            ipc_crypto_send_msg(&binder_crypto_child, sockfd,
-                    errbuf, strlen(errbuf), -1);
-            free(plain);
-            continue;
-        }
+    step = "fcntl(FD_CLOEXEC)";
+    if (set_cloexec(fd) < 0)
+        goto fail;
 
-        int on = 1;
-        if (listen_socket_reuseaddr(req->reserved[0] ? SOCK_DGRAM : SOCK_STREAM) &&
-                setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on)) < 0) {
-            char errbuf[128];
-            snprintf(errbuf, sizeof(errbuf),
-                    "setsockopt SO_REUSEADDR failed: %s", strerror(errno));
-            close(fd);
-            ipc_crypto_send_msg(&binder_crypto_child, sockfd,
-                    errbuf, strlen(errbuf), -1);
-            free(plain);
-            continue;
-        }
+    step = "setsockopt SO_REUSEADDR failed";
+    if (listen_socket_reuseaddr(type) &&
+            setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on)) < 0)
+        goto fail;
 
 #ifdef IPV6_V6ONLY
-        if (req->reserved[1] != 0 &&
-                req->address[0].sa_family == AF_INET6) {
-            int v6only = req->reserved[1] == 1;
-            if (setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY,
-                    &v6only, sizeof(v6only)) < 0) {
-                char errbuf[128];
-                snprintf(errbuf, sizeof(errbuf),
-                        "setsockopt IPV6_V6ONLY failed: %s",
-                        strerror(errno));
-                close(fd);
-                ipc_crypto_send_msg(&binder_crypto_child, sockfd,
-                        errbuf, strlen(errbuf), -1);
-                free(plain);
-                continue;
-            }
-        }
-#endif
+    if (req->reserved[1] != 0 && req->address[0].sa_family == AF_INET6) {
+        int v6only = req->reserved[1] == 1;
 
-        /* SO_REUSEPORT must be set before bind() on every socket that
-         * shares the port; setting it on the returned socket afterwards
-         * would not allow further binds to the same address. */
-        if (req->reserved[2]) {
-#ifdef SO_REUSEPORT
-            if (setsockopt(fd, SOL_SOCKET, SO_REUSEPORT,
-                    &on, sizeof(on)) < 0) {
-                char errbuf[128];
-                snprintf(errbuf, sizeof(errbuf),
-                        "setsockopt SO_REUSEPORT failed: %s",
-                        strerror(errno));
-                close(fd);
-                ipc_crypto_send_msg(&binder_crypto_child, sockfd,
-                        errbuf, strlen(errbuf), -1);
-                free(plain);
-                continue;
-            }
-#else
-            const char *msg = "SO_REUSEPORT not supported on this platform";
-            close(fd);
-            ipc_crypto_send_msg(&binder_crypto_child, sockfd,
-                    msg, strlen(msg), -1);
-            free(plain);
-            continue;
-#endif
-        }
-
-        /* Like the main process, create a unix socket node that anyone
-         * may connect to, whatever umask the daemon runs with. */
-        mode_t old_umask = umask(0111);
-        int bound;
-#ifndef __OpenBSD__
-        if (req->address[0].sa_family == AF_UNIX)
-            bound = binder_bind_unix(fd,
-                    (const struct sockaddr_un *)req->address);
-        else
-#endif
-            bound = bind(fd, req->address, req->address_len);
-        int bind_errno = errno;
-        umask(old_umask);
-        if (bound < 0) {
-            char errbuf[128];
-            snprintf(errbuf, sizeof(errbuf), "bind(): %s", strerror(bind_errno));
-            close(fd);
-            ipc_crypto_send_msg(&binder_crypto_child, sockfd,
-                    errbuf, strlen(errbuf), -1);
-            free(plain);
-            continue;
-        }
-
-        uint8_t status = 0;
-        if (ipc_crypto_send_msg(&binder_crypto_child, sockfd,
-                &status, sizeof(status), fd) < 0) {
-            err("binder child: failed to send bound socket");
-        }
-        close(fd);
-        free(plain);
+        step = "setsockopt IPV6_V6ONLY failed";
+        if (setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY,
+                &v6only, sizeof(v6only)) < 0)
+            goto fail;
     }
+#endif
+
+    /* SO_REUSEPORT must be set before bind() on every socket that
+     * shares the port; setting it on the returned socket afterwards
+     * would not allow further binds to the same address. */
+    if (req->reserved[2]) {
+#ifdef SO_REUSEPORT
+        step = "setsockopt SO_REUSEPORT failed";
+        if (setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &on, sizeof(on)) < 0)
+            goto fail;
+#else
+        snprintf(error, error_size,
+                "SO_REUSEPORT not supported on this platform");
+        close(fd);
+        return -1;
+#endif
+    }
+
+    /* Like the main process, create a unix socket node that anyone
+     * may connect to, whatever umask the daemon runs with. */
+    mode_t old_umask = umask(0111);
+    int bound;
+#ifndef __OpenBSD__
+    if (req->address[0].sa_family == AF_UNIX)
+        bound = binder_bind_unix(fd,
+                (const struct sockaddr_un *)req->address);
+    else
+#endif
+        bound = bind(fd, req->address, req->address_len);
+    int bind_errno = errno;
+    umask(old_umask);
+    errno = bind_errno;
+    step = "bind()";
+    if (bound < 0)
+        goto fail;
+
+    return fd;
+
+fail:
+    snprintf(error, error_size, "%s: %s", step, strerror(errno));
+    if (fd >= 0)
+        close(fd);
+    return -1;
 }
 
 #ifndef __OpenBSD__
