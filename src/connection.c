@@ -3505,45 +3505,22 @@ bind_source(int fd, const struct sockaddr *addr, socklen_t len) {
 
 static void
 initiate_server_connect(struct Connection *con, struct ev_loop *loop) {
-    if (sockaddr_is_multicast(&con->server.addr)) {
-        char server[ADDRESS_BUFFER_SIZE];
-        char client[INET6_ADDRSTRLEN + 8];
-        warn("Refusing multicast backend address %s for %.*s from %s",
-                display_sockaddr(&con->server.addr,
-                    con->server.addr_len,
-                    server, sizeof(server)),
-                (int)con->hostname_len,
-                con->hostname ? con->hostname : "",
-                display_sockaddr(&con->client.addr,
-                    con->client.addr_len,
-                    client, sizeof(client)));
-        abort_connection(con, loop);
-        return;
-    }
+    const char *refusal = NULL;
 
+    if (sockaddr_is_multicast(&con->server.addr))
+        refusal = "Refusing multicast backend address";
     /* The kernel connects to the unspecified address as to one of this
      * host's, which a client could lead a '*' entry back to without the
      * loop guard of accept_connection() seeing the address it compares */
-    if (con->wildcard && sockaddr_is_unspecified(&con->server.addr)) {
-        char server[ADDRESS_BUFFER_SIZE];
-        char client[INET6_ADDRSTRLEN + 8];
-        warn("Refusing the unspecified address %s for %.*s from %s",
-                display_sockaddr(&con->server.addr,
-                    con->server.addr_len,
-                    server, sizeof(server)),
-                (int)con->hostname_len,
-                con->hostname ? con->hostname : "",
-                display_sockaddr(&con->client.addr,
-                    con->client.addr_len,
-                    client, sizeof(client)));
-        abort_connection(con, loop);
-        return;
-    }
+    else if (con->wildcard && sockaddr_is_unspecified(&con->server.addr))
+        refusal = "Refusing the unspecified address";
+    else if (!backend_acl_allows(&con->server.addr))
+        refusal = "backend ACL denied connection to";
 
-    if (!backend_acl_allows(&con->server.addr)) {
+    if (refusal != NULL) {
         char server[ADDRESS_BUFFER_SIZE];
         char client[INET6_ADDRSTRLEN + 8];
-        warn("backend ACL denied connection to %s for %.*s from %s",
+        warn("%s %s for %.*s from %s", refusal,
                 display_sockaddr(&con->server.addr,
                     con->server.addr_len,
                     server, sizeof(server)),
