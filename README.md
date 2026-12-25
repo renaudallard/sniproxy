@@ -1083,7 +1083,9 @@ Inspect with `ss -tlnp` or `netstat -tlnp`. For multi-worker setups, set
   the checks, and have the log written to that file.
 - On OpenBSD, the directories holding the log files and the pidfile
   must already exist before launch, because unveil cannot reveal what is
-  not there. The files themselves may be missing.
+  not there. The files themselves may be missing. So may the directory of
+  a Unix socket backend, with a warning, but that backend then answers
+  only after a restart.
 
 **HTTP/2 connection coalescing routes to the wrong backend**
 

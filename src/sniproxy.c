@@ -218,9 +218,12 @@ openbsd_unveil_path(const char *path, const char *permissions, int allow_create)
      * so its directory needs no unveil of its own, which would open all
      * of it, as all of /var/run for a pidfile there */
     if (unveil(path, permissions) == -1) {
-        if (!(allow_create && errno == ENOENT)) {
+        /* Only a missing directory gives ENOENT */
+        if (errno != ENOENT)
             fatal("unveil %s failed: %s", path, strerror(errno));
-        }
+        if (!allow_create)
+            warn("The directory of %s is missing: it can only be reached "
+                    "after a restart", path);
     }
 }
 
