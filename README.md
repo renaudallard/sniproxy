@@ -572,9 +572,11 @@ nameserver dot://dns.quad9.net
 
 Each DoT lookup not answered from the c-ares cache, off unless
 `cache_ttl` is set, opens a new connection, with its TCP and TLS
-handshakes, and closes it once answered. Connections are not kept open
-between lookups, as some servers drop such a connection with a query on
-it still unanswered.
+handshakes, and closes it once answered; lookups under way at the same
+time share one. Connections are not kept open between lookups, as some
+servers drop such a connection with a query on it still unanswered. A
+connection on which nothing comes back for 5 seconds is closed, and its
+lookups are sent again on a new one.
 
 ### Listener and table
 

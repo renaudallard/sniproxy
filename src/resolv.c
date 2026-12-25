@@ -182,8 +182,11 @@ struct ResolverChildDotSocket {
     int base_events;
     int handshake_events;
     int failed;
+    ev_tstamp waiting;      /* since when nothing came back, or 0 */
     struct ResolverChildDotSocket *next;
 };
+/* A DNS-over-TLS connection that waits this long is given up */
+#define RESOLVER_DOT_SILENT_TIMEOUT 5.0
 
 #define RESOLVER_IPC_CHANNEL_ID 0x52535652u
 
@@ -420,6 +423,7 @@ static void resolver_child_deferred_free_cb(struct ev_loop *loop, struct ev_time
 static void resolver_child_dot_apply_cb(struct ev_loop *loop, struct ev_timer *w, int revents);
 static void resolver_child_use_dot_socket_functions(void);
 static void resolver_child_schedule_timeout(struct ev_loop *loop);
+static void resolver_child_dot_drop_silent(void);
 static void resolver_child_cares_io_cb(struct ev_loop *loop, struct ev_io *w, int revents);
 static void resolver_child_process_fd(ares_socket_t read_fd, ares_socket_t write_fd);
 static void resolver_child_sock_state_cb(void *data, ares_socket_t socket_fd, int readable, int writable);
@@ -2720,6 +2724,7 @@ resolver_child_dns_timeout_cb(struct ev_loop *loop, struct ev_timer *w __attribu
         return;
 
     resolver_child_process_fd(ARES_SOCKET_BAD, ARES_SOCKET_BAD);
+    resolver_child_dot_drop_silent();
 
     resolver_child_schedule_timeout(loop);
 }
@@ -3592,6 +3597,7 @@ resolver_child_dot_socket_attach(ares_socket_t fd, struct ResolverDotServer *ser
     sock->base_events = 0;
     sock->handshake_events = EV_READ | EV_WRITE;
     sock->failed = 0;
+    sock->waiting = resolver_clock();
 
     sock->ssl = SSL_new(child_dot_ssl_ctx);
     if (sock->ssl == NULL) {
@@ -3685,6 +3691,7 @@ resolver_child_dot_ensure_handshake(struct ResolverChildDotSocket *sock) {
     int saved_errno = errno;
     if (ret == 1) {
         sock->handshake_complete = 1;
+        sock->waiting = 0.0;
         if (sock->forcing_events) {
             resolver_child_watch_fd(child_loop, sock->fd, sock->base_events);
             sock->forcing_events = 0;
@@ -3724,6 +3731,29 @@ resolver_child_dot_ensure_handshake(struct ResolverChildDotSocket *sock) {
     sock->failed = 1;
     errno = ECONNABORTED;
     return -1;
+}
+
+/* c-ares keeps a TCP connection for as long as queries wait on it, even
+ * when each of them times out. Fail one that has not answered at all for
+ * a while, so that it sends them again on a new one. */
+static void
+resolver_child_dot_drop_silent(void) {
+    struct ResolverChildDotSocket *sock = child_dot_socket_list;
+    ev_tstamp now = resolver_clock();
+
+    while (sock != NULL) {
+        if (sock->failed || sock->waiting == 0.0 ||
+                now - sock->waiting < RESOLVER_DOT_SILENT_TIMEOUT) {
+            sock = sock->next;
+            continue;
+        }
+        warn("resolver child: no answer on a DoT connection for %.0f "
+                "seconds, closing it", RESOLVER_DOT_SILENT_TIMEOUT);
+        sock->failed = 1;
+        resolver_child_ares_process(sock->fd, ARES_SOCKET_BAD);
+        /* c-ares closed it, and maybe others: start again */
+        sock = child_dot_socket_list;
+    }
 }
 
 static ares_socket_t
@@ -3796,8 +3826,10 @@ resolver_child_dot_arecvfrom(ares_socket_t fd, void *buffer, size_t len, int fla
     errno = 0;
     int ret = SSL_read(sock->ssl, buffer, (int)len);
     int saved_errno = errno;
-    if (ret > 0)
+    if (ret > 0) {
+        sock->waiting = 0.0;
         return ret;
+    }
 
     int errcode = SSL_get_error(sock->ssl, ret);
     if (errcode == SSL_ERROR_WANT_READ || errcode == SSL_ERROR_WANT_WRITE) {
@@ -3875,6 +3907,8 @@ resolver_child_dot_asendv(ares_socket_t fd, const struct iovec *iov, int iovcnt,
     if (use_heap)
         free(buf);
 
+    if (sock->waiting == 0.0)
+        sock->waiting = resolver_clock();
     if (ret > 0)
         return ret;
 
