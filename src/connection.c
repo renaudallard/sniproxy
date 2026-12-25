@@ -85,6 +85,9 @@
 #define SERVER_BUFFER_MIN_SIZE 32768
 #define SERVER_BUFFER_MAX_SIZE (1U << 20)
 #define BUFFER_SHRINK_IDLE_SECONDS 1.0
+/* Connections whose buffers are shrunk in one go, which holds up the others
+ * for about 14 microseconds each */
+#define BUFFER_SHRINK_BATCH 4096
 #define LINGER_TIMEOUT 2.0  /* seconds */
 
 static double connection_idle_timeout = CONNECTION_DEFAULT_IDLE_TIMEOUT;
@@ -2411,7 +2414,8 @@ shrink_idle_buffers(ev_tstamp now, int force) {
         con->shrink_deadline = now + BUFFER_SHRINK_IDLE_SECONDS;
     }
 
-    while ((con = TAILQ_FIRST(&shrink_candidates)) != NULL) {
+    for (int i = 0; i < BUFFER_SHRINK_BATCH &&
+            (con = TAILQ_FIRST(&shrink_candidates)) != NULL; i++) {
         if (!force && con->shrink_deadline > now)
             break;
 
