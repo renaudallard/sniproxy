@@ -56,6 +56,7 @@ static uint32_t backend_regex_match_limit(size_t, size_t);
 static int pattern_has_regex_metachar(const char *);
 static int set_literal(struct Backend *);
 static int literal_can_match(const struct Backend *);
+static const char *pattern_error(int, PCRE2_UCHAR *, size_t);
 static int compile_pattern(struct Backend *);
 
 static uint32_t
@@ -214,6 +215,14 @@ literal_can_match(const struct Backend *backend) {
     return sanitize_hostname(name, &len, sizeof(name) - 1);
 }
 
+static const char *
+pattern_error(int code, PCRE2_UCHAR *msg, size_t size) {
+    if (pcre2_get_error_message(code, msg, size) < 0)
+        snprintf((char *)msg, size, "error %d", code);
+
+    return (const char *)msg;
+}
+
 static int
 compile_pattern(struct Backend *backend) {
     int reerr;
@@ -232,8 +241,11 @@ compile_pattern(struct Backend *backend) {
         pcre2_compile((const uint8_t *)backend->pattern, PCRE2_ZERO_TERMINATED,
                 PCRE2_CASELESS, &reerr, &reerroffset, NULL);
     if (backend->pattern_re == NULL) {
-        err("Regex compilation of \"%s\" failed: %d, offset %zu",
-                backend->pattern, reerr, reerroffset);
+        PCRE2_UCHAR msg[128];
+
+        err("Regex compilation of \"%s\" failed at offset %zu: %s",
+                backend->pattern, reerroffset,
+                pattern_error(reerr, msg, sizeof(msg)));
         return 0;
     }
 
@@ -343,10 +355,9 @@ lookup_backend(const struct Backend_head *head, const char *name,
         if (ret != PCRE2_ERROR_NOMATCH) {
             PCRE2_UCHAR msg[128];
 
-            if (pcre2_get_error_message(ret, msg, sizeof(msg)) < 0)
-                snprintf((char *)msg, sizeof(msg), "error %d", ret);
             warn("Matching %.*s against pattern %s failed: %s, refusing",
-                    (int)name_len, name, iter->pattern, (const char *)msg);
+                    (int)name_len, name, iter->pattern,
+                    pattern_error(ret, msg, sizeof(msg)));
             *match_error = 1;
             return NULL;
         }
