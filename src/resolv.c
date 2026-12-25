@@ -2103,8 +2103,11 @@ resolver_child_setup_dns(struct ev_loop *loop, char **nameservers,
     int status = ares_init_options(&child_channel, options_ptr, optmask);
     if (status == ARES_SUCCESS) {
         options.flags |= ARES_FLAG_NOSEARCH;
+        /* ares_getaddrinfo() ignores the flag before c-ares 1.23 */
+        options.domains = NULL;
+        options.ndomains = 0;
         status = ares_init_options(&child_channel_as_is, options_ptr,
-                optmask | ARES_OPT_FLAGS);
+                optmask | ARES_OPT_FLAGS | ARES_OPT_DOMAINS);
     }
     if (status != ARES_SUCCESS) {
         err("resolver child: ares_init failed: %s", ares_strerror(status));
