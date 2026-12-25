@@ -162,6 +162,7 @@ static void connection_pass_eof(struct Connection *, struct ev_loop *);
 static int server_connecting(const struct Connection *);
 static int backend_connect_pending(const struct Connection *);
 static int server_eof_pending(const struct Connection *);
+static int backend_answered(const struct Connection *);
 static void server_failed(struct Connection *, struct ev_loop *);
 static void push_abort_message(struct Connection *);
 static void stop_idle_timer(struct Connection *, struct ev_loop *);
@@ -2564,7 +2565,7 @@ connection_idle_cb(struct ev_loop *loop, struct ev_timer *w, int revents __attri
 #ifdef USE_SO_SPLICE
             !con->spliced &&
 #endif
-            backend_connect_pending(con)) {
+            !backend_answered(con) && backend_connect_pending(con)) {
         warn("Backend of the connection from %s did not answer within "
                 "%.0f seconds",
                 display_sockaddr(&con->client.addr, con->client.addr_len,
@@ -3954,6 +3955,13 @@ close_client_socket(struct Connection *con, struct ev_loop *loop) {
         con->state = CLIENT_CLOSED;
 }
 
+/* A backend that ended its data may have done so without answering, but
+ * the client has been told that end and cannot take more */
+static int
+backend_answered(const struct Connection *con) {
+    return con->server.buffer->rx_bytes > 0 || con->server_eof;
+}
+
 /*
  * The backend socket failed. A backend that never answered, such as one
  * that refused the connection, gets the client the protocol's abort
@@ -3963,9 +3971,7 @@ close_client_socket(struct Connection *con, struct ev_loop *loop) {
  */
 static void
 server_failed(struct Connection *con, struct ev_loop *loop) {
-    /* A backend that ended its data may have done so without answering,
-     * but the client has been told that end and cannot take more */
-    int answered = con->server.buffer->rx_bytes > 0 || con->server_eof;
+    int answered = backend_answered(con);
 
     close_server_socket(con, loop);
     if (!client_socket_open(con))
