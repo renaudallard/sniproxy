@@ -4,39 +4,10 @@ use strict;
 use warnings;
 use File::Basename;
 use lib dirname (__FILE__);
-use TestUtils;
+use TestUtils qw(:DEFAULT proxy worker);
 use TestHTTPD;
 use File::Temp;
 use IO::Socket::INET;
-
-sub proxy {
-    my $config = shift;
-
-    exec(@_, '../src/sniproxy', '-f', '-c', $config);
-}
-
-sub worker($$$$) {
-    my ($hostname, $path, $port, $requests) = @_;
-
-    for (my $i = 0; $i < $requests; $i++) {
-        system('curl',
-                '-s', '-S', '--fail',
-                '-H', "Host: $hostname",
-                '-o', '/dev/null',
-                "http://localhost:$port/$path");
-
-        if ($? == -1) {
-            die "failed to execute: $!\n";
-        } elsif ($? & 127) {
-            printf STDERR "child died with signal %d, %s coredump\n", ($? & 127), ($? & 128) ? 'with' : 'without';
-            exit 255;
-        } elsif ($? >> 8) {
-            exit $? >> 8;
-        }
-    }
-    # Success
-    exit 0;
-}
 
 sub make_source_config($$) {
     my $proxy_port = shift;

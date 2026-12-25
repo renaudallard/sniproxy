@@ -4,7 +4,7 @@ use strict;
 use warnings;
 use File::Basename;
 use lib dirname (__FILE__);
-use TestUtils;
+use TestUtils qw(:DEFAULT proxy);
 use TestHTTPD;
 use File::Temp;
 
@@ -38,12 +38,6 @@ END
     close ($fh);
 
     return $filename;
-}
-
-sub proxy {
-    my $config = shift;
-
-    exec(@_, '../src/sniproxy', '-f', '-c', $config);
 }
 
 sub request($$) {

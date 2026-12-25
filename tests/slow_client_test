@@ -4,17 +4,11 @@ use strict;
 use warnings;
 use File::Basename;
 use lib dirname (__FILE__);
-use TestUtils;
+use TestUtils qw(:DEFAULT proxy);
 use TestHTTPD;
 use File::Temp;
 use IO::Socket::INET;
 use Time::HiRes;
-
-sub proxy {
-    my $config = shift;
-
-    exec(@_, '../src/sniproxy', '-f', '-c', $config);
-}
 
 sub slow_client($$) {
     my $port = shift;

@@ -8,6 +8,8 @@ require File::Temp;
 require Exporter;
 our @ISA = qw(Exporter);
 our @EXPORT = qw(start_child reap_children wait_for_type wait_for_port make_config find_free_port test_user test_group test_ids log_tempfile);
+# Not by default, as some tests have ones of their own
+our @EXPORT_OK = qw(proxy worker);
 our $VERSION = '0.01';
 
 $SIG{CHLD} = \&REAPER;
@@ -182,6 +184,37 @@ sub find_free_port {
         $allocated_ports{$port} = 1;
         return $port;
     }
+}
+
+# Run sniproxy, under the command given after its configuration if any
+sub proxy {
+    my $config = shift;
+
+    exec(@_, '../src/sniproxy', '-f', '-c', $config);
+}
+
+# Make requests through the proxy, and exit with 0 when all succeed
+sub worker($$$$) {
+    my ($hostname, $path, $port, $requests) = @_;
+
+    for (my $i = 0; $i < $requests; $i++) {
+        system('curl',
+                '-s', '-S', '--fail',
+                '-H', "Host: $hostname",
+                '-o', '/dev/null',
+                "http://localhost:$port/$path");
+
+        if ($? == -1) {
+            die "failed to execute: $!\n";
+        } elsif ($? & 127) {
+            printf STDERR "child died with signal %d, %s coredump\n", ($? & 127), ($? & 128) ? 'with' : 'without';
+            exit 255;
+        } elsif ($? >> 8) {
+            exit $? >> 8;
+        }
+    }
+    # Success
+    exit 0;
 }
 
 sub make_config($$) {

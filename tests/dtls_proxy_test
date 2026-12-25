@@ -12,7 +12,7 @@ use strict;
 use warnings;
 use File::Basename;
 use lib dirname (__FILE__);
-use TestUtils;
+use TestUtils qw(:DEFAULT proxy);
 use File::Temp;
 use IO::Select;
 use IO::Socket::INET;
@@ -30,12 +30,6 @@ my $other_hello = pack('H*',
     '41fefda0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4' .
     'b5b6b7b8b9babbbcbdbebf00000004002f00ff0100001300' .
     '00000f000d00000a6f746865722e74657374');
-
-sub proxy {
-    my $config = shift;
-
-    exec(@_, '../src/sniproxy', '-f', '-c', $config);
-}
 
 # Log each datagram received and answer it
 sub udp_backend($$) {
