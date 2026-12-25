@@ -382,7 +382,7 @@ binder_spawn_child(void) {
 #endif
 
     if (socketpair(AF_UNIX, socket_type, 0, sockets) < 0) {
-        err("sockpair: %s", strerror(errno));
+        err("socketpair: %s", strerror(errno));
         return -1;
     }
 
@@ -555,10 +555,11 @@ bind_socket(const struct sockaddr *addr, size_t addr_len, int sock_type,
         if (binder_send_request(buffer.bytes, request_len) < 0) {
             /* EPROTO means a partial frame reached the child, leaving the
              * stream desynced; only a fresh channel recovers from that. */
-            if ((errno == EPIPE || errno == ECONNRESET || errno == EPROTO) &&
-                    binder_restart_child() == 0)
+            int send_errno = errno;
+            if ((send_errno == EPIPE || send_errno == ECONNRESET ||
+                        send_errno == EPROTO) && binder_restart_child() == 0)
                 continue;
-            err("binder request send failed: %s", strerror(errno));
+            err("binder request send failed: %s", strerror(send_errno));
             return -1;
         }
 
@@ -566,20 +567,22 @@ bind_socket(const struct sockaddr *addr, size_t addr_len, int sock_type,
         size_t reply_len = 0;
         int received_fd = -1;
         int rc = binder_recv_reply(&reply, &reply_len, &received_fd);
+        int recv_errno = errno;
         if (rc <= 0) {
             free(reply);
+            errno = recv_errno;
             if (rc < 0 && binder_drop_unanswered())
                 return -1;
             /* rc == 0 is end of stream: the binder child died before
              * replying. recvmsg() does not set errno in that case, so
              * it must not be consulted. */
-            if ((rc == 0 || errno == EPIPE || errno == ECONNRESET) &&
+            if ((rc == 0 || recv_errno == EPIPE || recv_errno == ECONNRESET) &&
                     binder_restart_child() == 0)
                 continue;
             if (rc == 0)
                 err("binder closed the IPC socket");
             else
-                err("binder response recv failed: %s", strerror(errno));
+                err("binder response recv failed: %s", strerror(recv_errno));
             return -1;
         }
 
