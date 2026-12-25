@@ -534,22 +534,7 @@ main(int argc, char **argv) {
 
     tls_set_min_client_hello_version(min_tls_major, min_tls_minor);
 
-    unsigned int loop_flags = 0;
-#ifdef EVFLAG_FORKCHECK
-    loop_flags |= EVFLAG_FORKCHECK;
-#endif
-#ifdef EVFLAG_NOENV
-    loop_flags |= EVFLAG_NOENV;
-#endif
-#ifdef __linux__
-#ifdef EVFLAG_SIGNALFD
-    loop_flags |= EVFLAG_SIGNALFD;
-#endif
-#ifdef EVFLAG_NOINOTIFY
-    loop_flags |= EVFLAG_NOINOTIFY;
-#endif
-#endif
-    loop = ev_default_loop(loop_flags);
+    loop = ev_default_loop(0);
     if (loop == NULL) {
         fatal("Unable to initialize libev main loop");
     }
