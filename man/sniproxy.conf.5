@@ -473,8 +473,10 @@ records arrive, and use A records only when there is no AAAA record or
 no route to its address.
 .PP
 A query is sent up to five times to each server, waiting at most 2 seconds
-for the first answer and 3 for the later ones, or up to three times,
-waiting 2, 4 and 8 seconds, when built with c-ares older than 1.22. The
+for the first answer and 3 for the later ones, so one that always needs
+longer than that cannot be used over UDP. Built with c-ares older than 1.22
+it is sent up to three times, waiting 2, 4 and 8 seconds, or once, waiting
+5 seconds, over DNS over TLS. The
 \fBtimeout\fR and \fBattempts\fR options of \fBresolv.conf\fR(5) are
 not used.
 .PP

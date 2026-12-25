@@ -971,9 +971,10 @@ That gives:
   the channel to it instead of failing with a 503
 
 A query is sent up to five times to each server, waiting at most 2
-seconds for the first answer and 3 for the later ones, or up to three
-times, waiting 2, 4 and 8 seconds, when built with c-ares older than
-1.22. The `timeout` and `attempts` options of `/etc/resolv.conf` are not
+seconds for the first answer and 3 for the later ones, so one that always
+needs longer than that cannot be used over UDP. Built with c-ares older
+than 1.22 it is sent up to three times, waiting 2, 4 and 8 seconds, or
+once, waiting 5 seconds, over DNS over TLS. The `timeout` and `attempts` options of `/etc/resolv.conf` are not
 used.
 
 sniproxy does not validate DNSSEC itself. `dnssec_validation relaxed`

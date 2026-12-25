@@ -1854,8 +1854,13 @@ resolver_child_setup_dns(struct ev_loop *loop, char **nameservers,
         resolver_child_exit(EXIT_FAILURE);
     }
 
-    if (child_dot_server_count > 0)
+    if (child_dot_server_count > 0) {
         options.flags |= ARES_FLAG_USEVC;
+#ifndef ARES_OPT_MAXTIMEOUTMS
+        /* Over TCP this c-ares asks each server once only */
+        options.timeout = 5000;
+#endif
+    }
 
     if (options.flags != 0)
         optmask |= ARES_OPT_FLAGS;
