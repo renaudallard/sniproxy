@@ -32,6 +32,7 @@
 #include <stdlib.h>
 #include <stdarg.h>
 #include <errno.h>
+#include <signal.h>
 #include <string.h>
 #include <syslog.h>
 #include <time.h>
@@ -1332,6 +1333,18 @@ obtain_file_sink(const char *filepath) {
 
     if (!logger_process_enabled || !logger_parent_fs_locked) {
         struct stat st;
+
+        /* Ended by a signal before it hands its log files over, a start as
+         * root would leave files of root's that the next start refuses.
+         * main() lets the signals through again. */
+        if (geteuid() == 0 && !log_files_write_only) {
+            sigset_t mask;
+            sigemptyset(&mask);
+            sigaddset(&mask, SIGTERM);
+            sigaddset(&mask, SIGINT);
+            (void)sigprocmask(SIG_BLOCK, &mask, NULL);
+        }
+
         int fd = log_file_open(-1, filepath, &st, &sink->trusted);
         if (fd < 0) {
             int saved_errno = errno;
