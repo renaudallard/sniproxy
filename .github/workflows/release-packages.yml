@@ -15,7 +15,7 @@ on:
         required: true
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   DEBIAN_FRONTEND: noninteractive
@@ -1196,6 +1196,8 @@ jobs:
   publish:
     name: Upload Release Assets
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     needs:
       - detect-versions
       - build-deb-ubuntu-stable

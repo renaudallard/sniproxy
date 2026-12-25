@@ -11,6 +11,10 @@ on:
         required: false
         default: '3600'
 
+permissions:
+  contents: read
+  issues: write
+
 jobs:
   continuous-fuzz:
     runs-on: ubuntu-latest
