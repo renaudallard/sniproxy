@@ -23,6 +23,7 @@ TESTS = $(UNIT_TESTS) \
         seccomp_test
 
 TESTS += functional_test \
+         access_test \
          hostname_test \
          wildcard_test \
          wildcard_loop_test \
@@ -59,7 +60,8 @@ LOG_COMPILER = $(SHELL) $(srcdir)/check_output.sh
 # Perl integration tests and their harness modules are not built, so
 # automake does not distribute them automatically.
 EXTRA_DIST = check_output.sh \
-                 functional_test \
+             access_test \
+             functional_test \
              hostname_test \
              wildcard_test \
              wildcard_loop_test \

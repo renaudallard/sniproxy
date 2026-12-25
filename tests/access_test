@@ -1,0 +1,326 @@
+#!/usr/bin/env perl
+
+use strict;
+use warnings;
+use File::Basename;
+use lib dirname (__FILE__);
+use TestUtils;
+use File::Temp;
+use IO::Socket::INET;
+use IO::Socket::UNIX;
+use IO::Select;
+
+my %port = map { $_ => find_free_port() } qw(acl header first second dtls dtls_acl backend);
+
+# The second configuration turns every answer of the first one around
+my %first = (
+    limits => 'max_connections 5',
+    acl => 'deny_except { 192.0.2.0/24 }',
+    backend_acl => 'deny_except { 192.0.2.0/24 }',
+    only => $port{'first'},
+);
+my %second = (
+    limits => "per_ip_max_connections 3\nhttp_max_headers 10",
+    acl => 'deny_except { 127.0.0.0/8 }',
+    backend_acl => 'deny_except { 127.0.0.0/8 }',
+    only => $port{'second'},
+);
+
+# What has to be refused at the end of a configuration that is fine
+my @refused = (
+    ['an unterminated quote', 'idle_timeout "60'],
+    ['a word over the limit', "table t {\n" . 'a' x 5000 . " 127.0.0.1\n}\n"],
+    ['a missing brace', "table t {\na 127.0.0.1\n"],
+    ['a broken pattern', "table t {\n(a 127.0.0.1\n}\n"],
+    ['both acl policies', "listen 127.0.0.1 1 {\nacl allow_except { 10.0.0.0/8 }\n}\n"],
+    ['source client with proxy_protocol',
+            "listen 127.0.0.1 1 {\nproxy_protocol on\nsource client\n}\n"],
+);
+
+# A DTLS ClientHello for "localhost", as in dtls_proxy_test
+my $hello = pack('H*',
+    '16fefd0000000000000000004c0100004000000000000000' .
+    '40fefd0102030405060708090a0b0c0d0e0f101112131415' .
+    '161718191a1b1c1d1e1f2000000004002f00ff0100001200' .
+    '00000e000c0000096c6f63616c686f7374');
+
+my $config;
+# As root its whole path would have to be one that only root can change
+my $socket = $> == 0 ? '' : File::Temp::tempdir(CLEANUP => 1) . '/socket';
+my $access_log = log_tempfile();
+my $error_log = log_tempfile();
+my $failed = 0;
+
+sub proxy {
+    exec(command('-f', @_));
+}
+
+sub command {
+    my ($mode, @wrapper) = @_;
+
+    # As root the config is readable by the test user through its group
+    return (@wrapper, '../src/sniproxy', $mode, ($> == 0 ? '-g' : ()), '-c', $config);
+}
+
+sub write_config($%) {
+    my ($tail, %is) = @_;
+
+    # In place, so that the file keeps its owner and mode
+    open(my $fh, '+<', $config) or die "open $config: $!";
+    truncate($fh, 0) or die "truncate $config: $!";
+    print $fh <<END;
+user @{[test_user()]}
+group @{[test_group()]}
+per_ip_connection_rate 0
+$is{limits}
+backend_acl $is{backend_acl}
+
+error_log {
+    filename $error_log
+    priority debug
+}
+
+listen 127.0.0.1 $port{acl} {
+    proto http
+    acl $is{acl}
+    bad_requests log
+}
+
+listen 127.0.0.1 $port{header} {
+    proto http
+    proxy_protocol on
+    fallback 127.0.0.1:$port{backend} proxy_protocol
+    access_log $access_log
+}
+
+listen 127.0.0.1 $is{only} {
+    proto http
+}
+
+@{[$socket ? "listen unix:$socket {\n    proto http\n}" : '']}
+
+listen 127.0.0.1 $port{dtls} {
+    proto dtls
+}
+
+listen 127.0.0.1 $port{dtls_acl} {
+    proto dtls
+    acl $is{acl}
+}
+
+table {
+    localhost 127.0.0.1:$port{backend}
+    v1 127.0.0.1:$port{backend} proxy_protocol
+    v2 127.0.0.1:$port{backend} proxy_protocol_v2
+}
+END
+    print $fh $tail;
+    close($fh);
+}
+
+# Sends back what it got, headers of the PROXY protocol included
+sub backend {
+    my $server = IO::Socket::INET->new(LocalAddr => '127.0.0.1',
+                                       LocalPort => $port{'backend'},
+                                       Listen => 5,
+                                       ReuseAddr => 1)
+        or die "listen: $!";
+
+    while (my $client = $server->accept()) {
+        my $request = '';
+
+        while ($request !~ /\r\n\r\n\z/) {
+            last unless $client->sysread($request, 4096, length $request);
+        }
+        print $client "HTTP/1.0 200 OK\r\n\r\n$request";
+        $client->close();
+    }
+}
+
+sub udp_backend($) {
+    my $socket = shift;
+
+    while (my $peer = $socket->recv(my $datagram, 65536)) {
+        $socket->send('pong', 0, $peer);
+    }
+}
+
+sub check($$$) {
+    my ($what, $got, $expected) = @_;
+
+    return if $got eq $expected;
+    s/([^ -~])/sprintf("\\x%02x", ord($1))/ge for $got, $expected;
+    print STDERR "$what: got '$got', expected '$expected'\n";
+    $failed = 1;
+}
+
+sub client($) {
+    return IO::Socket::INET->new(PeerAddr => '127.0.0.1', PeerPort => shift);
+}
+
+# The status and the body of the answer to a request, if any
+sub answer($$$) {
+    my ($socket, $header, $host) = @_;
+    my $answer = '';
+
+    return ('no connection', '') unless $socket;
+    local $SIG{PIPE} = 'IGNORE';
+    $socket->send("${header}GET / HTTP/1.0\r\nHost: $host\r\n\r\n");
+    while (IO::Select->new($socket)->can_read(10)) {
+        last unless $socket->sysread($answer, 4096, length $answer);
+    }
+    my ($status, $body) = $answer =~ m/\AHTTP\/1\.\d (\d+).*?\r\n\r\n(.*)\z/s;
+    return ($status || 'closed', $body || '');
+}
+
+# How many of eight connections stay open at once
+sub held($) {
+    my $listener = shift;
+    my @open = map { client($port{$listener}) } 1 .. 8;
+    select(undef, undef, undef, 0.3);
+    return scalar(@open) - IO::Select->new(@open)->can_read(0);
+}
+
+# How many of the clients get an answer from the UDP backend. The first
+# datagram of a session is held until the second one.
+sub dtls_answers {
+    my $answers = 0;
+
+    for (1, 2) {
+        $_->send($hello) for @_;
+        select(undef, undef, undef, 0.3);
+    }
+    for my $client (IO::Select->new(@_)->can_read(0)) {
+        $client->recv(my $answer, 65536);
+        $answers++ if $answer eq 'pong';
+    }
+    return $answers;
+}
+
+sub dtls_clients($$) {
+    my ($listener, $count) = @_;
+
+    return map { IO::Socket::INET->new(PeerAddr => '127.0.0.1',
+            PeerPort => $port{$listener}, Proto => 'udp') } 1 .. $count;
+}
+
+sub unix_client {
+    return IO::Socket::UNIX->new(Peer => $socket);
+}
+
+# How many lines of a file match
+sub lines($$) {
+    my ($file, $pattern) = @_;
+
+    open(my $fh, '<', $file) or return 0;
+    return scalar(grep(/$pattern/, <$fh>));
+}
+
+sub check_first {
+    check('first acl', (answer(client($port{'acl'}), '', 'localhost'))[0], 'closed');
+    check('first backend_acl', (answer(client($port{'first'}), '', 'localhost'))[0], '503');
+    check('first unix socket', (answer(unix_client(), '', 'localhost'))[0], '503') if $socket;
+    check('first backend_acl of dtls', dtls_answers(dtls_clients('dtls', 1)), 0);
+    check('first acl of dtls', dtls_answers(dtls_clients('dtls_acl', 1)), 0);
+}
+
+sub check_second {
+    my ($when, @dtls) = @_;
+    my $request = "GET / HTTP/1.0\r\nHost: %s\r\n\r\n";
+    my $v1 = "PROXY TCP4 192.0.2.1 198.51.100.2 1111 2222\r\n";
+    my $v2 = "\r\n\r\n\x00\r\nQUIT\n" . pack('CCna4a4nn', 0x21, 0x11, 12,
+            "\xc0\x00\x02\x01", "\xc6\x33\x64\x02", 1111, 2222);
+
+    check("$when, dropped listener", (answer(client($port{'first'}), '', 'localhost'))[0], 'no connection');
+    check("$when, acl and backend_acl", (answer(client($port{'acl'}), '', 'localhost'))[0], '200');
+    check("$when, http_max_headers", (answer(client($port{'acl'}), '', "localhost" . "\r\nA: b" x 20))[0], '503');
+    for (['localhost', ''], ['v1', $v1], ['v2', $v2], ['no.such.name', $v1]) {
+        my ($host, $header) = @$_;
+        check("$when, PROXY header of $host",
+                (answer(client($port{'header'}), $v1, $host))[1],
+                $header . sprintf($request, $host));
+    }
+    check("$when, unix socket", (answer(unix_client(), '', 'localhost'))[0], '200') if $socket;
+    check("$when, per_ip_max_connections of dtls", dtls_answers(@dtls), 3);
+    sleep 1; # the connections of the checks above are gone
+    check("$when, per_ip_max_connections", held('second'), 3);
+}
+
+sub main {
+    (undef, $config) = File::Temp::tempfile();
+    # sniproxy reads the file again after dropping to the test user
+    if ($> == 0) {
+        chown(0, (test_ids())[1], $config);
+        chmod(0640, $config);
+    }
+
+    for (['a configuration without a mistake', ''], @refused) {
+        my ($what, $tail) = @$_;
+        write_config($tail, %first);
+        check($what, system(command('-t', @ARGV)) ? 'refused' : 'accepted',
+                $tail ? 'refused' : 'accepted');
+    }
+
+    # Nobody listens on this one any more
+    !$socket or IO::Socket::UNIX->new(Local => $socket, Listen => 1)
+        or die "listen: $!";
+
+    write_config('', %first);
+    my $proxy_pid = start_child('server', \&proxy, @ARGV);
+    my $backend_pid = start_child('server', \&backend);
+    my $udp_pid = start_child('server', \&udp_backend,
+            IO::Socket::INET->new(LocalAddr => '127.0.0.1',
+                                  LocalPort => $port{'backend'},
+                                  Proto => 'udp'));
+    wait_for_port(port => $port{'backend'});
+    wait_for_port(port => $port{'first'});
+
+    check_first();
+    sleep 1; # its connections are gone
+    # One more is opened first and has to outlive the reload. It has five
+    # seconds to send its request.
+    my $kept = client($port{'first'});
+    check('first max_connections', held('first'), 4);
+
+    write_config('', %second);
+    kill 1, $proxy_pid;
+    for (1 .. 30) {
+        last if client($port{'second'});
+        select(undef, undef, undef, 0.1);
+    }
+    check('connection kept over the reload', (answer($kept, '', 'localhost'))[0], '200');
+    close($kept);
+    my @dtls = dtls_clients('dtls', 8);
+    check_second('reloaded', @dtls);
+
+    write_config('no_such_directive', %first);
+    rename($access_log, "$access_log.1");
+    kill 1, $proxy_pid;
+    sleep 1;
+    check_second('reload refused', @dtls);
+
+    kill 15, $proxy_pid;
+    kill 15, $backend_pid;
+    kill 15, $udp_pid;
+    for (1 .. 50) {
+        last unless -e $socket;
+        select(undef, undef, undef, 0.1);
+    }
+    sleep 1;
+
+    my $access = qr/ \[v1\] [1-9]\d*\/[1-9]\d* bytes tx [1-9]\d*\/[1-9]\d* bytes rx /;
+    check('access log before it is moved away', lines("$access_log.1", $access), 1);
+    check('access log after that', lines($access_log, $access), 1);
+    check('bad_requests log', lines($error_log, qr/ parse_packet\(\[redacted\]/), 2);
+    check('first backend_acl asked for the dtls listener without acl only',
+            lines($error_log, qr/ UDP: backend ACL denied /), 1);
+    check('unix socket after the end', -e $socket ? 'there' : 'gone', 'gone');
+
+    unlink($config, "$access_log.1");
+
+    reap_children();
+
+    exit $failed;
+}
+
+main();
