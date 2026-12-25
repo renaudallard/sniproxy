@@ -646,6 +646,7 @@ udp_session_create(struct Listener *listener,
     memcpy(&s->client_addr, addr, addr_len);
     s->client_addr_len = addr_len;
     s->listener = listener_ref_get(listener);
+    s->transparent = listener->transparent_proxy;
     s->server_fd = -1;
     s->addr_hash = hash;
     s->state = UDP_VALIDATING;
@@ -875,7 +876,7 @@ udp_parse_and_resolve(struct UDPSession *session, const char *data,
         }
 
         int resolv_mode = RESOLV_MODE_DEFAULT;
-        if (session->listener->transparent_proxy) {
+        if (session->transparent) {
             struct sockaddr_storage client;
             (void)sockaddr_unmap_ipv4(&session->client_addr,
                     session->client_addr_len, &client);
@@ -1125,7 +1126,7 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
      * configuration failure cannot silently leak the proxy's own source
      * address to the backend instead of the client address. An IPv4
      * client of a dual-stack listener is bound as plain IPv4. */
-    if (session->listener->transparent_proxy) {
+    if (session->transparent) {
 #ifdef IP_TRANSPARENT
         struct sockaddr_storage source;
         socklen_t source_len = sockaddr_unmap_ipv4(&session->client_addr,
@@ -1143,7 +1144,6 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
             udp_session_destroy(session, loop);
             return;
         }
-        session->transparent = 1;
 #endif
     } else if (session->listener->source_address != NULL) {
         if (bind(fd, address_sa(session->listener->source_address),
@@ -1184,7 +1184,7 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
 
     /* A client chooses where a '*' entry leads, so these sessions alone
      * could make a loop through a dtls listener of this sniproxy */
-    if (session->wildcard && !session->listener->transparent_proxy)
+    if (session->wildcard && !session->transparent)
         udp_backend_add(session, fd);
 
     session->server_fd = fd;
