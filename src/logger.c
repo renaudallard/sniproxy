@@ -1102,6 +1102,9 @@ vlog_msg(struct Logger *logger, int priority, const char *format, va_list args) 
                 logger_dropped = 0;
                 warn("%lu log messages were dropped while the logger "
                         "process could not keep up", dropped);
+                /* The report was dropped as well: keep the count */
+                if (logger_dropped > 0)
+                    logger_dropped += dropped - 1;
             }
             return;
         }
