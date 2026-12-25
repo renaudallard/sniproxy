@@ -1071,6 +1071,8 @@ an address.
   whose client reads slower than its backend sends can buffer up to that
   much, although buffers stop growing once all connections together use
   64 MiB more than their smallest buffers, client ones at 64 KiB.
+- With glibc, and on FreeBSD, the resident size stays at what the busiest
+  moment needed: the C library keeps the freed memory for the next one.
 
 **Permission errors on start**
 
