@@ -99,6 +99,18 @@ test_allowed_operations(void) {
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
         return 1;
 
+#ifdef SYS_memfd_create
+    /* As PCRE2 JIT uses when built with --enable-jit-sealloc */
+    int fd = (int)syscall(SYS_memfd_create, "test", 1U);
+    if (fd >= 0) {
+        if (ftruncate(fd, 4096) < 0) {
+            perror("ftruncate");
+            return 1;
+        }
+        close(fd);
+    }
+#endif
+
     return 0;
 }
 

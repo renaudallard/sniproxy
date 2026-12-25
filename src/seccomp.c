@@ -251,12 +251,14 @@ static const char *const privilege_syscalls[] = {
     NULL,
 };
 
-/* ARM and RISC-V need the instruction cache flushed after PCRE2 JIT
- * writes code, which the main process does when a reload compiles the
- * tables. */
+/* What PCRE2 JIT needs when a reload compiles the tables: ARM and RISC-V
+ * the instruction cache flushed after it writes code, and any system a
+ * memory file when PCRE2 was built with --enable-jit-sealloc. */
 static const char *const jit_syscalls[] = {
     "cacheflush",
     "riscv_flush_icache",
+    "memfd_create",
+    "ftruncate", "ftruncate64",
     NULL,
 };
 
