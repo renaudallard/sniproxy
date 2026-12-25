@@ -10,7 +10,8 @@ A \&# starts a comment that runs to the end of the line wherever it
 appears, even inside a word, unless it is within double quotes.
 The configuration is broken down into stanzas delimited by
 curly braces. A directive that takes one argument uses the last one when
-it is given several, and logs a warning. Words are separated by spaces or tabs and also end at
+it is given several, and logs a warning. Words are separated by spaces or tabs
+and also end at
 \&;, \&#, { or }; enclosing part of a word in double quotes keeps these
 characters in it, and the quotes are removed. A \&\\ escapes the next
 character, inside quotes as well, and is removed. A word may be up to
@@ -327,7 +328,8 @@ permission back: on Linux the seccomp filters of the main and logger
 processes then refuse an fchmod() with the owner's read bit, on OpenBSD
 the logger pledges without fattr once privileges are dropped, as the main
 process does, so that log rotation has to create the new file with mode
-0200 or 0240 there, or a warning is logged, and the resolver and binder may not change a file's mode at all.
+0200 or 0240 there, or a warning is logged, and the resolver and binder may
+not change a file's mode at all.
 Read them as root, or grant their group read permission. The priority directive indicates what severity of
 messages should be logged. Accepted priorities are the standard
 syslog priorities, in increasing verbosity: emergency, alert,
@@ -660,7 +662,8 @@ created them, so sniproxy creates its IP listeners as the user it runs
 as, even when started as root: instances sharing a port must run as the
 same user. On a dtls listener an instance that starts or stops moves
 datagrams of live sessions to instances that do not know them, and those
-clients have to handshake again. A unix socket listener cannot use it: a socket path is bound
+clients have to handshake again. A unix socket listener cannot use it: a
+socket path is bound
 once, and Linux refuses the option on unix sockets.
 .PP
 The ipv6_v6only directive controls whether listening on the IPv6 any
@@ -920,7 +923,8 @@ Table entries that contain no regex metacharacters (\fB\e * + ? [ ] ( ) { }
 trailing dot is left out, \fBexample.com.\fR being the same entry, as
 it is stripped from the hostnames looked up. Requests are refused, or go
 to the fallback, when their hostname is not an IPv6 address in brackets
-and has anything but letters, digits, hyphens and underscores between its dots, or a label that is empty, longer
+and has anything but letters, digits, hyphens and underscores between its
+dots, or a label that is empty, longer
 than 63 characters, or starts or ends with a hyphen or an underscore. A
 literal entry for such a name never matches, which is logged as a warning
 when the configuration is loaded. Entries that contain any regex
@@ -963,7 +967,8 @@ record is chosen by hashing the client IP so the same client reaches
 the same backend. This is useful for session persistence with DNS
 round-robin backends. For a name with both A and AAAA records set a
 resolver \fBmode\fR as well: in the default one the first family to
-answer is used, which can differ from one lookup to the next. The hash is seeded randomly when sniproxy starts,
+answer is used, which can differ from one lookup to the next. The hash is
+seeded randomly when sniproxy starts,
 so the mapping changes on restart and differs between instances sharing
 a port with reuseport. DTLS sessions do not use it. The default is off:
 each connection then gets one of the records picked at random.

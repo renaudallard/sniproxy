@@ -186,9 +186,9 @@ the message. One that fails after answering, or after ending its data,
 sets `reset_client`: the client is reset once the data it sent has been
 written to the client's socket, so that it can tell the answer was cut
 short. So is one whose connection reaches `idle_timeout` with part of the
-answer still in the server buffer. On OpenBSD a spliced connection whose backend fails goes back to
-user space for this: what the backend sent that the kernel had not moved
-on yet is read from its socket first.
+answer still in the server buffer. On OpenBSD a spliced connection whose
+backend fails goes back to user space for this: what the backend sent that
+the kernel had not moved on yet is read from its socket first.
 
 A peer that shuts down its sending side (a FIN) does not close the
 connection: the flags `client_eof` or `server_eof` record it and its
@@ -254,10 +254,10 @@ Dynamic ring buffers for efficient data transfer with minimal copying.
 **Features:**
 - Power-of-2 sizing for fast modulo operations
 - Growth up to max_size in two places: the server buffer doubles while the
-  client reads slower than the backend sends, as long as connections use no
-  more than 64 MiB beyond the smallest buffers they need, and the client buffer grows to
-  hold a request that is still being parsed. When a buffer cannot grow,
-  sniproxy stops reading from that side instead
+  client reads slower than the backend sends, as long as connections use
+  no more than 64 MiB beyond the smallest buffers they need, and the
+  client buffer grows to hold a request that is still being parsed. When a
+  buffer cannot grow, sniproxy stops reading from that side instead
 - Shrinking when underutilized
 - Zero-copy operations where possible
 - Overflow protection: `buf->len + min_room` wraparound detection
@@ -551,8 +551,9 @@ Once CONNECTED, the connection enters steady-state proxying:
     collision spraying costs at most 32 comparisons a lookup. Sources first
     seen in a datagram may only start an entry in the first half of a
     chain, and at most 65536 such entries exist; a new DTLS session from
-    a source left without one is not rate limited. Backend affinity hashes with a seed of its own, so the backend
-    a client reaches tells it nothing about this one
+    a source left without one is not rate limited. Backend affinity
+    hashes with a seed of its own, so the backend a client reaches tells
+    it nothing about this one
   - Accept backoff when file descriptors run out, from the first EMFILE or
     ENFILE, growing from 2 to 60 seconds
   - Idle connection timeouts (`idle_timeout`, 60 seconds by default) and

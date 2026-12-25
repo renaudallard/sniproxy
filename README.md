@@ -433,25 +433,24 @@ more `listener <addr>` and `table <name>` blocks. SIGHUP triggers a
 zero-downtime reload. A few settings only change on restart, and the
 reload logs a warning when it ignores one: `user`, `group`, `pidfile`,
 and, for listeners that already exist, `tcp_fastopen`, `reuseport` and
-`ipv6_v6only`. So does a `source client`
-added by a reload when sniproxy was started as root with no listener
-using it. When `/etc/resolv.conf` or a setting of the `resolver` block
-has changed, a reload starts a new resolver process, which reads them
-and takes over the lookups under way. The resolver and binder processes
-take a raised `error_log` priority, or a change between stderr, syslog
-and a file, only when they are started again. SIGUSR1 dumps the live connection table to a temporary
-`connections-XXXXXXXX` file under
-`$XDG_RUNTIME_DIR/sniproxy`, `/var/run/sniproxy`, or
-`/tmp/sniproxy-<uid>` (tried in that order, without the first on
-OpenBSD, where unveil leaves it hidden), which must belong to the
-user sniproxy runs as and be closed to others, and is checked again
-when it was replaced since the last dump; after a root start it has
-mode 0200, as the log files do, so read it as root. Under the packaged
-systemd unit, `/run/sniproxy` belongs to root and `/tmp` is private to
-the service, so the logged `/tmp/sniproxy-<uid>` path is found on the
-host under `/tmp/systemd-private-*-sniproxy.service-*/tmp`. Both signals are meant for
-the main process; the helper processes ignore them, so signalling them
-all, as `pkill -HUP sniproxy` does, is safe.
+`ipv6_v6only`. So does a `source client` added by a reload when sniproxy
+was started as root with no listener using it. When `/etc/resolv.conf` or
+a setting of the `resolver` block has changed, a reload starts a new
+resolver process, which reads them and takes over the lookups under way.
+The resolver and binder processes take a raised `error_log` priority, or a
+change between stderr, syslog and a file, only when they are started
+again. SIGUSR1 dumps the live connection table to a temporary
+`connections-XXXXXXXX` file under `$XDG_RUNTIME_DIR/sniproxy`,
+`/var/run/sniproxy`, or `/tmp/sniproxy-<uid>` (tried in that order,
+without the first on OpenBSD, where unveil leaves it hidden), which must
+belong to the user sniproxy runs as and be closed to others, and is
+checked again when it was replaced since the last dump; after a root start
+it has mode 0200, as the log files do, so read it as root. Under the
+packaged systemd unit, `/run/sniproxy` belongs to root and `/tmp` is
+private to the service, so the logged `/tmp/sniproxy-<uid>` path is found
+on the host under `/tmp/systemd-private-*-sniproxy.service-*/tmp`. Both
+signals are meant for the main process; the helper processes ignore them,
+so signalling them all, as `pkill -HUP sniproxy` does, is safe.
 
 ### Global directives
 
@@ -763,7 +762,8 @@ afterthought.
   with one of its own; a full chain of the rate limiter forgets its
   least recently seen source, one of the connection counts refuses new
   clients, and sources first seen in a datagram may fill only half of a
-  chain in either, so that forged ones cannot crowd out TCP clients. Request IDs between the main loop and the resolver come from
+  chain in either, so that forged ones cannot crowd out TCP clients.
+  Request IDs between the main loop and the resolver come from
   arc4random as well.
 - **Bounded parsers**: TLS rejects SSL 2.0/3.0 ClientHellos and NUL
   bytes in server names; HTTP caps headers (default 100); TLS extension
@@ -974,8 +974,8 @@ A query is sent up to five times to each server, waiting at most 2
 seconds for the first answer and 3 for the later ones, so one that always
 needs longer than that cannot be used over UDP. Built with c-ares older
 than 1.22 it is sent up to three times, waiting 2, 4 and 8 seconds, or
-once, waiting 5 seconds, over DNS over TLS. The `timeout` and `attempts` options of `/etc/resolv.conf` are not
-used.
+once, waiting 5 seconds, over DNS over TLS. The `timeout` and `attempts`
+options of `/etc/resolv.conf` are not used.
 
 sniproxy does not validate DNSSEC itself. `dnssec_validation relaxed`
 (the default) only turns on EDNS0 in c-ares, and `off` leaves c-ares at
@@ -1097,19 +1097,20 @@ an address.
   back: on Linux the main and logger filters then refuse an `fchmod()`
   with the owner's read bit, and on OpenBSD neither process keeps the
   `fattr` promise, so log rotation has to create the new file there with
-  mode 0200 or 0240, or the log gets a warning. Read them as root or through a group read permission. If
-  logs are rotated by renaming them, the log directory must be writable
-  by that user so SIGHUP can create the new file. A log path that is a symlink, a FIFO or a file with more
-  than one hard link is refused ("Too many links" for the latter), and
-  on a root start so is one with a symlink not owned by root among its
+  mode 0200 or 0240, or the log gets a warning. Read them as root or
+  through a group read permission. If logs are rotated by renaming them,
+  the log directory must be writable by that user so SIGHUP can create the
+  new file. A log path that is a symlink, a FIFO or a file with more than
+  one hard link is refused ("Too many links" for the latter), and on a
+  root start so is one with a symlink not owned by root among its
   directories, or an existing file that user does not own in a directory
-  others than root may write to. The files go to that user as soon as
-  that is checked, so a start that fails later leaves none of root's
-  behind, and `-t` run as root hands them over too. Where any user may
-  hard link another's files, as on the BSDs, keep the log directory
-  writable only by root and that user: a third user who may write to it
-  can link one of that user's files at the log path for the moment of
-  the checks, and have the log written to that file.
+  others than root may write to. The files go to that user as soon as that
+  is checked, so a start that fails later leaves none of root's behind,
+  and `-t` run as root hands them over too. Where any user may hard link
+  another's files, as on the BSDs, keep the log directory writable only by
+  root and that user: a third user who may write to it can link one of
+  that user's files at the log path for the moment of the checks, and have
+  the log written to that file.
 - On OpenBSD, the directories holding the log files and the pidfile
   must already exist before launch, because unveil cannot reveal what is
   not there. The files themselves may be missing. So may the directory of
@@ -1169,9 +1170,10 @@ sniproxy -f -d -c /etc/sniproxy.conf
 tracing, logged at notice priority, so an error log set to warning or
 stricter drops it. The resolver process writes it to stderr, or with an
 `error_log` block hands its messages to the main process, which writes
-them there after `resolver:`. The main process writes at most 100 such messages a second,
-those of the binder and the resolver together, and logs how many it
-dropped; the resolver itself hands over no more than 200 a second.
+them there after `resolver:`. The main process writes at most 100 such
+messages a second, those of the binder and the resolver together, and logs
+how many it dropped; the resolver itself hands over no more than 200 a
+second.
 
 ## How it compares
 
