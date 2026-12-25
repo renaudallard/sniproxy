@@ -1857,6 +1857,33 @@ conn_count_bucket_release(struct ConnCountBucket *b) {
     conn_count_free_count++;
 }
 
+/* Returns where the table points to the bucket of an address, or the end of
+ * its chain when it has none. key is then what a new bucket is made of, and
+ * chain_length how many others share the chain. */
+static struct ConnCountBucket **
+conn_count_find(const struct sockaddr_storage *addr,
+        struct ConnCountBucket *key, size_t *chain_length) {
+    memset(key, 0, sizeof(*key));
+    key->addr = *addr;
+    key->addr_hash = hash_sockaddr_ip(addr, &key->addr_v4, &key->is_v4);
+    *chain_length = 0;
+
+    struct ConnCountBucket **pp =
+            &conn_count_table[key->addr_hash % CONN_COUNT_TABLE_SIZE];
+    while (*pp != NULL) {
+        const struct ConnCountBucket *b = *pp;
+
+        if (b->addr_hash == key->addr_hash && b->is_v4 == key->is_v4 &&
+                (b->is_v4 ? b->addr_v4 == key->addr_v4 :
+                 sockaddr_equal_ip(&b->addr, addr)))
+            break;
+        (*chain_length)++;
+        pp = &(*pp)->next;
+    }
+
+    return pp;
+}
+
 static int
 conn_count_allow(const struct sockaddr_storage *addr,
         enum conn_count_kind kind) {
@@ -1866,24 +1893,12 @@ conn_count_allow(const struct sockaddr_storage *addr,
     if (addr->ss_family != AF_INET && addr->ss_family != AF_INET6)
         return 1;
 
-    uint32_t addr_v4 = 0;
-    int is_v4 = 0;
-    uint32_t hash = hash_sockaddr_ip(addr, &addr_v4, &is_v4);
-    size_t bucket_index = hash % CONN_COUNT_TABLE_SIZE;
-    struct ConnCountBucket *b = conn_count_table[bucket_index];
-    size_t chain_length = 0;
-
-    while (b != NULL) {
-        chain_length++;
-        if (b->addr_hash == hash) {
-            if (is_v4 && b->is_v4 && b->addr_v4 == addr_v4)
-                return b->count[kind] < per_ip_max_connections_limit;
-            if (!is_v4 && !b->is_v4 &&
-                    sockaddr_equal_ip(&b->addr, addr))
-                return b->count[kind] < per_ip_max_connections_limit;
-        }
-        b = b->next;
-    }
+    struct ConnCountBucket key;
+    size_t chain_length;
+    const struct ConnCountBucket *b =
+            *conn_count_find(addr, &key, &chain_length);
+    if (b != NULL)
+        return b->count[kind] < per_ip_max_connections_limit;
 
     /* A full hash chain means conn_count_increment can no longer add a
      * bucket for this address, so an untracked address would escape the
@@ -1912,47 +1927,27 @@ conn_count_increment(const struct sockaddr_storage *addr,
     if (addr->ss_family != AF_INET && addr->ss_family != AF_INET6)
         return;
 
-    uint32_t addr_v4 = 0;
-    int is_v4 = 0;
-    uint32_t hash = hash_sockaddr_ip(addr, &addr_v4, &is_v4);
-    size_t bucket_index = hash % CONN_COUNT_TABLE_SIZE;
-    struct ConnCountBucket *b = conn_count_table[bucket_index];
-    size_t chain_length = 0;
-
-    while (b != NULL) {
-        chain_length++;
-        if (b->addr_hash == hash) {
-            if (is_v4 && b->is_v4 && b->addr_v4 == addr_v4) {
-                b->count[kind]++;
-                return;
-            }
-            if (!is_v4 && !b->is_v4 &&
-                    sockaddr_equal_ip(&b->addr, addr)) {
-                b->count[kind]++;
-                return;
-            }
-        }
-        b = b->next;
+    struct ConnCountBucket key;
+    size_t chain_length;
+    struct ConnCountBucket **pp = conn_count_find(addr, &key, &chain_length);
+    if (*pp != NULL) {
+        (*pp)->count[kind]++;
+        return;
     }
 
     if (chain_length >= CONN_COUNT_MAX_CHAIN_LENGTH) {
         warn("Per-IP connection count hash chain too long (bucket %zu)",
-                bucket_index);
+                (size_t)(key.addr_hash % CONN_COUNT_TABLE_SIZE));
         return;
     }
 
-    b = conn_count_bucket_acquire();
+    struct ConnCountBucket *b = conn_count_bucket_acquire();
     if (b == NULL)
         return;
 
-    b->addr = *addr;
-    b->addr_hash = hash;
-    b->addr_v4 = addr_v4;
-    b->is_v4 = is_v4;
-    memset(b->count, 0, sizeof(b->count));
+    *b = key;
     b->count[kind] = 1;
-    b->next = conn_count_table[bucket_index];
-    conn_count_table[bucket_index] = b;
+    *pp = b;
 }
 
 static void
@@ -1964,41 +1959,22 @@ conn_count_decrement(const struct sockaddr_storage *addr,
     if (addr->ss_family != AF_INET && addr->ss_family != AF_INET6)
         return;
 
-    uint32_t addr_v4 = 0;
-    int is_v4 = 0;
-    uint32_t hash = hash_sockaddr_ip(addr, &addr_v4, &is_v4);
-    size_t bucket_index = hash % CONN_COUNT_TABLE_SIZE;
-    struct ConnCountBucket *b = conn_count_table[bucket_index];
-    struct ConnCountBucket *prev = NULL;
+    struct ConnCountBucket key;
+    size_t chain_length;
+    struct ConnCountBucket **pp = conn_count_find(addr, &key, &chain_length);
+    struct ConnCountBucket *b = *pp;
+    if (b == NULL)
+        return;
 
-    while (b != NULL) {
-        if (b->addr_hash == hash) {
-            int match = 0;
-            if (is_v4 && b->is_v4 && b->addr_v4 == addr_v4)
-                match = 1;
-            else if (!is_v4 && !b->is_v4 &&
-                    sockaddr_equal_ip(&b->addr, addr))
-                match = 1;
+    if (b->count[kind] > 0)
+        b->count[kind]--;
 
-            if (match) {
-                size_t total = 0;
-
-                if (b->count[kind] > 0)
-                    b->count[kind]--;
-                for (int k = 0; k < CONN_COUNT_KINDS; k++)
-                    total += b->count[k];
-                if (total == 0) {
-                    if (prev != NULL)
-                        prev->next = b->next;
-                    else
-                        conn_count_table[bucket_index] = b->next;
-                    conn_count_bucket_release(b);
-                }
-                return;
-            }
-        }
-        prev = b;
-        b = b->next;
+    size_t total = 0;
+    for (int k = 0; k < CONN_COUNT_KINDS; k++)
+        total += b->count[k];
+    if (total == 0) {
+        *pp = b->next;
+        conn_count_bucket_release(b);
     }
 }
 
