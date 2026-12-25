@@ -1022,46 +1022,35 @@ parse_size_value(const char *value, size_t min, size_t max, size_t *out) {
 }
 
 static int
-accept_connection_buffer_limit(struct Config *config, const char *value) {
-    size_t bytes;
+parse_buffer_limit(const char *name, const char *value, size_t *out) {
     if (parse_size_value(value, MIN_CONNECTION_BUFFER_LIMIT,
-            MAX_CONNECTION_BUFFER_LIMIT, &bytes) < 0) {
-        err("Invalid connection_buffer_limit '%s', must be a size from "
-                "8k to 1g", value);
+            MAX_CONNECTION_BUFFER_LIMIT, out) < 0) {
+        err("Invalid %s '%s', must be a size from 8k to 1g", name, value);
         return -1;
     }
 
-    config->client_buffer_limit = bytes;
-    config->server_buffer_limit = bytes;
     return 1;
+}
+
+static int
+accept_connection_buffer_limit(struct Config *config, const char *value) {
+    int result = parse_buffer_limit("connection_buffer_limit", value,
+            &config->client_buffer_limit);
+
+    config->server_buffer_limit = config->client_buffer_limit;
+    return result;
 }
 
 static int
 accept_client_buffer_limit(struct Config *config, const char *value) {
-    size_t bytes;
-    if (parse_size_value(value, MIN_CONNECTION_BUFFER_LIMIT,
-            MAX_CONNECTION_BUFFER_LIMIT, &bytes) < 0) {
-        err("Invalid client_buffer_limit '%s', must be a size from "
-                "8k to 1g", value);
-        return -1;
-    }
-
-    config->client_buffer_limit = bytes;
-    return 1;
+    return parse_buffer_limit("client_buffer_limit", value,
+            &config->client_buffer_limit);
 }
 
 static int
 accept_server_buffer_limit(struct Config *config, const char *value) {
-    size_t bytes;
-    if (parse_size_value(value, MIN_CONNECTION_BUFFER_LIMIT,
-            MAX_CONNECTION_BUFFER_LIMIT, &bytes) < 0) {
-        err("Invalid server_buffer_limit '%s', must be a size from "
-                "8k to 1g", value);
-        return -1;
-    }
-
-    config->server_buffer_limit = bytes;
-    return 1;
+    return parse_buffer_limit("server_buffer_limit", value,
+            &config->server_buffer_limit);
 }
 
 static int
@@ -1489,68 +1478,102 @@ accept_pidfile(struct Config *config, const char *pidfile) {
     return 1;
 }
 
+/* A plain number without a sign: 1, or 0 when value is none */
 static int
-accept_per_ip_connection_rate(struct Config *config, const char *value) {
-    char *endptr = NULL;
-    double rate = strtod(value, &endptr);
+parse_number(const char *value, unsigned long long *out) {
+    char *end;
 
-    if (endptr == value || *endptr != '\0') {
-        err("Unable to parse per_ip_connection_rate '%s'", value);
+    if (strchr(value, '-') != NULL)
+        return 0;
+
+    errno = 0;
+    *out = strtoull(value, &end, 10);
+    return errno == 0 && end != value && *end == '\0';
+}
+
+/* The same for a global directive, which says why it refuses value */
+static int
+parse_setting(const char *name, const char *value, unsigned long long *out) {
+    if (parse_number(value, out))
+        return 1;
+
+    err("%s %s '%s'", strchr(value, '-') != NULL ? "Invalid" :
+            "Unable to parse", name, value);
+    return 0;
+}
+
+/* A limit that the size_t it is kept in may not hold */
+static int
+parse_limit(const char *name, const char *value, size_t *out) {
+    unsigned long long limit;
+
+    if (!parse_setting(name, value, &limit))
+        return 0;
+
+    if (limit > SIZE_MAX) {
+        warn("%s %llu exceeds platform limit, clamping to %zu",
+                name, limit, SIZE_MAX);
+        limit = SIZE_MAX;
+    }
+
+    *out = (size_t)limit;
+    return 1;
+}
+
+static int
+parse_fraction(const char *name, const char *value, double *out) {
+    char *end;
+    double parsed = strtod(value, &end);
+
+    if (end == value || *end != '\0') {
+        err("Unable to parse %s '%s'", name, value);
         return 0;
     }
-    if (rate < 0.0) {
-        err("per_ip_connection_rate must be non-negative: %s", value);
+    if (parsed < 0.0) {
+        err("%s must be non-negative: %s", name, value);
         return 0;
     }
-    if (!isfinite(rate)) {
-        err("per_ip_connection_rate must be a finite number: %s", value);
+    if (!isfinite(parsed)) {
+        err("%s must be a finite number: %s", name, value);
         return 0;
     }
 
-    config->per_ip_connection_rate = rate;
+    *out = parsed;
+    return 1;
+}
+
+static int
+parse_collect_interval(const char *name, const char *value, double max,
+        double *out) {
+    if (!parse_fraction(name, value, out))
+        return 0;
+
+    if (*out > max) {
+        warn("%s %.6f exceeds safety limit %.3f; clamping", name, *out, max);
+        *out = max;
+    }
 
     return 1;
+}
+
+static int
+accept_per_ip_connection_rate(struct Config *config, const char *value) {
+    return parse_fraction("per_ip_connection_rate", value,
+            &config->per_ip_connection_rate);
 }
 
 static int
 accept_per_ip_max_connections(struct Config *config, const char *value) {
-    if (strchr(value, '-') != NULL) {
-        err("Invalid per_ip_max_connections '%s'", value);
-        return 0;
-    }
-
-    errno = 0;
-    char *end = NULL;
-    unsigned long long limit = strtoull(value, &end, 10);
-    if (errno != 0 || end == value || *end != '\0') {
-        err("Unable to parse per_ip_max_connections '%s'", value);
-        return 0;
-    }
-
-    if (limit > SIZE_MAX) {
-        warn("per_ip_max_connections %llu exceeds platform limit, clamping to %zu",
-                limit, SIZE_MAX);
-        limit = SIZE_MAX;
-    }
-
-    config->per_ip_max_connections = (size_t)limit;
-    return 1;
+    return parse_limit("per_ip_max_connections", value,
+            &config->per_ip_max_connections);
 }
 
 static int
 accept_idle_timeout(struct Config *config, const char *value) {
-    if (strchr(value, '-') != NULL) {
-        err("Invalid idle_timeout '%s'", value);
-        return 0;
-    }
+    unsigned long long seconds;
 
-    errno = 0;
-    char *end = NULL;
-    unsigned long seconds = strtoul(value, &end, 10);
-    if (errno != 0 || end == value || *end != '\0') {
-        err("Unable to parse idle_timeout '%s'", value);
+    if (!parse_setting("idle_timeout", value, &seconds))
         return 0;
-    }
 
     if (seconds > MAX_IDLE_TIMEOUT) {
         err("idle_timeout must be between 0 and %d: %s",
@@ -1564,18 +1587,10 @@ accept_idle_timeout(struct Config *config, const char *value) {
 
 static int
 accept_per_ip_ipv6_prefix(struct Config *config, const char *value) {
-    if (strchr(value, '-') != NULL) {
-        err("Invalid per_ip_ipv6_prefix '%s'", value);
-        return 0;
-    }
+    unsigned long long prefix;
 
-    errno = 0;
-    char *end = NULL;
-    unsigned long prefix = strtoul(value, &end, 10);
-    if (errno != 0 || end == value || *end != '\0') {
-        err("Unable to parse per_ip_ipv6_prefix '%s'", value);
+    if (!parse_setting("per_ip_ipv6_prefix", value, &prefix))
         return 0;
-    }
 
     if (prefix > 128) {
         err("per_ip_ipv6_prefix must be between 0 and 128: %s", value);
@@ -1588,83 +1603,19 @@ accept_per_ip_ipv6_prefix(struct Config *config, const char *value) {
 
 static int
 accept_max_connections(struct Config *config, const char *value) {
-    if (strchr(value, '-') != NULL) {
-        err("Invalid max_connections '%s'", value);
-        return 0;
-    }
-
-    errno = 0;
-    char *end = NULL;
-    unsigned long long limit = strtoull(value, &end, 10);
-    if (errno != 0 || end == value || *end != '\0') {
-        err("Unable to parse max_connections '%s'", value);
-        return 0;
-    }
-
-    if (limit > SIZE_MAX) {
-        warn("max_connections %llu exceeds platform limit, clamping to %zu",
-                limit, SIZE_MAX);
-        limit = SIZE_MAX;
-    }
-
-    config->max_connections = (size_t)limit;
-    return 1;
+    return parse_limit("max_connections", value, &config->max_connections);
 }
 
 static int
 accept_io_collect_interval(struct Config *config, const char *value) {
-    char *endptr = NULL;
-    double interval = strtod(value, &endptr);
-
-    if (endptr == value || *endptr != '\0') {
-        err("Unable to parse io_collect_interval '%s'", value);
-        return 0;
-    }
-    if (interval < 0.0) {
-        err("io_collect_interval must be non-negative: %s", value);
-        return 0;
-    }
-    if (!isfinite(interval)) {
-        err("io_collect_interval must be a finite number: %s", value);
-        return 0;
-    }
-    if (interval > MAX_IO_COLLECT_INTERVAL) {
-        warn("io_collect_interval %.6f exceeds safety limit %.3f; clamping",
-                interval, MAX_IO_COLLECT_INTERVAL);
-        interval = MAX_IO_COLLECT_INTERVAL;
-    }
-
-    config->io_collect_interval = interval;
-
-    return 1;
+    return parse_collect_interval("io_collect_interval", value,
+            MAX_IO_COLLECT_INTERVAL, &config->io_collect_interval);
 }
 
 static int
 accept_timeout_collect_interval(struct Config *config, const char *value) {
-    char *endptr = NULL;
-    double interval = strtod(value, &endptr);
-
-    if (endptr == value || *endptr != '\0') {
-        err("Unable to parse timeout_collect_interval '%s'", value);
-        return 0;
-    }
-    if (interval < 0.0) {
-        err("timeout_collect_interval must be non-negative: %s", value);
-        return 0;
-    }
-    if (!isfinite(interval)) {
-        err("timeout_collect_interval must be a finite number: %s", value);
-        return 0;
-    }
-    if (interval > MAX_TIMEOUT_COLLECT_INTERVAL) {
-        warn("timeout_collect_interval %.6f exceeds safety limit %.3f; clamping",
-                interval, MAX_TIMEOUT_COLLECT_INTERVAL);
-        interval = MAX_TIMEOUT_COLLECT_INTERVAL;
-    }
-
-    config->timeout_collect_interval = interval;
-
-    return 1;
+    return parse_collect_interval("timeout_collect_interval", value,
+            MAX_TIMEOUT_COLLECT_INTERVAL, &config->timeout_collect_interval);
 }
 
 static int
@@ -2207,69 +2158,44 @@ accept_resolver_dnssec_validation(struct ResolverConfig *resolver, const char *v
 
 static int
 accept_resolver_cache_ttl(struct ResolverConfig *resolver, const char *value) {
-    char *endptr = NULL;
-    unsigned long parsed = 0;
-    int valid = 0;
+    unsigned long long ttl;
 
-    if (value != NULL && *value != '\0' && strchr(value, '-') == NULL) {
-        errno = 0;
-        parsed = strtoul(value, &endptr, 10);
-        valid = errno == 0 && endptr != value && *endptr == '\0' &&
-                parsed <= MAX_RESOLVER_CACHE_TTL;
-    }
-
-    if (!valid) {
+    if (!parse_number(value, &ttl) || ttl > MAX_RESOLVER_CACHE_TTL) {
         err("Invalid cache_ttl '%s' (expected a number from 0 to %d)",
-                value != NULL ? value : "", MAX_RESOLVER_CACHE_TTL);
+                value, MAX_RESOLVER_CACHE_TTL);
         return -1;
     }
 
-    resolver->cache_ttl = (unsigned int)parsed;
+    resolver->cache_ttl = (unsigned int)ttl;
     return 1;
 }
 
 static int
 accept_resolver_max_queries(struct ResolverConfig *resolver, const char *value) {
-    char *endptr = NULL;
-    unsigned long parsed = 0;
+    unsigned long long queries;
 
-    if (value != NULL && *value != '\0' && strchr(value, '-') == NULL) {
-        errno = 0;
-        parsed = strtoul(value, &endptr, 10);
-        if (errno != 0 || endptr == value || *endptr != '\0')
-            parsed = 0;
-    }
-
-    if (parsed == 0 || parsed > SIZE_MAX) {
+    if (!parse_number(value, &queries) || queries == 0 ||
+            queries > SIZE_MAX) {
         err("Invalid max_concurrent_queries '%s' (expected a number from 1)",
-                value != NULL ? value : "");
+                value);
         return -1;
     }
 
-    resolver->max_concurrent_queries = (size_t)parsed;
+    resolver->max_concurrent_queries = (size_t)queries;
     return 1;
 }
 
 static int
 accept_resolver_max_queries_per_client(struct ResolverConfig *resolver, const char *value) {
-    char *endptr = NULL;
-    unsigned long parsed = 0;
-    int valid = 0;
+    unsigned long long queries;
 
-    if (value != NULL && *value != '\0' && strchr(value, '-') == NULL) {
-        errno = 0;
-        parsed = strtoul(value, &endptr, 10);
-        valid = errno == 0 && endptr != value && *endptr == '\0' &&
-                parsed <= SIZE_MAX;
-    }
-
-    if (!valid) {
+    if (!parse_number(value, &queries) || queries > SIZE_MAX) {
         err("Invalid max_concurrent_queries_per_client '%s' (expected a number)",
-                value != NULL ? value : "");
+                value);
         return -1;
     }
 
-    resolver->max_queries_per_client = (size_t)parsed;
+    resolver->max_queries_per_client = (size_t)queries;
     return 1;
 }
 
