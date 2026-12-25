@@ -9,6 +9,10 @@ abort-install|abort-upgrade|purge)
 	;;
 esac
 
+if [ "$1" = purge ]; then
+	rm -rf /var/log/sniproxy
+fi
+
 #DEBHELPER#
 
 exit 0
