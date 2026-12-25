@@ -32,6 +32,9 @@
 #include <unistd.h> /* close */
 #include <string.h>
 #include <errno.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 #include <sys/queue.h>
 #include <sys/types.h>
 #include <sys/socket.h>
@@ -359,7 +362,8 @@ loop_now(struct ev_loop *loop) {
 
 
 /*
- * Zero the data every TCP connection still holds in its buffers. A helper
+ * Zero the data every TCP connection still holds in its buffers, and free
+ * them, as the helper would keep its copy once main changes them. A helper
  * restarted at run time is forked from the main process and holds a copy
  * of its memory: it calls this right after the fork, so that a compromised
  * helper does not get the requests and answers main had yet to pass on.
@@ -375,7 +379,13 @@ connections_wipe_buffers(void) {
     TAILQ_FOREACH(con, &connections, entries) {
         buffer_wipe(con->client.buffer);
         buffer_wipe(con->server.buffer);
+        free(con->client.buffer->buffer);
+        free(con->server.buffer->buffer);
+        con->client.buffer->buffer = con->server.buffer->buffer = NULL;
     }
+#ifdef __GLIBC__
+    malloc_trim(0);
+#endif
 }
 
 void
