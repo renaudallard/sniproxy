@@ -1597,10 +1597,10 @@ disable_logger_process(void) {
             helper_report_status(logger_pid, status);
         /* Not a child: a daemon forks its first logger before
          * daemonize(). While it holds its end of the socket the pid is
-         * still its own; init reaps it, and sigchld_cb a child. */
+         * still its own; init reaps it, and libev a child. */
         if (wr == 0 || (wr < 0 && errno == ECHILD && peer_alive))
             kill(logger_pid, SIGKILL);
-        /* Otherwise sigchld_cb already reaped the child, or it is gone;
+        /* Otherwise libev already reaped the child, or it is gone;
          * sending SIGKILL to logger_pid would target whatever process
          * the kernel later allocated that PID to. */
         logger_pid = -1;
@@ -1808,7 +1808,7 @@ logger_process_shutdown(void) {
          * and exits. Give it up to a second, so that the last messages,
          * such as the reason for a fatal exit, reach the log, and kill it
          * if it is stuck, on filesystem I/O for instance. ECHILD means
-         * sigchld_cb already reaped the child, and its PID must not be
+         * libev already reaped the child, and its PID must not be
          * signalled, as the kernel may have given it to another process. */
         helper_wait_exit(logger_pid);
     }
