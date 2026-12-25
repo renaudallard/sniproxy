@@ -100,7 +100,8 @@ case "$1" in
 	do_stop
 	case "$?" in
 		0|1) [ "$VERBOSE" != no ] && log_end_msg 0 ;;
-		2) [ "$VERBOSE" != no ] && log_end_msg 1 ;;
+		2) [ "$VERBOSE" != no ] && log_end_msg 1
+		   exit 1 ;;
 	esac
 	;;
   status)
