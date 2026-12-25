@@ -72,7 +72,7 @@ static void usage(void);
 static void daemonize(void);
 static int write_pidfile(const char *, pid_t);
 static rlim_t set_limits(rlim_t);
-static void drop_perms(const char* username, const char* groupname);
+static void drop_perms(uid_t, gid_t);
 static int lookup_user(const char *, const char *, uid_t *, gid_t *);
 static int running_as_user(uid_t, gid_t, const char *);
 static int config_has_unix_listener(const struct Config *);
@@ -676,8 +676,11 @@ main(int argc, char **argv) {
         /* The log files were handed over to the unprivileged user
          * before the binds, while fattr is needed until drop_perms(),
          * once it is that user, has restricted them with fchmod(); the
-         * pledge after the privilege drop no longer includes it. */
-        if (pledge("stdio getpw inet dns rpath proc id wpath cpath fattr unix sendfd recvfd", NULL) == -1) {
+         * pledge after the privilege drop no longer includes it. cpath
+         * lets the atexit handler remove the pidfile and wpath the
+         * SIGUSR1 connection dump (print_connections) write its temp
+         * file; unveil bounds both to their directories. */
+        if (pledge("stdio inet dns rpath proc id wpath cpath fattr unix sendfd recvfd", NULL) == -1) {
             fatal("main: pledge failed: %s", strerror(errno));
         }
         logger_parent_notify_pledged();
@@ -708,18 +711,8 @@ main(int argc, char **argv) {
     }
 
 #ifdef __OpenBSD__
-    if (logger_process_is_active()) {
-        /* cpath stays so the atexit handler can remove the pidfile;
-         * unveil bounds it to the pre-unveiled paths (pidfile, temp
-         * dir, etc.).  wpath is kept so the SIGUSR1 connection dump
-         * (print_connections) can write its temp file; unveil bounds
-         * writes to the temp directories. fattr stays until the
-         * privilege drop below has restricted the log files. */
-        if (pledge("stdio getpw inet dns rpath wpath proc id cpath fattr unix sendfd recvfd", NULL) == -1) {
-            fatal("main: pledge failed: %s", strerror(errno));
-        }
+    if (logger_process_is_active())
         logger_parent_notify_fs_locked();
-    }
 #endif
 
     start_binder(run_uid, run_gid, config_has_unix_listener(config));
@@ -756,11 +749,11 @@ main(int argc, char **argv) {
     init_listeners(&config->listeners, &config->tables, loop);
 
     /* Drop permissions only when we can */
-    drop_perms(config->user ? config->user : default_username, config->group);
+    drop_perms(run_uid, run_gid);
     rename_main_process();
 
 #ifdef __OpenBSD__
-    /* Tighten pledge after dropping privileges - no longer need getpw or id.
+    /* Tighten pledge after dropping privileges - no longer need id.
      * cpath kept for the atexit pidfile removal; wpath kept so the SIGUSR1
      * connection dump (print_connections) can write its temp file; unveil
      * bounds both to the pidfile and temp directories. */
@@ -1032,17 +1025,9 @@ running_as_user(uid_t uid, gid_t gid, const char *username) {
 }
 
 static void
-drop_perms(const char *username, const char *groupname) {
-    uid_t uid;
-    gid_t gid;
-
-    if (lookup_user(username, groupname, &uid, &gid) < 0)
-        exit(EXIT_FAILURE);
-
-    /* check if we are already running as the requested user */
+drop_perms(uid_t uid, gid_t gid) {
+    /* Without root it already runs as uid and gid, see main() */
     if (getuid() != 0 || geteuid() != 0) {
-        if (running_as_user(uid, gid, username) < 0)
-            exit(EXIT_FAILURE);
         /* Started without root, it may still hold the capabilities of
          * its file, such as CAP_NET_BIND_SERVICE: they go as root does,
          * the initial listeners being bound and the binder holding its
