@@ -163,6 +163,7 @@ static int server_connecting(const struct Connection *);
 static int backend_connect_pending(const struct Connection *);
 static int server_eof_pending(const struct Connection *);
 static int backend_answered(const struct Connection *);
+static void read_server_rest(struct Connection *, struct ev_loop *);
 static void server_failed(struct Connection *, struct ev_loop *);
 static void push_abort_message(struct Connection *);
 static void stop_idle_timer(struct Connection *, struct ev_loop *);
@@ -1065,6 +1066,7 @@ connection_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
                 close_client_socket(con, loop);
                 client_open = 0;
             } else {
+                read_server_rest(con, loop);
                 server_failed(con, loop);
                 server_open = 0;
             }
@@ -3974,6 +3976,26 @@ backend_answered(const struct Connection *con) {
 }
 
 /*
+ * Read what a backend that failed had sent before, which the kernel still
+ * holds, as far as the server buffer may grow: an answer sent just ahead
+ * of a reset must reach the client.
+ */
+static void
+read_server_rest(struct Connection *con, struct ev_loop *loop) {
+    struct Buffer *buffer = con->server.buffer;
+
+    for (;;) {
+        if (buffer_room(buffer) == 0 &&
+                (!server_buffer_may_grow(client_socket_open(con)) ||
+                !buffer_can_double(buffer) ||
+                buffer_resize(buffer, buffer_size(buffer) * 2) < 0))
+            return;
+        if (buffer_recv(buffer, con->server.watcher.fd, 0, loop) <= 0)
+            return;
+    }
+}
+
+/*
  * The backend socket failed. A backend that never answered, such as one
  * that refused the connection, gets the client the protocol's abort
  * message, as an unroutable request does. Once it has answered, the
@@ -4398,23 +4420,13 @@ socket_disconnected(int fd) {
 static void
 splice_server_failed(struct Connection *con, struct ev_loop *loop,
         int server_error) {
-    struct Buffer *buffer = con->server.buffer;
-
     con->spliced = 0;
-    for (;;) {
-        if (buffer_room(buffer) == 0 &&
-                (!server_buffer_may_grow(client_socket_open(con)) ||
-                !buffer_can_double(buffer) ||
-                buffer_resize(buffer, buffer_size(buffer) * 2) < 0))
-            break;
-        if (buffer_recv(buffer, con->server.watcher.fd, 0, loop) <= 0)
-            break;
-    }
+    read_server_rest(con, loop);
 
     /* After an answer, the reset is mostly the backend's kernel refusing
      * what the client sent once the backend had closed, such as a TLS
      * close_notify, which the splice moved before its end was seen */
-    if (buffer->rx_bytes == 0)
+    if (con->server.buffer->rx_bytes == 0)
         warn("recv(server): %s, closing connection", strerror(server_error));
 
     ev_io_init(&con->client.watcher, connection_cb, con->client.watcher.fd,
