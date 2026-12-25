@@ -94,6 +94,10 @@
 #define RESOLVER_CMD_DONE      7u
 /* A message of the child for the error log, its priority as the id */
 #define RESOLVER_CMD_LOG       8u
+/* Sent while lookups wait for name servers that do not answer, so that the
+ * main process does not take the resolver for one that hangs */
+#define RESOLVER_CMD_ALIVE     9u
+#define RESOLVER_ALIVE_INTERVAL 5.0
 
 #define RESOLVER_MAX_HOSTNAME_LEN    1023
 #define RESOLVER_IPC_MAX_PAYLOAD     4096
@@ -1105,6 +1109,7 @@ resolver_process_datagram(const uint8_t *buffer, ssize_t len) {
             return resolver_handle_done(id);
         case RESOLVER_CMD_LOG:
             return resolver_handle_log(id, payload, payload_len);
+        case RESOLVER_CMD_ALIVE:    /* so rare that it may count as useless */
         default:
             return 0;
     }
@@ -2402,6 +2407,13 @@ resolver_child_dns_timeout_cb(struct ev_loop *loop, struct ev_timer *w __attribu
 
     resolver_child_process_fd(ARES_SOCKET_BAD, ARES_SOCKET_BAD);
     resolver_child_dot_drop_silent();
+
+    static ev_tstamp alive_sent = 0.0;
+    ev_tstamp now = monotonic_now();
+    if (now - alive_sent >= RESOLVER_ALIVE_INTERVAL) {
+        alive_sent = now;
+        resolver_child_send(RESOLVER_CMD_ALIVE, 0, NULL, 0);
+    }
 
     resolver_child_schedule_timeout(loop);
 }
