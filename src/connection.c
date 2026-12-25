@@ -144,6 +144,7 @@ static void parse_client_request(struct Connection *, struct ev_loop *);
 static int resolve_server_address(struct Connection *, struct ev_loop *);
 static void initiate_server_connect(struct Connection *, struct ev_loop *);
 static void close_connection(struct Connection *, struct ev_loop *);
+static void finish_connection(struct Connection *, struct ev_loop *);
 static void close_client_socket(struct Connection *, struct ev_loop *);
 static void abort_connection(struct Connection *, struct ev_loop *);
 static void close_server_socket(struct Connection *, struct ev_loop *);
@@ -184,7 +185,6 @@ static void stop_header_timer(struct Connection *, struct ev_loop *);
 static void buffer_shrink_timer_cb(struct ev_loop *, struct ev_timer *, int);
 static void start_buffer_shrink_timer(struct ev_loop *);
 static void stop_buffer_shrink_timer(struct ev_loop *);
-static void maybe_stop_buffer_shrink_timer(struct ev_loop *);
 static void shrink_idle_buffers(ev_tstamp now, int force);
 static void connection_memory_apply_pressure(void);
 static void shrink_candidate_update(struct Connection *, struct ev_loop *, ev_tstamp);
@@ -661,21 +661,12 @@ void
 free_connections(struct ev_loop *loop) {
     struct Connection *iter;
     while ((iter = TAILQ_FIRST(&connections)) != NULL) {
-        TAILQ_REMOVE(&connections, iter, entries);
-        connection_account_remove();
-        conn_count_decrement(&iter->peer_addr, CONN_COUNT_TCP);
 #ifdef USE_SO_SPLICE
         if (iter->spliced)
             splice_account(iter, ev_now(loop));
 #endif
-        close_connection(iter, loop);
-        /* Connections still open at shutdown end here, and get their
-         * access log line like any other */
-        if (iter->listener->access_log)
-            log_connection(iter);
-        free_connection(iter);
+        finish_connection(iter, loop);
     }
-    stop_buffer_shrink_timer(loop);
 }
 
 static int tempdir_fd = -1;
@@ -1035,17 +1026,7 @@ connection_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
     }
 
     if (con->state == CLOSED) {
-        stop_idle_timer(con, loop);
-        stop_header_timer(con, loop);
-        TAILQ_REMOVE(&connections, con, entries);
-        connection_account_remove();
-        conn_count_decrement(&con->peer_addr, CONN_COUNT_TCP);
-
-        if (con->listener->access_log)
-            log_connection(con);
-
-        free_connection(con);
-        maybe_stop_buffer_shrink_timer(loop);
+        finish_connection(con, loop);
         return;
     }
 
@@ -1189,17 +1170,7 @@ reactivate_watchers_with_state(struct Connection *con, struct ev_loop *loop,
     }
 
     if (con->state == CLOSED) {
-        stop_idle_timer(con, loop);
-        stop_header_timer(con, loop);
-        TAILQ_REMOVE(&connections, con, entries);
-        connection_account_remove();
-        conn_count_decrement(&con->peer_addr, CONN_COUNT_TCP);
-
-        if (con->listener->access_log)
-            log_connection(con);
-
-        free_connection(con);
-        maybe_stop_buffer_shrink_timer(loop);
+        finish_connection(con, loop);
         return;
     }
 
@@ -2535,16 +2506,7 @@ connection_idle_cb(struct ev_loop *loop, struct ev_timer *w, int revents __attri
     }
 #endif
 
-    close_connection(con, loop);
-    TAILQ_REMOVE(&connections, con, entries);
-    connection_account_remove();
-    conn_count_decrement(&con->peer_addr, CONN_COUNT_TCP);
-
-    if (con->listener->access_log)
-        log_connection(con);
-
-    free_connection(con);
-    maybe_stop_buffer_shrink_timer(loop);
+    finish_connection(con, loop);
 }
 
 static void
@@ -2562,16 +2524,7 @@ connection_header_timeout_cb(struct ev_loop *loop, struct ev_timer *w,
                 con->client.buffer->rx_bytes > con->incoming_proxy_len ?
                         "a complete request" : "initial request data");
 
-    close_connection(con, loop);
-    TAILQ_REMOVE(&connections, con, entries);
-    connection_account_remove();
-    conn_count_decrement(&con->peer_addr, CONN_COUNT_TCP);
-
-    if (con->listener->access_log)
-        log_connection(con);
-
-    free_connection(con);
-    maybe_stop_buffer_shrink_timer(loop);
+    finish_connection(con, loop);
 }
 
 static void
@@ -2616,12 +2569,6 @@ stop_buffer_shrink_timer(struct ev_loop *loop __attribute__((unused))) {
         ev_clear_pending(active_loop, (struct ev_watcher *)&buffer_shrink_timer);
 
     buffer_shrink_loop = NULL;
-}
-
-static void
-maybe_stop_buffer_shrink_timer(struct ev_loop *loop) {
-    if (TAILQ_EMPTY(&connections))
-        stop_buffer_shrink_timer(loop);
 }
 
 
@@ -4008,6 +3955,25 @@ close_connection(struct Connection *con, struct ev_loop *loop) {
 }
 
 /*
+ * End a connection: close what is still open of it, write its access log
+ * line and free it
+ */
+static void
+finish_connection(struct Connection *con, struct ev_loop *loop) {
+    close_connection(con, loop);
+    TAILQ_REMOVE(&connections, con, entries);
+    connection_account_remove();
+    conn_count_decrement(&con->peer_addr, CONN_COUNT_TCP);
+
+    if (con->listener->access_log)
+        log_connection(con);
+
+    free_connection(con);
+    if (TAILQ_EMPTY(&connections))
+        stop_buffer_shrink_timer(loop);
+}
+
+/*
  * Allocate and initialize a new connection
  */
 static struct Connection *
@@ -4455,16 +4421,6 @@ splice_cb(struct ev_loop *loop, struct ev_io *w, int revents __attribute__((unus
 
     /* A splice that failed goes on in user space, see
      * splice_server_failed(). Here both directions are finished. */
-    close_connection(con, loop);
-
-    TAILQ_REMOVE(&connections, con, entries);
-    connection_account_remove();
-    conn_count_decrement(&con->peer_addr, CONN_COUNT_TCP);
-
-    if (con->listener->access_log)
-        log_connection(con);
-
-    free_connection(con);
-    maybe_stop_buffer_shrink_timer(loop);
+    finish_connection(con, loop);
 }
 #endif
