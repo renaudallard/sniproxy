@@ -4362,7 +4362,7 @@ print_connection(FILE *file, const struct Connection *con) {
                     buffer_len(con->client.buffer), buffer_size(con->client.buffer));
             break;
         case RESOLVING:
-            fprintf(file, "RESOLVING      %s %zu/%zu\t-\n",
+            fprintf(file, "RESOLVING     %s %zu/%zu\t-\n",
                     display_sockaddr(&con->client.addr,
                         con->client.addr_len,
                         client, sizeof(client)),
@@ -4386,19 +4386,21 @@ print_connection(FILE *file, const struct Connection *con) {
                         server, sizeof(server)),
                     buffer_len(con->server.buffer), buffer_size(con->server.buffer));
             break;
+        /* Once a side has closed, what is left is what it sent, on its way
+         * to the other */
         case SERVER_CLOSED:
             fprintf(file, "SERVER_CLOSED %s %zu/%zu\t-\n",
                     display_sockaddr(&con->client.addr,
                         con->client.addr_len,
                         client, sizeof(client)),
-                    buffer_len(con->client.buffer), buffer_size(con->client.buffer));
+                    buffer_len(con->server.buffer), buffer_size(con->server.buffer));
             break;
         case CLIENT_CLOSED:
             fprintf(file, "CLIENT_CLOSED -\t%s %zu/%zu\n",
                     display_sockaddr(&con->server.addr,
                         con->server.addr_len,
                         server, sizeof(server)),
-                    buffer_len(con->server.buffer), buffer_size(con->server.buffer));
+                    buffer_len(con->client.buffer), buffer_size(con->client.buffer));
             break;
         case CLOSED:
             fprintf(file, "CLOSED        -\t-\n");
