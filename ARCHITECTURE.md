@@ -531,7 +531,7 @@ Once CONNECTED, the connection enters steady-state proxying:
 
 - **Memory limits**:
   - Buffer max_size prevents unbounded growth
-  - HTTP/2 dynamic table size caps (per-connection and global)
+  - HTTP/2 dynamic table size cap (64 KiB; the table is freed after each parse)
   - DNS query concurrency limits
   - A full buffer at its limit stops reads from that side rather than
     growing further (0.9.6)
