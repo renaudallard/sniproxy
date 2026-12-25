@@ -229,8 +229,8 @@ main_utimensat(void) {
 }
 
 /* Once root handed the log files over as write-only files, the main
- * process and the logger may not give a read permission back with
- * fchmod(); without the handover, as started by the user, any mode goes */
+ * process and the logger may not give themselves the read permission back
+ * with fchmod(); without the handover, as started by the user, any mode goes */
 static int
 fchmod_modes(enum seccomp_process_type type, int write_only) {
     char name[] = "seccomp_fchmod_XXXXXX";
@@ -250,8 +250,8 @@ fchmod_modes(enum seccomp_process_type type, int write_only) {
     errno = 0;
     if (write_only)
         return fchmod(fd, S_IRUSR | S_IWUSR) == -1 && errno == EPERM &&
-            fchmod(fd, S_IRGRP) == -1 && errno == EPERM &&
-            fchmod(fd, S_IWUSR | S_IWGRP) == 0 ? 0 : 1;
+            fchmod(fd, S_IRUSR) == -1 && errno == EPERM &&
+            fchmod(fd, S_IWUSR | S_IRGRP) == 0 ? 0 : 1;
     return fchmod(fd, S_IRUSR | S_IWUSR) == 0 ? 0 : 1;
 }
 

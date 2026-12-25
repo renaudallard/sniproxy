@@ -495,15 +495,14 @@ allow_self_calls(scmp_filter_ctx ctx) {
 /*
  * fchmod(), which the main process and the logger use to take group and
  * world write permission from a log file, and the owner's read permission
- * once root handed the files over to the user. From then on a mode with a
- * read bit is refused with EPERM: the owner of a write-only file could
- * otherwise give itself the permission back, and read what the other
- * clients sent. Started as that user, the files are its own to read
+ * once root handed the files over to the user. From then on a mode with the
+ * owner's read bit is refused with EPERM: the owner of a write-only file
+ * could otherwise give itself the permission back, and read what the other
+ * clients sent. The others' bits do not help it. Started as that user, the files are its own to read
  * anyway and any mode goes through.
  */
 static int
 allow_fchmod(scmp_filter_ctx ctx) {
-    static const mode_t read_bits[] = { S_IRUSR, S_IRGRP, S_IROTH };
     int nr = seccomp_syscall_resolve_name("fchmod");
     int rc;
 
@@ -512,12 +511,12 @@ allow_fchmod(scmp_filter_ctx ctx) {
     if (!write_only_files)
         return seccomp_rule_add(ctx, SCMP_ACT_ALLOW, nr, 0);
     rc = seccomp_rule_add(ctx, SCMP_ACT_ALLOW, nr, 1,
-            SCMP_A1(SCMP_CMP_MASKED_EQ, S_IRUSR | S_IRGRP | S_IROTH, 0));
-    /* One rule per bit: a rule without argument would take precedence
-     * over the one above, whatever the order they are added in */
-    for (size_t i = 0; rc == 0 && i < 3; i++)
+            SCMP_A1(SCMP_CMP_MASKED_EQ, S_IRUSR, 0));
+    /* A rule without argument would take precedence over the one above,
+     * whatever the order they are added in */
+    if (rc == 0)
         rc = seccomp_rule_add(ctx, SCMP_ACT_ERRNO(EPERM), nr, 1,
-                SCMP_A1(SCMP_CMP_MASKED_EQ, read_bits[i], read_bits[i]));
+                SCMP_A1(SCMP_CMP_MASKED_EQ, S_IRUSR, S_IRUSR));
     return rc;
 }
 

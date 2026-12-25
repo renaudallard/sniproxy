@@ -692,6 +692,13 @@ open_log_file_checked(const char *filepath) {
 
     setvbuf(file, NULL, _IOLBF, 0);
 
+    /* The pledge no longer lets the logger take it away */
+    if (logger_parent_pledged && log_files_write_only &&
+            (st_fd.st_mode & S_IRUSR) != 0)
+        warn("Log file %s can be read by the user sniproxy runs as, have "
+                "the log rotation create it with mode 0200 or 0240",
+                filepath);
+
     return file;
 }
 
