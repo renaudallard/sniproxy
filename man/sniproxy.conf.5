@@ -401,17 +401,17 @@ Only one \fBerror_log\fR block may be given; a second one is a
 configuration error, as is a second \fBfilename\fR, \fBsyslog\fR or
 \fBpriority\fR in a log block.
 
-The main process owns a log file, so the binder and resolver helper
-processes cannot write to it. They hand their own messages, for example
+The binder and resolver helper processes cannot write to a log file,
+which the main process owns, and a syslog daemon that stops reading would
+hold them up. They hand their own messages, for example
 DNS-over-TLS handshake failures, to the main process, which writes them
-to the file after "resolver:" or "binder:", with any character that is
+to the error log after "resolver:" or "binder:", with any character that is
 not printable replaced, at most 100 a second, the others being counted
 and the count logged, except those past the 200 a second the resolver
 hands over; those they log before their channel to the main
-process is set up, or cannot hand over, go to syslog with the daemon
-facility. With \fBsyslog\fR the helpers
-use the configured facility, and with the default stderr log they share
-the standard error of the main process.
+process is set up, or cannot hand over, go to syslog, with the daemon
+facility when the error log is a file. With the default stderr log the
+helpers share the standard error of the main process.
 
 .SS ACCESS_LOG
 

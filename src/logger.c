@@ -265,11 +265,11 @@ static unsigned long logger_sent_at_block = 0;
 /* Messages sent to the logger */
 static unsigned long logger_sent = 0;
 static int logger_health_check_active = 0;
-/* In a helper whose error log is a file, which it cannot write, the
- * function that hands its messages to the main process. Syslog takes
- * those it could not hand over. */
+/* In a helper, unless it logs to standard error, the function that hands
+ * its messages to the main process: it cannot write a log file, and a
+ * syslog daemon that stops reading would hold it up. Syslog takes those
+ * it could not hand over. */
 static int (*log_forward)(int, const char *, size_t) = NULL;
-static int log_default_was_file = 0;
 /* A logger found gone is replaced at a check brought forward to this
  * delay. It doubles, up to the check interval, while the loggers started
  * in its place are lost too, and is back to its first value once one
@@ -2780,7 +2780,6 @@ logger_post_fork_child_disinherit(void) {
         return;
 
     if (default_logger->sink->type == LOG_SINK_FILE) {
-        log_default_was_file = 1;
         struct Logger *fallback = new_syslog_logger("daemon");
         if (fallback == NULL)
             return;
@@ -2843,10 +2842,11 @@ log_helper_message(const char *helper, int priority, const uint8_t *msg,
 }
 
 /* Called by a helper once it can reach the main process, with NULL when
- * it no longer can. Only an error log file needs it. */
+ * it no longer can. An error log file has become syslog by then. */
 void
 logger_forward_to_parent(int (*forward)(int, const char *, size_t)) {
-    log_forward = log_default_was_file ? forward : NULL;
+    log_forward = default_logger != NULL && default_logger->sink != NULL &&
+            default_logger->sink->type == LOG_SINK_SYSLOG ? forward : NULL;
 }
 
 /*
