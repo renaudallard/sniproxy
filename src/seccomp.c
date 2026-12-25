@@ -130,7 +130,7 @@ static const char *const fs_misc_syscalls[] = {
 static const char *const descriptor_syscalls[] = {
     "dup", "dup2", "dup3",
     "fcntl", "fcntl64",
-    "close", "close_range", "closefrom",
+    "close", "close_range",
     NULL,
 };
 
@@ -262,7 +262,7 @@ static int
 allow_syscall(scmp_filter_ctx ctx, const char *name) {
     int nr = seccomp_syscall_resolve_name(name);
     if (nr == __NR_SCMP_ERROR)
-        return 0; /* syscall not supported on this arch/kernel */
+        return 0; /* a name this libseccomp does not know */
 
     int rc = seccomp_rule_add(ctx, SCMP_ACT_ALLOW, nr, 0);
     if (rc == -EEXIST)
@@ -499,8 +499,8 @@ allow_self_calls(scmp_filter_ctx ctx) {
  * once root handed the files over to the user. From then on a mode with the
  * owner's read bit is refused with EPERM: the owner of a write-only file
  * could otherwise give itself the permission back, and read what the other
- * clients sent. The others' bits do not help it. Started as that user, the files are its own to read
- * anyway and any mode goes through.
+ * clients sent. The others' bits do not help it. Started as that user, the
+ * files are its own to read anyway and any mode goes through.
  */
 static int
 allow_fchmod(scmp_filter_ctx ctx) {
@@ -649,12 +649,7 @@ allow_sockets(scmp_filter_ctx ctx, unsigned int kinds) {
     /* The binder binds unix stream sockets only. A datagram one could
      * send to any datagram socket CAP_DAC_OVERRIDE lets it reach, and
      * fails rather than kills, as libc tries one first to connect again
-     * to the syslog socket. Through socketcall(2) the type is behind a
-     * pointer, so the call stays allowed there, before libseccomp would
-     * compare that pointer. */
-    if (rc == 0 && (kinds & SOCKETS_UNIX_STREAM))
-        rc = seccomp_rule_add(ctx, SCMP_ACT_ALLOW, SCMP_SYS(socketcall), 1,
-                SCMP_A0(SCMP_CMP_EQ, SYS_SOCKET));
+     * to the syslog socket. */
     if (rc == 0 && (kinds & SOCKETS_UNIX_STREAM))
         rc = seccomp_rule_add(ctx, SCMP_ACT_ALLOW, nr, 2,
                 SCMP_A0(SCMP_CMP_EQ, AF_UNIX),
