@@ -19,7 +19,7 @@ sub make_proxy_config($$$) {
 
     # Write out a test config file
     print $fh <<END;
-# Minimal fallback test configuration
+# PROXY header test configuration
 
 user @{[test_user()]}
 group @{[test_group()]}

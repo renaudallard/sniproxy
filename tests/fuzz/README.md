@@ -137,6 +137,9 @@ You can also manually trigger continuous fuzzing from the GitHub Actions tab.
 - `FUZZ_VERBOSE`: Emit progress logs (default: `1`, set to `0` for error-only output)
 - `OUT_DIR`: Output directory for binaries (default: `tests/fuzz/bin`)
 - `CORPUS_ROOT`: Corpus directory (default: `tests/fuzz/corpus`)
+- `FUZZ_PARALLEL`: Run all fuzzers at the same time (default: `0`, set to `1` to do so)
+- `ARTIFACT_DIR`: Directory for the files a crash leaves (default: `tests/fuzz`)
+- `FUZZ_CFLAGS`: Compiler flags for optimisation and debugging (default: `-O1 -g`)
 
 ## Interpreting Crashes
 
@@ -154,7 +157,8 @@ output to identify memory errors like buffer overflows, use-after-free, etc.
 
 Fuzzing is a critical security testing component:
 
-- All parsers handling untrusted network input have fuzzers
+- All parsers handling untrusted network input have fuzzers, but the one of
+  an incoming PROXY header
 - AddressSanitizer catches memory corruption bugs
 - UndefinedBehaviorSanitizer catches undefined behavior
 - Continuous fuzzing provides ongoing security monitoring

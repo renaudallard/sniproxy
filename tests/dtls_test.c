@@ -295,8 +295,8 @@ static struct test_case tests[] = {
     },
 };
 
-/* The random of a ClientHello is read from an unfragmented epoch 0
- * handshake record and from nothing else */
+/* The random of a ClientHello is read from an epoch 0 handshake record
+ * that holds it, be it only the first fragment, and from nothing else */
 static int
 test_client_hello_random(void) {
     uint8_t random[DTLS_RANDOM_LEN];

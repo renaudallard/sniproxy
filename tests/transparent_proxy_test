@@ -121,16 +121,16 @@ sub main {
         exit 77;
     }
 
-    # Ensure the current environment permits network namespace management
-    # before attempting to exercise the transparent proxy scenario.  Some
-    # container runtimes drop the CAP_SYS_ADMIN capability which prevents
-    # `ip netns` from configuring the shared mount point under /run/netns.
     # The routing set up below relies on iptables' socket match
     if (system('sh', '-c', 'command -v iptables >/dev/null 2>&1') != 0) {
         print STDERR "Skipping transparent proxy test: iptables is not installed\n";
         exit 77;
     }
 
+    # Ensure the current environment permits network namespace management
+    # before attempting to exercise the transparent proxy scenario.  Some
+    # container runtimes drop the CAP_SYS_ADMIN capability which prevents
+    # `ip netns` from configuring the shared mount point under /run/netns.
     system('sh', '-c', "ip netns del $proxy_namespace >/dev/null 2>&1");
     system('sh', '-c', "ip netns del $client_namespace >/dev/null 2>&1");
     if (system('sh', '-c', "ip netns add $proxy_namespace >/dev/null 2>&1") != 0) {

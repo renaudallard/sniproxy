@@ -10,9 +10,8 @@ use File::Temp;
 use IO::Socket::INET;
 use Time::HiRes;
 
-sub slow_client($$) {
+sub slow_client($) {
     my $port = shift;
-    my $requests = shift;
     my $request = "GET / HTTP/1.1\r\n" .
         "UserAgent: slow_client/0.1\r\n" .
         "Host: localhost:$port\r\n" .
@@ -87,7 +86,6 @@ sub main {
     my $proxy_port = $ENV{SNI_PROXY_PORT} || find_free_port();
     my $httpd_port = $ENV{TEST_HTTPD_PORT} || find_free_port();
     my $workers = $ENV{WORKERS} || 3;
-    my $iterations = $ENV{ITERATIONS} || 3;
     my $local_httpd = $ENV{LOCAL_HTTPD_PORT};
 
     my $config = make_config($proxy_port, $local_httpd || $httpd_port);
@@ -99,7 +97,7 @@ sub main {
     wait_for_port(port => $proxy_port);
 
     for (my $i = 0; $i < $workers; $i++) {
-        start_child('worker', \&slow_client, $proxy_port, $iterations);
+        start_child('worker', \&slow_client, $proxy_port);
     }
     start_child('worker', \&stalled_client, $proxy_port);
 

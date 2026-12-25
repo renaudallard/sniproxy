@@ -57,7 +57,7 @@ sub REAPER {
     $SIG{CHLD} = \&REAPER; # install *after* calling waitpid
 }
 
-# Make several requests through the proxy specifying the host header
+# Run a function with its arguments in a child process
 sub start_child {
     my $type = shift;
     my $child = shift;
@@ -79,7 +79,6 @@ sub start_child {
         running => 1,
         core_dumped => undef,
         signal => undef,
-        exit_core => undef,
     };
 
     # Handle race: child may have exited before we registered it

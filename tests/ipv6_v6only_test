@@ -8,7 +8,7 @@ use TestUtils qw(:DEFAULT proxy worker);
 use TestHTTPD;
 use File::Temp;
 
-sub make_reuseport_config($$) {
+sub make_v6only_config($$) {
     my $proxy_port = shift;
     my $httpd_port = shift;
 
@@ -51,7 +51,7 @@ sub main {
     my $iterations = $ENV{ITERATIONS} || 10;
     my $local_httpd = $ENV{LOCAL_HTTPD_PORT};
 
-    my $config = make_reuseport_config($proxy_port, $local_httpd || $httpd_port);
+    my $config = make_v6only_config($proxy_port, $local_httpd || $httpd_port);
     my $proxy_pid = start_child('server', \&proxy, $config, @ARGV);
     my $httpd_pid = start_child('server', \&TestHTTPD::httpd, port => $httpd_port) unless $local_httpd;
 

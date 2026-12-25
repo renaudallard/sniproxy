@@ -193,10 +193,10 @@ const unsigned char good_data_5[] = {
     // TLS record
     0x16, // Content Type: Handshake
     0x03, 0x01, // Version: TLS 1.0
-    0x00, 0xec, // Length 104
+    0x00, 0xec, // Length 236
         // Handshake
         0x01, // Handshake Type: Client Hello
-        0x00, 0x00, 0xe8,  // Length 100
+        0x00, 0x00, 0xe8,  // Length 232
         0x03, 0x03, // Version: TLS 1.2
         // Random
         0x4e, 0x55, 0xde, 0x32, 0x80, 0x07, 0x92, 0x9f,
@@ -1229,11 +1229,7 @@ int main(void) {
 
         result = tls_protocol->parse_packet(bad[i].packet, bad[i].len, &hostname);
 
-        /* All packets in bad[] are malformed and must produce a
-         * negative parse result.  The previous looser check (result<0
-         * || hostname==NULL || strcmp(...)!=0) accepted any wrong
-         * hostname as a "pass" and would mask regressions where a
-         * malformed packet parsed to garbage. */
+        /* None of these may give a hostname, not even a wrong one */
         assert(result < 0);
         assert(hostname == NULL);
         /* The renegotiation after a server_name without host_name is seen,

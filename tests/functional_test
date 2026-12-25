@@ -9,7 +9,7 @@ use TestHTTPD;
 use File::Temp;
 
 sub connection_dump_files() {
-    # connection.c writes dumps as <secure-temp-dir>/connections-XXXXXX.
+    # connection.c writes dumps as <secure-temp-dir>/connections-XXXXXXXX.
     # The secure temp dir is whichever of these the daemon chose at its
     # first dump (in priority order): $XDG_RUNTIME_DIR/sniproxy,
     # /var/run/sniproxy, or /tmp/sniproxy-<uid>. The test gives it an

@@ -63,10 +63,10 @@ sub simple_server($) {
 
         $client->send("HTTP/1.1 200 OK\r\n" .
                       "Content-Type: text/plain\r\n" .
-                      "Content-Length: 16777216\r\n" .
+                      "Content-Length: 268435456\r\n" .
                       "\r\n");
 
-        # Send a bunch of data (more that will be buffered by the kernel
+        # Send a bunch of data (more than will be buffered by the kernel)
         for (my $i = 0; $i < 16384; $i++) {
             $client->send('x' x 16384);
         }

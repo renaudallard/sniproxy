@@ -217,7 +217,7 @@ my $bad_requests = [
                        0x00, 0x00, # Extension Type: Server Name
                        0x00, 0x0e, # Length
                        0x00, 0x0c, # Server Name Indication Length
-                           0x01, # Server Name Type: host_name
+                           0x01, # Server Name Type: not host_name
                            0x00, 0x09, # Length
                            # "localhost"
                            0x6c, 0x6f, 0x63, 0x61, 0x6c, 0x68, 0x6f, 0x73, 0x74,

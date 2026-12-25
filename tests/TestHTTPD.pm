@@ -4,10 +4,7 @@ use warnings;
 use strict;
 require IO::Socket::INET;
 require Socket;
-require Exporter;
 require Time::HiRes;
-our @ISA = qw(Exporter);
-our @EXPORT = qw(new);
 our $VERSION = '0.01';
 
 my $http_methods = {
@@ -53,7 +50,6 @@ my $responses = [
 
 my $http_status_line = {
     200 => 'OK',
-    203 => 'Non-Authoritative Information',
     500 => 'Internal Server Error',
 };
 
