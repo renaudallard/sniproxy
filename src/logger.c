@@ -1582,8 +1582,11 @@ disable_logger_process(void) {
     int peer_alive = logger_peer_alive(logger_sock);
 
     if (peer_alive) {
-        /* Not killed yet, and never waited for, see logger_is_stuck() */
+        /* Not killed yet, and never waited for, see logger_is_stuck().
+         * One stopped before it gave up root cannot be killed: it exits
+         * by itself at the end of its input once it runs again. */
         logger_stuck_sock = logger_sock;
+        (void)shutdown(logger_stuck_sock, SHUT_WR);
         logger_unresponsive = 1;
     } else if (logger_sock >= 0) {
         close(logger_sock);
