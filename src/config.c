@@ -142,7 +142,7 @@ static struct ListenerACLRule *new_listener_acl_rule_from_cidr(const char *);
 static void *new_listener_acl_value(void);
 static int accept_listener_acl_value(struct ListenerACLRuleValue *, const char *);
 static int end_listener_acl_value(struct ListenerACLBuilder *, struct ListenerACLRuleValue *);
-static void free_listener_acl_builder(struct ListenerACLBuilder *);
+static void free_acl_rules(struct ListenerACLRule_head *);
 static void cleanup_listener_acl_builder(void *);
 static void cleanup_listener_acl_value(void *);
 
@@ -841,11 +841,7 @@ free_config(struct Config *config, struct ev_loop *loop) {
     free_listeners(&config->listeners, loop);
     free_tables(&config->tables);
 
-    while (!SLIST_EMPTY(&config->backend_acl_rules)) {
-        struct ListenerACLRule *rule = SLIST_FIRST(&config->backend_acl_rules);
-        SLIST_REMOVE_HEAD(&config->backend_acl_rules, entries);
-        free(rule);
-    }
+    free_acl_rules(&config->backend_acl_rules);
 
     free(config);
 }
@@ -1124,20 +1120,21 @@ new_listener_acl_builder(void) {
 }
 
 static void
-free_listener_acl_builder(struct ListenerACLBuilder *builder) {
+free_acl_rules(struct ListenerACLRule_head *rules) {
     struct ListenerACLRule *rule;
 
-    while ((rule = SLIST_FIRST(&builder->rules)) != NULL) {
-        SLIST_REMOVE_HEAD(&builder->rules, entries);
+    while ((rule = SLIST_FIRST(rules)) != NULL) {
+        SLIST_REMOVE_HEAD(rules, entries);
         free(rule);
     }
-
-    free(builder);
 }
 
 static void
 cleanup_listener_acl_builder(void *builder_ptr) {
-    free_listener_acl_builder((struct ListenerACLBuilder *)builder_ptr);
+    struct ListenerACLBuilder *builder = (struct ListenerACLBuilder *)builder_ptr;
+
+    free_acl_rules(&builder->rules);
+    free(builder);
 }
 
 static struct ListenerACLRule *
@@ -1276,27 +1273,40 @@ end_listener_acl_value(struct ListenerACLBuilder *builder, struct ListenerACLRul
 }
 
 static int
-accept_listener_acl_policy(struct ListenerACLBuilder *builder, const char *policy) {
+accept_acl_policy(struct ListenerACLBuilder *builder, const char *policy,
+        const char *name) {
     if (strcasecmp(policy, "allow_except") == 0) {
-        if (global_acl_policy == GLOBAL_ACL_POLICY_DENY) {
-            err("acl allow_except and deny_except stanzas are mutually exclusive");
-            return 0;
-        }
-        global_acl_policy = GLOBAL_ACL_POLICY_ALLOW;
         builder->mode = LISTENER_ACL_MODE_ALLOW_EXCEPT;
     } else if (strcasecmp(policy, "deny_except") == 0) {
-        if (global_acl_policy == GLOBAL_ACL_POLICY_ALLOW) {
-            err("acl allow_except and deny_except stanzas are mutually exclusive");
-            return 0;
-        }
-        global_acl_policy = GLOBAL_ACL_POLICY_DENY;
         builder->mode = LISTENER_ACL_MODE_DENY_EXCEPT;
     } else {
-        err("Unknown ACL policy: %s", policy);
+        err("Unknown %s policy: %s", name, policy);
         return 0;
     }
 
     return 1;
+}
+
+/* The listeners' ACLs must all have the same policy */
+static int
+same_listener_acl_policy(enum ListenerACLMode mode) {
+    enum GlobalACLPolicy policy = mode == LISTENER_ACL_MODE_DENY_EXCEPT ?
+            GLOBAL_ACL_POLICY_DENY : GLOBAL_ACL_POLICY_ALLOW;
+
+    if (global_acl_policy == GLOBAL_ACL_POLICY_UNSET) {
+        global_acl_policy = policy;
+    } else if (global_acl_policy != policy) {
+        err("acl allow_except and deny_except stanzas are mutually exclusive");
+        return 0;
+    }
+
+    return 1;
+}
+
+static int
+accept_listener_acl_policy(struct ListenerACLBuilder *builder, const char *policy) {
+    return accept_acl_policy(builder, policy, "ACL") &&
+            same_listener_acl_policy(builder->mode);
 }
 
 static int
@@ -1321,36 +1331,18 @@ end_listener_acl_stanza(struct Listener *listener, struct ListenerACLBuilder *bu
 
     /* Enforce mutual exclusivity even when the policy was implicit
      * (defaulting to allow_except when no policy argument given). */
-    enum GlobalACLPolicy effective = (builder->mode == LISTENER_ACL_MODE_DENY_EXCEPT) ?
-            GLOBAL_ACL_POLICY_DENY : GLOBAL_ACL_POLICY_ALLOW;
-
-    if (global_acl_policy == GLOBAL_ACL_POLICY_UNSET) {
-        global_acl_policy = effective;
-    } else if (global_acl_policy != effective) {
-        err("acl allow_except and deny_except stanzas are mutually exclusive");
+    if (!same_listener_acl_policy(builder->mode))
         return 0;
-    }
 
     listener->acl_mode = builder->mode;
     listener->acl_rules = builder->rules;
-    SLIST_INIT(&builder->rules);
-
-    free_listener_acl_builder(builder);
+    free(builder);
     return 1;
 }
 
 static int
 accept_backend_acl_policy(struct ListenerACLBuilder *builder, const char *policy) {
-    if (strcasecmp(policy, "allow_except") == 0) {
-        builder->mode = LISTENER_ACL_MODE_ALLOW_EXCEPT;
-    } else if (strcasecmp(policy, "deny_except") == 0) {
-        builder->mode = LISTENER_ACL_MODE_DENY_EXCEPT;
-    } else {
-        err("Unknown backend_acl policy: %s", policy);
-        return 0;
-    }
-
-    return 1;
+    return accept_acl_policy(builder, policy, "backend_acl");
 }
 
 static int
@@ -1363,9 +1355,7 @@ end_backend_acl_stanza(struct Config *config, struct ListenerACLBuilder *builder
 
     config->backend_acl_mode = builder->mode;
     config->backend_acl_rules = builder->rules;
-    SLIST_INIT(&builder->rules);
-
-    free_listener_acl_builder(builder);
+    free(builder);
     return 1;
 }
 
