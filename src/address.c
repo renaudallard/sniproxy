@@ -50,7 +50,7 @@ struct Address {
     } type;
 
     size_t len;     /* length of data */
-    uint16_t port;  /* for hostname and wildcard */
+    uint16_t port;  /* the port, also of a SOCKADDR */
     union {
         long double ld;
         void *ptr;
@@ -102,9 +102,8 @@ new_address(const char *hostname_or_ip) {
         size_t len;
 
         /* IPv6 address */
-        /* we need to test for raw IPv6 address for IPv4 port combinations since a
-         * colon would give false positives
-         */
+        /* Test for a raw IPv6 address before IPv4 with a port, since its
+         * colons would give false positives */
         memset(&s, 0, sizeof(s));
         if (inet_pton(AF_INET6, input, &s.in6.sin6_addr) == 1) {
             s.in6.sin6_family = AF_INET6;
@@ -221,10 +220,9 @@ new_address(const char *hostname_or_ip) {
 
 struct Address *
 new_address_sa(const struct sockaddr *sa, socklen_t sa_len) {
-    /* Require at least the sa_family field: address_port() below reads
-     * sa->sa_family before any per-family length check, so a shorter
-     * buffer would be an out-of-bounds read. */
-    if (sa == NULL || sa_len < sizeof(sa_family_t) ||
+    /* Require the sa_family field, the second byte on the BSDs:
+     * address_port() below reads it before any per-family length check. */
+    if (sa == NULL || sa_len < offsetof(struct sockaddr, sa_data) ||
             sa_len > sizeof(struct sockaddr_storage))
         return NULL;
 
@@ -533,7 +531,7 @@ display_sockaddr(const void *sa_ptr, socklen_t sa_len, char *buffer, size_t buff
 
     buffer[0] = '\0';
 
-    if (sa == NULL || sa_len < (socklen_t)sizeof(sa->sa_family)) {
+    if (sa == NULL || sa_len < offsetof(struct sockaddr, sa_data)) {
         snprintf(buffer, buffer_len, "(null)");
         return buffer;
     }
