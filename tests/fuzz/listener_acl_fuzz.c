@@ -9,6 +9,7 @@
 #include "logger.h"
 #include "protocol.h"
 #include "listener.h"
+#include "connection.h"
 
 struct Logger *
 logger_ref_get(struct Logger *logger) {
@@ -34,6 +35,12 @@ bind_socket(const struct sockaddr *addr __attribute__((unused)),
         int reuseport __attribute__((unused))) {
     errno = EACCES;
     return -1;
+}
+
+int
+accept_connection(struct Listener *listener __attribute__((unused)),
+        struct ev_loop *loop __attribute__((unused))) {
+    return 0;
 }
 
 void udp_recv_cb(struct ev_loop *loop __attribute__((unused)),

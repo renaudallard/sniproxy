@@ -27,7 +27,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <ctype.h>
 #include <stddef.h> /* offsetof */
 #include <stdint.h>
 #include <limits.h>
@@ -54,6 +53,7 @@
 #include "xmpp.h"
 #include "minecraft.h"
 #include "fd_util.h"
+#include "connection.h"
 #include "udp_connection.h"
 #include "util.h"
 
@@ -98,9 +98,6 @@ static void
 listener_acl_clear(struct Listener *listener) {
     struct ListenerACLRule *rule;
 
-    if (listener == NULL)
-        return;
-
     while ((rule = SLIST_FIRST(&listener->acl_rules)) != NULL) {
         SLIST_REMOVE_HEAD(&listener->acl_rules, entries);
         free(rule);
@@ -111,9 +108,6 @@ listener_acl_clear(struct Listener *listener) {
 
 static void
 listener_acl_move(struct Listener *dst, struct Listener *src) {
-    if (dst == NULL || src == NULL)
-        return;
-
     listener_acl_clear(dst);
     dst->acl_mode = src->acl_mode;
     dst->acl_rules = src->acl_rules;
@@ -191,36 +185,11 @@ acl_rules_contain(const struct ListenerACLRule_head *rules, const struct sockadd
 
 static const char *
 listener_acl_rule_to_string(const struct ListenerACLRule *rule, char *buffer, size_t len) {
-    const void *addr = NULL;
-
-    if (buffer == NULL || len == 0)
+    /* network is a union, and len takes the longest address and /128 */
+    if (inet_ntop(rule->family, &rule->network, buffer, len) == NULL)
         return "(invalid)";
 
-    if (rule == NULL) {
-        snprintf(buffer, len, "(invalid)");
-        return buffer;
-    }
-
-    if (rule->family == AF_INET)
-        addr = &rule->network.in;
-    else if (rule->family == AF_INET6)
-        addr = &rule->network.in6;
-    else {
-        snprintf(buffer, len, "(invalid)");
-        return buffer;
-    }
-
-    if (inet_ntop(rule->family, addr, buffer, len) == NULL) {
-        snprintf(buffer, len, "(invalid)");
-        return buffer;
-    }
-
     size_t used = strlen(buffer);
-    if (used + 5 >= len) {
-        snprintf(buffer, len, "(invalid)");
-        return buffer;
-    }
-
     snprintf(buffer + used, len - used, "/%u", rule->prefix_len);
 
     return buffer;
@@ -278,17 +247,9 @@ listeners_reload(struct Listener_head *existing_listeners,
 
     iter_existing = SLIST_FIRST(existing_listeners);
     iter_new = SLIST_FIRST(new_listeners);
-    while (iter_existing != NULL || iter_new != NULL) {
-        int compare_result;
-
-        if (iter_existing == NULL)
-            compare_result = 1;
-        else if (iter_new == NULL)
-            compare_result = -1;
-        else
-            compare_result = listener_compare(iter_existing, iter_new);
-
-        if (compare_result > 0) {
+    while (iter_new != NULL) {
+        if (iter_existing == NULL ||
+                listener_compare(iter_existing, iter_new) > 0) {
             struct Listener *new_listener = iter_new;
             iter_new = SLIST_NEXT(iter_new, entries);
 
@@ -310,7 +271,7 @@ listeners_reload(struct Listener_head *existing_listeners,
 
             /* -1 for removing from new_listeners */
             listener_ref_put(new_listener);
-        } else if (compare_result == 0) {
+        } else {
             notice ("Listener %s updated.",
                     display_address(iter_existing->address,
                             address, sizeof(address)));
@@ -319,15 +280,6 @@ listeners_reload(struct Listener_head *existing_listeners,
 
             iter_existing = SLIST_NEXT(iter_existing, entries);
             iter_new = SLIST_NEXT(iter_new, entries);
-        } else {
-            struct Listener *removed_listener = iter_existing;
-            iter_existing = SLIST_NEXT(iter_existing, entries);
-
-            notice("Listener %s removed.",
-                    display_address(removed_listener->address,
-                            address, sizeof(address)));
-
-            remove_listener(existing_listeners, removed_listener, loop);
         }
     }
 }
@@ -337,11 +289,6 @@ listeners_reload(struct Listener_head *existing_listeners,
  */
 static void
 listener_update(struct Listener *existing_listener, struct Listener *new_listener, const struct Table_head *tables) {
-    if (existing_listener == NULL || new_listener == NULL)
-        return;
-    if (listener_compare(existing_listener, new_listener) != 0)
-        return;
-
     if (existing_listener->fallback_address != new_listener->fallback_address) {
         free(existing_listener->fallback_address);
         existing_listener->fallback_address = new_listener->fallback_address;
@@ -392,9 +339,6 @@ listener_update(struct Listener *existing_listener, struct Listener *new_listene
         /* Table already initialized by reload_tables() */
         table_ref_put(existing_listener->table);
         existing_listener->table = table_ref_get(new_table);
-
-        table_ref_put(new_listener->table);
-        new_listener->table = NULL;
     } else {
         /* Unreachable since init_config() validates listener table
          * references, but do not fail silently if it ever happens. */
@@ -412,26 +356,12 @@ new_listener(void) {
         return NULL;
     }
 
-    listener->address = NULL;
-    listener->fallback_address = NULL;
-    listener->source_address = NULL;
     listener->protocol = tls_protocol;
-    listener->table_name = NULL;
-    listener->access_log = NULL;
-    listener->log_bad_requests = 0;
-    listener->reuseport = 0;
     listener->ipv6_v6only = -1; /* unset: the system default applies */
-    listener->transparent_proxy = 0;
-    listener->fallback_use_proxy_header = PROXY_PROTOCOL_NONE;
-    listener->acl_mode = LISTENER_ACL_MODE_DISABLED;
-    SLIST_INIT(&listener->acl_rules);
-    listener->reference_count = 0;
     /* Initializes sock fd to negative sentinel value to indicate watchers
      * are not active */
     ev_io_init(&listener->watcher, accept_cb, -1, EV_READ);
     ev_timer_init(&listener->backoff_timer, backoff_timer_cb, 0.0, 0.0);
-    listener->backoff_seconds = 0;  /* Will be set to initial value on first backoff */
-    listener->table = NULL;
 
     return listener;
 }
@@ -738,42 +668,14 @@ remove_listener(struct Listener_head *listeners, struct Listener *listener, stru
 
 int
 valid_listener(const struct Listener *listener) {
-    if (listener->accept_cb == NULL) {
-        err("No accept callback not specified");
-        return 0;
-    }
-
     if (listener->address == NULL) {
         err("No address specified");
         return 0;
     }
 
-    if (!address_is_sockaddr(listener->address)) {
-        err("Address not specified as IP/socket");
-        return 0;
-    }
-
-    switch (address_sa(listener->address)->sa_family) {
-        case AF_UNIX:
-            break;
-        case AF_INET:
-            /* fall through */
-        case AF_INET6:
-            if (address_port(listener->address) == 0) {
-                err("No port specified");
-                return 0;
-            }
-            break;
-        default:
-            err("Invalid address family");
-            return 0;
-    }
-
-    if (listener->protocol != tls_protocol && listener->protocol != http_protocol &&
-            listener->protocol != xmpp_protocol &&
-            listener->protocol != minecraft_protocol &&
-            listener->protocol != dtls_protocol) {
-        err("Invalid protocol");
+    if (address_sa(listener->address)->sa_family != AF_UNIX &&
+            address_port(listener->address) == 0) {
+        err("No port specified");
         return 0;
     }
 
@@ -858,11 +760,7 @@ init_listener(struct Listener *listener, const struct Table_head *tables,
                 address_port(listener->address));
 
     int is_dgram = listener->protocol->sock_type == SOCK_DGRAM;
-    int socket_type = is_dgram ? SOCK_DGRAM : SOCK_STREAM;
-#ifdef HAVE_ACCEPT4
-    if (!is_dgram)
-        socket_type |= SOCK_NONBLOCK;
-#endif
+    int socket_type = listener->protocol->sock_type;
 #ifdef SOCK_CLOEXEC
     socket_type |= SOCK_CLOEXEC;
 #endif
@@ -911,37 +809,34 @@ init_listener(struct Listener *listener, const struct Table_head *tables,
         }
     }
 
-    if (listener->reuseport == 1) {
+    /* The parser refuses reuseport and ipv6_v6only without the options */
 #ifdef SO_REUSEPORT
+    if (listener->reuseport == 1) {
         /* set SO_REUSEPORT on server socket to allow binding of multiple
          * processes on the same ip:port */
         result = setsockopt(sockfd, SOL_SOCKET, SO_REUSEPORT, &on, sizeof(on));
-#else
-        result = -ENOSYS;
-#endif
         if (result < 0) {
             err("setsockopt SO_REUSEPORT failed: %s", strerror(errno));
             rc = result;
             goto error;
         }
     }
+#endif
 
+#ifdef IPV6_V6ONLY
     if (listener->ipv6_v6only != -1 &&
             address_sa(listener->address)->sa_family == AF_INET6) {
-#ifdef IPV6_V6ONLY
         /* yes accepts IPv6 connections only, no IPv4 ones as well */
         int v6only = listener->ipv6_v6only;
         result = setsockopt(sockfd, IPPROTO_IPV6, IPV6_V6ONLY, &v6only,
                 sizeof(v6only));
-#else
-        result = -ENOSYS;
-#endif
         if (result < 0) {
             err("setsockopt IPV6_V6ONLY failed: %s", strerror(errno));
             rc = result;
             goto error;
         }
     }
+#endif
 
     result = bind_listener(sockfd, listener);
     if (result < 0 && errno == EADDRINUSE &&
@@ -1031,10 +926,8 @@ init_listener(struct Listener *listener, const struct Table_head *tables,
     if (is_dgram)
         listener_recv_dst_addr(sockfd, listener);
 
-    /* Always set nonblocking. When the binder provides a replacement
-     * socket, it does not have SOCK_NONBLOCK set even if the original
-     * socket did. A blocking listener socket would freeze the event
-     * loop when accept() has no pending connections. */
+    /* A blocking listener socket would freeze the event loop when
+     * accept() has no pending connections */
     int flags = fcntl(sockfd, F_GETFL, 0);
     if (flags < 0) {
         err("fcntl F_GETFL failed: %s", strerror(errno));
@@ -1091,17 +984,7 @@ warn_refused_name(const struct Listener *listener, const char *reason,
 struct LookupResult
 listener_lookup_server_address(const struct Listener *listener,
         const char *name, size_t name_len) {
-    if (listener == NULL)
-        return (struct LookupResult){ .address = NULL };
-
     if (name == NULL || name_len == 0) {
-        return (struct LookupResult){
-            .address = listener->fallback_address,
-            .use_proxy_header = listener->fallback_use_proxy_header,
-        };
-    }
-
-    if (listener->table == NULL) {
         return (struct LookupResult){
             .address = listener->fallback_address,
             .use_proxy_header = listener->fallback_use_proxy_header,
@@ -1206,9 +1089,6 @@ acl_rules_allow(enum ListenerACLMode mode,
 
 void
 print_listener_config(FILE *file, const struct Listener *listener) {
-    if (listener == NULL)
-        return;
-
     char address[ADDRESS_BUFFER_SIZE];
     const struct ListenerACLRule *rule;
 
@@ -1248,9 +1128,8 @@ print_listener_config(FILE *file, const struct Listener *listener) {
         fprintf(file, "\tacl %s {\n", policy);
         SLIST_FOREACH(rule, &listener->acl_rules, entries) {
             char cidr_buf[INET6_ADDRSTRLEN + 8];
-            const char *cidr = listener_acl_rule_to_string(rule, cidr_buf, sizeof(cidr_buf));
-            if (cidr != NULL)
-                fprintf(file, "\t\t%s\n", cidr);
+            fprintf(file, "\t\t%s\n", listener_acl_rule_to_string(rule,
+                    cidr_buf, sizeof(cidr_buf)));
         }
         fprintf(file, "\t}\n");
     }
@@ -1389,9 +1268,6 @@ close_listener(struct ev_loop *loop, struct Listener *listener) {
 
 static void
 free_listener(struct Listener *listener) {
-    if (listener == NULL)
-        return;
-
     listener_acl_clear(listener);
 
     free(listener->address);
@@ -1400,11 +1276,7 @@ free_listener(struct Listener *listener) {
     free(listener->table_name);
 
     table_ref_put(listener->table);
-    listener->table = NULL;
-
     logger_ref_put(listener->access_log);
-    listener->access_log = NULL;
-
     free(listener);
 }
 
@@ -1510,7 +1382,7 @@ accept_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
     int accepted = 0;
 
     for (int i = 0; i < LISTENER_ACCEPT_MAX_BATCH; i++) {
-        int result = listener->accept_cb(listener, loop);
+        int result = accept_connection(listener, loop);
         if (result > 0) {
             last_errno = 0;
             accepted++;
@@ -1523,15 +1395,9 @@ accept_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
 
         /* A client that went away before it was accepted leaves the
          * others still waiting */
-        if (last_errno == EINTR || last_errno == ECONNABORTED ||
-                last_errno == EPROTO)
-            continue;
-
-        if (last_errno == EAGAIN || last_errno == EWOULDBLOCK ||
-                last_errno == 0)
+        if (last_errno != EINTR && last_errno != ECONNABORTED &&
+                last_errno != EPROTO)
             break;
-
-        break;
     }
 
     /* Reset exponential backoff on successful accept */
@@ -1565,13 +1431,9 @@ accept_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
 }
 
 static void
-backoff_timer_cb(struct ev_loop *loop, struct ev_timer *w, int revents) {
+backoff_timer_cb(struct ev_loop *loop, struct ev_timer *w,
+        int revents __attribute__((unused))) {
     struct Listener *listener = (struct Listener *)w->data;
 
-    if (revents & EV_TIMER) {
-        ev_timer_stop(loop, &listener->backoff_timer);
-
-        ev_io_set(&listener->watcher, listener->watcher.fd, EV_READ);
-        ev_io_start(loop, &listener->watcher);
-    }
+    ev_io_start(loop, &listener->watcher);
 }

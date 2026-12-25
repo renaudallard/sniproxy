@@ -74,7 +74,6 @@ struct Listener {
     struct ev_timer backoff_timer;
     int backoff_seconds;  /* While descriptors or memory run out */
     struct Table *table;
-    int (*accept_cb)(struct Listener *, struct ev_loop *);
     SLIST_ENTRY(Listener) entries;
 };
 

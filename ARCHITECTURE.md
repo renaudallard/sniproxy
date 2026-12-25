@@ -105,7 +105,6 @@ Each listener operates independently with its own event loop watchers.
 - `backoff_timer`: Pauses accepting when the process runs out of file
   descriptors (EMFILE or ENFILE), for 2 seconds doubling up to 60
 - `table`: Resolved pointer to routing table
-- `accept_cb`: Accept callback function
 
 **Operations:**
 - Accepts incoming connections
