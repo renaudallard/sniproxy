@@ -60,6 +60,7 @@
 #include "protocol.h"
 #include "logger.h"
 #include "tls.h"
+#include "http.h"
 #include "fd_util.h"
 #include "util.h"
 #include "udp_connection.h"
@@ -88,6 +89,7 @@
 #define SERVER_BUFFER_MIN_SIZE 32768
 #define SERVER_BUFFER_MAX_SIZE (1U << 20)
 #define BUFFER_SHRINK_IDLE_SECONDS 1.0
+#define LINGER_TIMEOUT 2.0  /* seconds */
 
 static double connection_idle_timeout = CONNECTION_DEFAULT_IDLE_TIMEOUT;
 static double connection_header_timeout = CONNECTION_DEFAULT_HEADER_TIMEOUT;
@@ -173,6 +175,7 @@ static void read_server_rest(struct Connection *, struct ev_loop *);
 static void server_failed(struct Connection *, struct ev_loop *);
 static void push_abort_message(struct Connection *);
 static void stop_idle_timer(struct Connection *, struct ev_loop *);
+static int client_lingers(struct Connection *, struct ev_loop *);
 static void start_header_timer(struct Connection *, struct ev_loop *);
 static void stop_header_timer(struct Connection *, struct ev_loop *);
 
@@ -1109,7 +1112,8 @@ connection_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
     server_open = server_socket_open(con);
 
     /* Close other socket if we have flushed corresponding buffer */
-    if (con->state == SERVER_CLOSED && buffer_len(con->server.buffer) == 0) {
+    if (con->state == SERVER_CLOSED && buffer_len(con->server.buffer) == 0 &&
+            !client_lingers(con, loop)) {
         close_client_socket(con, loop);
         client_open = 0;
     }
@@ -1165,6 +1169,31 @@ connection_pass_eof(struct Connection *con, struct ev_loop *loop) {
         close_server_socket(con, loop);
         close_client_socket(con, loop);
     }
+}
+
+/*
+ * A client whose HTTP request was refused may still be sending the body.
+ * Closing now would reset the connection, and the reset can overtake the
+ * answer: end our side and drop what comes until the client ends its side,
+ * for at most LINGER_TIMEOUT seconds.
+ */
+static int
+client_lingers(struct Connection *con, struct ev_loop *loop) {
+    if (con->protocol != http_protocol || con->client_eof ||
+            con->server.buffer->rx_bytes > 0)
+        return 0;
+
+    buffer_pop(con->client.buffer, NULL, buffer_len(con->client.buffer));
+    if (!con->client_shut) {
+        if (shutdown(con->client.watcher.fd, SHUT_WR) < 0)
+            return 0;
+        con->client_shut = 1;
+        stop_header_timer(con, loop);
+        ev_timer_set(&con->header_timer, LINGER_TIMEOUT, 0.0);
+        ev_timer_start(loop, &con->header_timer);
+    }
+
+    return 1;
 }
 
 /*
@@ -1237,7 +1266,7 @@ reactivate_watchers_with_state(struct Connection *con, struct ev_loop *loop,
      * this check, calls from outside connection_cb (e.g. resolv_cb)
      * would leave the connection with no active watchers. */
     if (con->state == SERVER_CLOSED && buffer_len(con->server.buffer) == 0
-            && client_open) {
+            && client_open && !client_lingers(con, loop)) {
         close_client_socket(con, loop);
         client_open = 0;
     }
@@ -2667,11 +2696,14 @@ connection_header_timeout_cb(struct ev_loop *loop, struct ev_timer *w,
     struct Connection *con = w->data;
     char client[INET6_ADDRSTRLEN + 8];
 
-    warn("Closing connection from %s after %.0f seconds without %s",
-            display_sockaddr(&con->client.addr, con->client.addr_len, client, sizeof(client)),
-            connection_header_timeout,
-            con->client.buffer->rx_bytes > con->incoming_proxy_len ?
-                    "a complete request" : "initial request data");
+    /* The request was refused, and the client did not end its side */
+    if (!con->client_shut)
+        warn("Closing connection from %s after %.0f seconds without %s",
+                display_sockaddr(&con->client.addr, con->client.addr_len,
+                    client, sizeof(client)),
+                connection_header_timeout,
+                con->client.buffer->rx_bytes > con->incoming_proxy_len ?
+                        "a complete request" : "initial request data");
 
     close_connection(con, loop);
     TAILQ_REMOVE(&connections, con, entries);

@@ -178,7 +178,10 @@ can be aborted (unparsable request without a fallback, failed lookup,
 backend refused by `backend_acl`): the protocol's abort message is queued
 for the client and it enters SERVER_CLOSED. So is a backend that fails
 before it has sent anything or ended its data, such as one refusing the
-connection. One that fails after answering, or after ending its data,
+connection. An HTTP client may still be sending its body then: sniproxy
+ends its own side after the message and drops what comes for at most 2
+seconds, as closing the socket would reset the connection, which can lose
+the message. One that fails after answering, or after ending its data,
 sets `reset_client`: the client is reset once the data it sent has been
 written to the client's socket, so that it can tell the answer was cut
 short. So is one whose connection reaches `idle_timeout` with part of the
