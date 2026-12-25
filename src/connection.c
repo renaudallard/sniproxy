@@ -487,12 +487,14 @@ accept_connection(struct Listener *listener, struct ev_loop *loop) {
         goto cleanup;
     }
 
+#if !defined(HAVE_ACCEPT4) || !defined(SOCK_CLOEXEC)
     if (set_cloexec(sockfd) < 0) {
         int saved_errno = errno;
         warn("fcntl(FD_CLOEXEC) failed on accepted socket: %s", strerror(errno));
         errno = saved_errno;
         goto cleanup;
     }
+#endif
 
 #ifndef HAVE_ACCEPT4
     {
@@ -1933,6 +1935,9 @@ static void
 conn_count_clear(void) {
     for (size_t i = 0; i < CONN_COUNT_TABLE_SIZE; i++) {
         struct ConnCountBucket *b = conn_count_table[i];
+        /* Writing to an empty slot would only make its page resident */
+        if (b == NULL)
+            continue;
         while (b != NULL) {
             struct ConnCountBucket *next = b->next;
             conn_count_bucket_release(b);
@@ -3916,6 +3921,7 @@ initiate_server_connect(struct Connection *con, struct ev_loop *loop) {
         return;
     }
 
+#ifndef SOCK_CLOEXEC
     if (set_cloexec(sockfd) < 0) {
         char client[INET6_ADDRSTRLEN + 8];
         warn("fcntl(FD_CLOEXEC) failed on server socket: %s, closing connection from %s",
@@ -3927,6 +3933,7 @@ initiate_server_connect(struct Connection *con, struct ev_loop *loop) {
         abort_connection(con, loop);
         return;
     }
+#endif
 
 #ifndef HAVE_ACCEPT4
     {

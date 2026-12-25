@@ -1120,12 +1120,14 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
         return;
     }
 
+#ifndef SOCK_CLOEXEC
     if (set_cloexec(fd) < 0) {
         err("UDP: set_cloexec: %s", strerror(errno));
         close(fd);
         udp_session_destroy(session, loop);
         return;
     }
+#endif
 
     /* Set nonblocking */
     int flags = fcntl(fd, F_GETFL, 0);
