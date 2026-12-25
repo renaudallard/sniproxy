@@ -360,7 +360,6 @@ Asynchronous DNS resolver for backend addresses specified as hostnames.
   socket still polls writable (macOS 15), a wakeup that sends nothing
   switches to a 10 ms retry timer instead.
 - Integration with libev event loop
-- Thread-safe query list with mutex protection
 - DNS-over-TLS upstreams via `dot://address/hostname` entries with certificate
   verification against the system trust store
 - **Security enhancements (0.9.0 -> 0.9.6)**: The IDs that match resolver
@@ -371,9 +370,9 @@ Asynchronous DNS resolver for backend addresses specified as hostnames.
   the DNS query limits (`dns_slot`), so a slot is released exactly once,
   when the lookup ends.
 - **Robustness (0.9.0 -> 0.9.6)**: Async-signal-safe signal handlers and
-  overflow guards remain, and resolver restart/shutdown now uses
-  mutex-protected flags plus dedicated release helpers to prevent counter drift
-  or use-after-free bugs during teardown.
+  overflow guards remain, and resolver restart/shutdown now uses dedicated
+  release helpers to prevent counter drift or use-after-free bugs during
+  teardown.
 - **DNSSEC default (0.9.7)**: Resolver blocks default to `dnssec_validation
   relaxed`, which only turns on EDNS0 in c-ares. Nothing requests or checks
   the AD flag, which c-ares cannot report, and `strict` is accepted but
@@ -571,9 +570,9 @@ Once CONNECTED, the connection enters steady-state proxying:
   write the file and it is started with `-i`, ensuring accidental chmod
   mistakes do not leak secrets when starting or reloading the daemon.
 - **Configuration hardening (0.9.8)**: Reloads repeat the permission checks,
-  all configured paths must be absolute, resolver cancellation takes the
-  query list mutex, and temporary connection dumps are created with
-  O_CREAT|O_EXCL and O_CLOEXEC, which refuses to follow a symlink.
+  all configured paths must be absolute, and temporary connection dumps are
+  created with O_CREAT|O_EXCL and O_CLOEXEC, which refuses to follow a
+  symlink.
 
 ### PROXY Protocol Support
 

@@ -42,7 +42,6 @@
 #include <sys/time.h>
 #include <strings.h>
 #include <errno.h>
-#include <pthread.h>
 #include <signal.h>
 #include <poll.h>
 #include <sys/uio.h>
@@ -264,43 +263,8 @@ resolver_next_query_prng(void) {
     return arc4random();
 }
 
-/* Resolver Concurrency Design
- * ===========================
- * The resolver uses three independent mutexes to coordinate concurrent DNS
- * queries and resolver restarts.  These locks are generally not nested.
- *
- * Lock ordering (to prevent deadlock):
- *   resolver_pending_lock -> resolver_queries_lock
- *
- * This nesting occurs in resolv_shutdown() which holds resolver_pending_lock
- * while calling resolver_detach_pending_queries() (acquires queries_lock).
- * No code path acquires these locks in the reverse order.
- *
- * 1. resolver_queries_lock
- *    Protects: resolver_queries[] and resolver_hosts[] hash tables
- *    Scope: Query lookup, attachment, detachment
- *    Critical sections: Can be held during allocations and network I/O
- *                      (resolver_emit_query to make attach+send atomic)
- *
- * 2. resolver_restart_lock
- *    Protects: resolver_restart_in_progress flag
- *    Scope: Restart coordination and serialization
- *    Critical sections: Very short, just flag checks/updates
- *
- * 3. resolver_pending_lock
- *    Protects: resolver_pending_restart_list
- *    Scope: Queries captured during restart for resubmission
- *    Critical sections: Medium, list transfers during restart
- *
- * Key Invariant: resolver_attach_query() + resolver_emit_query() is atomic
- * under resolver_queries_lock to prevent restart from capturing queries
- * before they're sent to the child process.
- */
-
-static pthread_mutex_t resolver_queries_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct ev_io resolver_ipc_watcher;
-/* Queries not sent yet because the IPC socket was full, oldest first.
- * Protected by resolver_queries_lock. */
+/* Queries not sent yet because the IPC socket was full, oldest first */
 static struct ResolverPending *resolver_unsent_head = NULL;
 static struct ResolverPending **resolver_unsent_tail = &resolver_unsent_head;
 static struct ev_io resolver_write_watcher;
@@ -325,7 +289,6 @@ static ev_tstamp useless_second;
 static unsigned int useless_frames;
 
 static int resolver_restart_in_progress = 0;
-static pthread_mutex_t resolver_restart_lock = PTHREAD_MUTEX_INITIALIZER;
 /* Delay before retrying a restart that was throttled or that failed. The
  * retry runs from the event loop so a crash-looping or unstartable child
  * never blocks the proxy and never leaves the resolver permanently down.
@@ -364,7 +327,6 @@ static ev_tstamp resolver_heard = 0.0;
  * that they still count against the DNS limits */
 static struct ResolverPending *resolver_answered = NULL;
 static struct ResolverPending *resolver_pending_restart_list = NULL;
-static pthread_mutex_t resolver_pending_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct ResolverDotServer *child_dot_servers = NULL;
 static size_t child_dot_server_count = 0;
 static size_t child_dot_server_capacity = 0;
@@ -774,9 +736,7 @@ resolv_shutdown(struct ev_loop *loop) {
     ev_io_stop(loop, &resolver_write_watcher);
     ev_timer_stop(loop, &resolver_send_retry_timer);
 
-    pthread_mutex_lock(&resolver_restart_lock);
     int restarting = resolver_restart_in_progress;
-    pthread_mutex_unlock(&resolver_restart_lock);
 
     if (resolver_sock >= 0) {
         ev_io_stop(loop, &resolver_ipc_watcher);
@@ -816,11 +776,9 @@ resolv_shutdown(struct ev_loop *loop) {
     }
 
     if (restarting) {
-        pthread_mutex_lock(&resolver_pending_lock);
         if (resolver_pending_restart_list != NULL)
             resolver_free_pending_list(resolver_pending_restart_list, 1);
         resolver_pending_restart_list = resolver_detach_pending_queries();
-        pthread_mutex_unlock(&resolver_pending_lock);
     } else {
         resolver_cleanup_pending_queries();
     }
@@ -889,17 +847,14 @@ resolv_query(const char *hostname, int mode, uint32_t affinity_seed,
     int requested_mode = mode != RESOLV_MODE_DEFAULT ? mode : default_resolv_mode;
     uint32_t host_hash = resolver_hostname_hash(hostname, hostname_len, requested_mode);
 
-    pthread_mutex_lock(&resolver_queries_lock);
     struct ResolverPending *pending = resolver_find_pending_host(hostname, hostname_len,
             requested_mode, host_hash, affinity_seed);
     if (pending != NULL) {
         handle->pending = pending;
         handle->next_client = pending->clients;
         pending->clients = handle;
-        pthread_mutex_unlock(&resolver_queries_lock);
         return handle;
     }
-    pthread_mutex_unlock(&resolver_queries_lock);
 
     struct ResolverPending *new_pending = calloc(1, sizeof(*new_pending));
     if (new_pending == NULL) {
@@ -931,14 +886,11 @@ resolv_query(const char *hostname, int mode, uint32_t affinity_seed,
     new_pending->affinity_seed = affinity_seed;
     new_pending->host_hash = host_hash;
     new_pending->asked = monotonic_now();
-    /* id is assigned under resolver_queries_lock below, where uniqueness
-     * among in-flight queries can be guaranteed. */
 
     handle->pending = new_pending;
     handle->next_client = NULL;
     new_pending->clients = handle;
 
-    pthread_mutex_lock(&resolver_queries_lock);
     struct ResolverPending *race = resolver_find_pending_host(hostname, hostname_len,
             requested_mode, host_hash, affinity_seed);
     if (race != NULL) {
@@ -947,14 +899,13 @@ resolv_query(const char *hostname, int mode, uint32_t affinity_seed,
         handle->pending = race;
         handle->next_client = race->clients;
         race->clients = handle;
-        pthread_mutex_unlock(&resolver_queries_lock);
         return handle;
     }
 
     /* Assign a query id unique among in-flight queries so an incoming RESULT
      * is never mis-routed to a different pending (resolver_take_query matches
-     * on id alone). Done under resolver_queries_lock. 64 retries makes a
-     * residual collision astronomically unlikely at any concurrency. */
+     * on id alone). 64 retries makes a residual collision astronomically
+     * unlikely at any concurrency. */
     new_pending->id = resolver_next_query_prng();
     for (int tries = 0;
             (new_pending->id == 0 || resolver_query_id_in_use(new_pending->id))
@@ -963,18 +914,11 @@ resolv_query(const char *hostname, int mode, uint32_t affinity_seed,
         new_pending->id = resolver_next_query_prng();
 
     resolver_attach_query(new_pending);
-    /* Hold lock during send to make attach+emit atomic.
-     * This prevents a race where resolver_restart() could capture
-     * a query between attach and emit, leading to the query being
-     * sent on a stale socket and potentially duplicated or lost. */
     int send_result = resolver_submit_query(new_pending);
-    pthread_mutex_unlock(&resolver_queries_lock);
 
     if (send_result < 0) {
         int needs_restart = (send_result == -2);
-        pthread_mutex_lock(&resolver_queries_lock);
         resolver_remove_pending(new_pending);
-        pthread_mutex_unlock(&resolver_queries_lock);
         if (needs_restart)
             resolver_restart(0);
         if (client_cb != NULL)
@@ -1006,9 +950,7 @@ resolv_cancel(struct ResolvQuery *handle) {
         return;
     }
 
-    pthread_mutex_lock(&resolver_queries_lock);
     handle->client_cb = NULL;
-    pthread_mutex_unlock(&resolver_queries_lock);
 }
 
 /* Give up the queries left unanswered, or never reported done, for too
@@ -1021,7 +963,6 @@ resolver_overdue_cb(struct ev_loop *loop, struct ev_timer *w,
     struct ResolverPending *unanswered = NULL;
     int remaining = 0;
 
-    pthread_mutex_lock(&resolver_queries_lock);
     /* One that waits to be sent goes when its time is up as well */
     struct ResolverPending **unsent = &resolver_unsent_head;
     while (*unsent != NULL) {
@@ -1064,7 +1005,6 @@ resolver_overdue_cb(struct ev_loop *loop, struct ev_timer *w,
             iter = &pending->next_host;
         }
     }
-    pthread_mutex_unlock(&resolver_queries_lock);
 
     resolver_free_pending_list(expired, 0);
     for (struct ResolverPending *pending = unanswered; pending != NULL;
@@ -1155,10 +1095,8 @@ resolver_send_message(uint32_t type, uint32_t id, const void *payload, size_t pa
     err("resolver send failed: %s", strerror(send_errno));
 
     /* Return -2 for connection-dead errors to signal the caller that a
-     * restart is needed. Do NOT call resolver_restart() here because
-     * callers may hold resolver_queries_lock, and resolver_restart() ->
-     * resolv_shutdown() -> resolver_detach_pending_queries() also acquires
-     * that lock, causing a deadlock. */
+     * restart is needed. Do not call resolver_restart() here: it takes
+     * all queries off the lists the callers are working on. */
     if (send_errno == EDESTADDRREQ || send_errno == ENOTCONN ||
             send_errno == ECONNRESET || send_errno == EPIPE)
         return -2;
@@ -1194,9 +1132,7 @@ resolver_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
             int saved_errno = reset ? ECONNRESET : errno;
             err("resolver recv failed: %s", strerror(saved_errno));
             /* Trigger restart on recv failures indicating dead child */
-            pthread_mutex_lock(&resolver_restart_lock);
             int restarting = resolver_restart_in_progress;
-            pthread_mutex_unlock(&resolver_restart_lock);
             if (!restarting &&
                     (saved_errno == ECONNRESET || saved_errno == ENOTCONN || saved_errno == EPIPE)) {
                 resolver_restart(0);
@@ -1212,9 +1148,7 @@ resolver_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
                 resolver_sock = -1;
             }
             /* Child exited unexpectedly, restart if not shutting down */
-            pthread_mutex_lock(&resolver_restart_lock);
             int restarting = resolver_restart_in_progress;
-            pthread_mutex_unlock(&resolver_restart_lock);
             if (!restarting) {
                 resolver_restart(0);
             }
@@ -1352,21 +1286,12 @@ resolver_handle_result(uint32_t id, const uint8_t *payload, size_t payload_len) 
     if (pending == NULL)
         return 0;
 
-    /* Extract the detached clients list from temporary storage.
-     * resolver_take_query() stored it in next_id to safely transfer
-     * ownership of the list to us without holding the mutex. */
+    /* resolver_take_query() stored the clients in next_id */
     struct ResolvQuery *clients = (struct ResolvQuery *)pending->next_id;
     pending->next_id = NULL;
 
     struct Address *address = resolver_parse_result(payload, payload_len);
 
-    /* Process the detached clients list. This is now safe from concurrent
-     * modification by resolv_cancel() because:
-     * 1. The pending is no longer in the hash tables (removed by resolver_take_query)
-     * 2. pending->clients was set to NULL atomically while holding the mutex
-     * 3. We're iterating our private copy of the list
-     * Any concurrent resolv_cancel() will find pending->clients == NULL and
-     * will not attempt to modify this list. */
     struct ResolvQuery *client = clients;
     while (client != NULL) {
         struct ResolvQuery *next_client = client->next_client;
@@ -1414,12 +1339,10 @@ resolver_handle_early_result(uint32_t id, const uint8_t *payload,
     if (address != NULL)
         free(address);
 
-    pthread_mutex_lock(&resolver_queries_lock);
     pending->clients = clients;
     pending->answered = monotonic_now();
     pending->next_host = resolver_answered;
     resolver_answered = pending;
-    pthread_mutex_unlock(&resolver_queries_lock);
 
     resolver_watch_overdue();
     return 1;
@@ -1429,7 +1352,6 @@ static int
 resolver_handle_done(uint32_t id) {
     struct ResolverPending *pending = NULL;
 
-    pthread_mutex_lock(&resolver_queries_lock);
     for (struct ResolverPending **iter = &resolver_answered; *iter != NULL;
             iter = &(*iter)->next_host) {
         if ((*iter)->id == id) {
@@ -1439,7 +1361,6 @@ resolver_handle_done(uint32_t id) {
             break;
         }
     }
-    pthread_mutex_unlock(&resolver_queries_lock);
 
     resolver_free_pending_list(pending, 0);
     return pending != NULL;
@@ -1481,8 +1402,7 @@ resolver_send_unsent_timer_cb(struct ev_loop *loop __attribute__((unused)),
 }
 
 /* Wait for room on the IPC socket: through the write watcher, or through
- * the retry timer once the watcher fired without anything getting out.
- * Caller must hold resolver_queries_lock. */
+ * the retry timer once the watcher fired without anything getting out. */
 static void
 resolver_wait_unsent(int use_timer) {
     if (resolver_loop_ref == NULL || resolver_sock < 0)
@@ -1505,7 +1425,7 @@ resolver_wait_unsent(int use_timer) {
 }
 
 /* Send a query to the child, or queue it behind the ones still waiting
- * for room on the IPC socket. Caller must hold resolver_queries_lock. */
+ * for room on the IPC socket */
 static int
 resolver_submit_query(struct ResolverPending *pending) {
     /* A lost answer would otherwise keep the query, and the DNS limits
@@ -1534,7 +1454,6 @@ resolver_send_unsent(void) {
     int sent = 0;
     int rc = 0;
 
-    pthread_mutex_lock(&resolver_queries_lock);
     while ((pending = resolver_unsent_head) != NULL) {
         /* A query every client gave up on while it waited is dropped:
          * the child never saw it, so no answer would come to free it. */
@@ -1573,7 +1492,6 @@ resolver_send_unsent(void) {
     } else if (rc > 0) {
         resolver_wait_unsent(sent == 0);
     }
-    pthread_mutex_unlock(&resolver_queries_lock);
 
     resolver_free_pending_list(unwanted, 0);
     resolver_free_pending_list(failed, 1);
@@ -1597,8 +1515,7 @@ resolver_attach_query(struct ResolverPending *pending) {
     resolver_hosts[host_bucket] = pending;
 }
 
-/* Whether a query id is already used by an in-flight pending.
- * Caller must hold resolver_queries_lock. */
+/* Whether a query id is already used by an in-flight pending */
 static int
 resolver_query_id_in_use(uint32_t id) {
     size_t bucket = resolver_query_bucket_index(id);
@@ -1611,7 +1528,6 @@ resolver_query_id_in_use(uint32_t id) {
 
 static struct ResolverPending *
 resolver_take_query(uint32_t id) {
-    pthread_mutex_lock(&resolver_queries_lock);
     size_t bucket = resolver_query_bucket_index(id);
     struct ResolverPending **iter = &resolver_queries[bucket];
     while (*iter != NULL) {
@@ -1634,21 +1550,15 @@ resolver_take_query(uint32_t id) {
                 host_iter = &(*host_iter)->next_host;
             }
 
-            /* Atomically detach the clients list to prevent concurrent
-             * modification by resolv_cancel(). We temporarily store the
-             * clients list in next_id field (which we're clearing anyway)
-             * so the caller can retrieve it safely. This prevents use-after-free
-             * if a client calls resolv_cancel() while we process callbacks. */
+            /* Hand the clients to the caller in next_id */
             found->next_id = (struct ResolverPending *)found->clients;
             found->next_host = NULL;
             found->clients = NULL;
 
-            pthread_mutex_unlock(&resolver_queries_lock);
             return found;
         }
         iter = &(*iter)->next_id;
     }
-    pthread_mutex_unlock(&resolver_queries_lock);
     return NULL;
 }
 
@@ -1683,7 +1593,6 @@ resolver_remove_pending(struct ResolverPending *pending) {
 
 static struct ResolverPending *
 resolver_detach_pending_queries(void) {
-    pthread_mutex_lock(&resolver_queries_lock);
     struct ResolverPending *pending_list = NULL;
     for (size_t i = 0; i < RESOLVER_HOST_BUCKETS; i++) {
         struct ResolverPending *iter = resolver_hosts[i];
@@ -1710,7 +1619,6 @@ resolver_detach_pending_queries(void) {
         pending->unsent = 0;
     }
     resolver_unsent_tail = &resolver_unsent_head;
-    pthread_mutex_unlock(&resolver_queries_lock);
 
     return pending_list;
 }
@@ -1753,10 +1661,8 @@ resolver_pending_wanted(const struct ResolverPending *pending) {
 
 static void
 resolver_resubmit_pending_queries(void) {
-    pthread_mutex_lock(&resolver_pending_lock);
     struct ResolverPending *pending_list = resolver_pending_restart_list;
     resolver_pending_restart_list = NULL;
-    pthread_mutex_unlock(&resolver_pending_lock);
 
     while (pending_list != NULL) {
         struct ResolverPending *next = pending_list->next_host;
@@ -1770,12 +1676,10 @@ resolver_resubmit_pending_queries(void) {
             continue;
         }
 
-        pthread_mutex_lock(&resolver_queries_lock);
         resolver_attach_query(pending_list);
         int send_result = resolver_submit_query(pending_list);
         if (send_result < 0)
             resolver_remove_pending(pending_list);
-        pthread_mutex_unlock(&resolver_queries_lock);
 
         if (send_result < 0)
             resolver_free_pending_list(pending_list, 1);
@@ -1786,15 +1690,12 @@ resolver_resubmit_pending_queries(void) {
 
 static void
 resolver_fail_pending_restart_list(void) {
-    pthread_mutex_lock(&resolver_pending_lock);
     if (resolver_pending_restart_list == NULL) {
-        pthread_mutex_unlock(&resolver_pending_lock);
         return;
     }
 
     resolver_free_pending_list(resolver_pending_restart_list, 1);
     resolver_pending_restart_list = NULL;
-    pthread_mutex_unlock(&resolver_pending_lock);
 }
 
 
@@ -1840,14 +1741,10 @@ resolver_restart(int retry) {
     if (resolver_loop_ref == NULL)
         return -1;
 
-    /* Prevent concurrent restart attempts */
-    pthread_mutex_lock(&resolver_restart_lock);
-    if (resolver_restart_in_progress) {
-        pthread_mutex_unlock(&resolver_restart_lock);
+    /* A client called back below may find the socket dead again */
+    if (resolver_restart_in_progress)
         return -1;
-    }
     resolver_restart_in_progress = 1;
-    pthread_mutex_unlock(&resolver_restart_lock);
 
     /* Throttle restart storms: a child that dies right after every
      * restart, for example due to a persistent startup failure, would
@@ -1892,9 +1789,7 @@ resolver_restart(int retry) {
     else
         resolver_fail_pending_restart_list();
 
-    pthread_mutex_lock(&resolver_restart_lock);
     resolver_restart_in_progress = 0;
-    pthread_mutex_unlock(&resolver_restart_lock);
 
     /* Retry from the event loop rather than blocking it here, and so that
      * a failed restart cannot leave the resolver down for good: nothing
