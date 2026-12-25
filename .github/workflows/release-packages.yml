@@ -634,6 +634,7 @@ jobs:
             curl -fsSL -o /tmp/autoconf.tar.gz https://ftpmirror.gnu.org/autoconf/autoconf-2.71.tar.gz || \
             curl -fsSL -o /tmp/autoconf.tar.gz https://mirrors.kernel.org/gnu/autoconf/autoconf-2.71.tar.gz || \
             curl -fsSL -o /tmp/autoconf.tar.gz https://ftp.gnu.org/gnu/autoconf/autoconf-2.71.tar.gz
+            echo "431075ad0bf529ef13cb41e9042c542381103e80015686222b8a9d4abef42a1c  /tmp/autoconf.tar.gz" | sha256sum -c -
             tar -C /tmp -xf /tmp/autoconf.tar.gz
             cd /tmp/autoconf-2.71
             ./configure --prefix=/usr/local
@@ -742,6 +743,7 @@ jobs:
             curl -fsSL -o /tmp/autoconf.tar.gz https://ftpmirror.gnu.org/autoconf/autoconf-2.71.tar.gz || \
             curl -fsSL -o /tmp/autoconf.tar.gz https://mirrors.kernel.org/gnu/autoconf/autoconf-2.71.tar.gz || \
             curl -fsSL -o /tmp/autoconf.tar.gz https://ftp.gnu.org/gnu/autoconf/autoconf-2.71.tar.gz
+            echo "431075ad0bf529ef13cb41e9042c542381103e80015686222b8a9d4abef42a1c  /tmp/autoconf.tar.gz" | sha256sum -c -
             tar -C /tmp -xf /tmp/autoconf.tar.gz
             cd /tmp/autoconf-2.71
             ./configure --prefix=/usr/local
@@ -846,6 +848,7 @@ jobs:
             zypper -n install --recommends --type pattern devel_basis || true
             curl -fsSL -o /tmp/autoconf.tar.gz https://mirrors.kernel.org/gnu/autoconf/autoconf-2.71.tar.gz || \
             curl -fsSL -o /tmp/autoconf.tar.gz https://ftp.gnu.org/gnu/autoconf/autoconf-2.71.tar.gz
+            echo "431075ad0bf529ef13cb41e9042c542381103e80015686222b8a9d4abef42a1c  /tmp/autoconf.tar.gz" | sha256sum -c -
             tar -C /tmp -xf /tmp/autoconf.tar.gz
             cd /tmp/autoconf-2.71
             ./configure --prefix=/usr/local
@@ -944,6 +947,7 @@ jobs:
           if [ "$(printf '%s\n' "$need" "$ver" | sort -V | head -n1)" != "$need" ]; then
             curl -fsSL -o /tmp/autoconf.tar.gz https://mirrors.kernel.org/gnu/autoconf/autoconf-2.71.tar.gz || \
             curl -fsSL -o /tmp/autoconf.tar.gz https://ftp.gnu.org/gnu/autoconf/autoconf-2.71.tar.gz
+            echo "431075ad0bf529ef13cb41e9042c542381103e80015686222b8a9d4abef42a1c  /tmp/autoconf.tar.gz" | sha256sum -c -
             tar -C /tmp -xf /tmp/autoconf.tar.gz
             cd /tmp/autoconf-2.71
             ./configure --prefix=/usr/local
