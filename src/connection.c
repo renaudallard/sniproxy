@@ -2992,7 +2992,7 @@ push_proxy_header(struct Connection *con, const char *header, size_t len) {
     buffer_set_max_size(buffer, max_size);
     if (pushed != len) {
         char client[INET6_ADDRSTRLEN + 8];
-        warn("Failed to prepend PROXY header for %s: client buffer exhausted",
+        warn("Failed to prepend PROXY header for %s: out of memory",
                 display_sockaddr(&con->client.addr, con->client.addr_len,
                         client, sizeof(client)));
         return 0;
@@ -4009,13 +4009,13 @@ initiate_server_connect(struct Connection *con, struct ev_loop *loop) {
             con->server.addr_len);
 
     if (result < 0 && errno != EINPROGRESS) {
-        close(sockfd);
         char server[ADDRESS_BUFFER_SIZE];
         warn("Failed to open connection to %s: %s",
                 display_sockaddr(&con->server.addr,
                     con->server.addr_len,
                     server, sizeof(server)),
                 strerror(errno));
+        close(sockfd);
         abort_connection(con, loop);
         return;
     }

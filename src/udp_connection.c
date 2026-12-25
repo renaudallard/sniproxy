@@ -908,8 +908,8 @@ udp_parse_and_resolve(struct UDPSession *session, const char *data,
             static ev_tstamp last_logged;
             if (log_due(&last_logged, ev_now(loop)))
                 notice("UDP: DNS query for %s rejected: %s limit reached", hn,
-                        dns_status == DNS_ACQUIRE_GLOBAL_LIMIT ? "global"
-                                : "per-client");
+                        dns_status == DNS_ACQUIRE_GLOBAL_LIMIT ?
+                                "global or UDP" : "per-client");
             free(cb_data->address);
             free(cb_data);
             udp_session_destroy(session, loop);
