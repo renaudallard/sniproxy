@@ -3747,6 +3747,33 @@ free_resolv_cb_data(void *data) {
     free(cb_data);
 }
 
+/*
+ * Bind a backend socket to its source address. A port given with it may
+ * still be held by an earlier connection in TIME_WAIT, which SO_REUSEADDR
+ * lets pass. Without one, SO_REUSEADDR would let the BSDs pick the port of
+ * a connection to the same backend, which connect() then refuses, and
+ * Linux is told to leave the choice to connect(), which can use a port
+ * again for another backend.
+ */
+static int
+bind_source(int fd, const struct sockaddr *addr, socklen_t len) {
+    int on = 1;
+    int has_port = addr->sa_family == AF_INET6 ?
+            ((const struct sockaddr_in6 *)addr)->sin6_port != 0 :
+            ((const struct sockaddr_in *)addr)->sin_port != 0;
+
+    if (has_port && setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on,
+                sizeof(on)) < 0)
+        return -1;
+#ifdef IP_BIND_ADDRESS_NO_PORT
+    if (!has_port)
+        (void)setsockopt(fd, IPPROTO_IP, IP_BIND_ADDRESS_NO_PORT, &on,
+                sizeof(on));
+#endif
+
+    return bind(fd, addr, len);
+}
+
 static void
 initiate_server_connect(struct Connection *con, struct ev_loop *loop) {
     if (sockaddr_is_multicast(&con->server.addr)) {
@@ -3886,7 +3913,7 @@ initiate_server_connect(struct Connection *con, struct ev_loop *loop) {
             return;
         }
 
-        result = bind(sockfd, (struct sockaddr *)&source, source_len);
+        result = bind_source(sockfd, (struct sockaddr *)&source, source_len);
         if (result < 0) {
             err("bind failed: %s", strerror(errno));
             close(sockfd);
@@ -3896,24 +3923,9 @@ initiate_server_connect(struct Connection *con, struct ev_loop *loop) {
     } else if (con->listener->source_address != NULL &&
             address_sa(con->listener->source_address)->sa_family ==
             con->server.addr.ss_family) {
-        int on = 1;
-        int result = setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
-        if (result < 0) {
-            err("setsockopt SO_REUSEADDR failed: %s", strerror(errno));
-            close(sockfd);
-            abort_connection(con, loop);
-            return;
-        }
-
-        int tries = 5;
-        do {
-            result = bind(sockfd,
-                    address_sa(con->listener->source_address),
-                    address_sa_len(con->listener->source_address));
-        } while (tries-- > 0
-                && result < 0
-                && errno == EADDRINUSE
-                && address_port(con->listener->source_address) == 0);
+        int result = bind_source(sockfd,
+                address_sa(con->listener->source_address),
+                address_sa_len(con->listener->source_address));
         if (result < 0) {
             err("bind failed: %s", strerror(errno));
             close(sockfd);
