@@ -8,8 +8,9 @@ override_dh_auto_configure:
 
 override_dh_auto_test:
 
+# An upgrade is not to fail because the configuration does not load
 override_dh_installinit:
-	dh_installinit --no-enable
+	dh_installinit --no-enable --error-handler=true
 
 override_dh_installsystemd:
 	dh_installsystemd --no-enable
