@@ -458,6 +458,12 @@ main(int argc, char **argv) {
         }
     }
 
+    if (optind != argc) {
+        err("Unexpected command line argument '%s'", argv[optind]);
+        usage();
+        return EXIT_FAILURE;
+    }
+
     /* Nothing above the standard descriptors is ours: one inherited from
      * whatever started sniproxy, a file opened as root for instance, would
      * otherwise stay open after the privilege drop. Only the one a -c
