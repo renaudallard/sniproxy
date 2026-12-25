@@ -52,8 +52,6 @@ void buffer_set_memory_observer(void (*observer)(ssize_t delta));
 
 ssize_t buffer_recv(struct Buffer *, int, int, struct ev_loop *);
 ssize_t buffer_send(struct Buffer *, int, int, struct ev_loop *);
-ssize_t buffer_read(struct Buffer *, int);
-ssize_t buffer_write(struct Buffer *, int);
 ssize_t buffer_resize(struct Buffer *, size_t);
 int buffer_reserve(struct Buffer *, size_t);
 void buffer_set_max_size(struct Buffer *, size_t);

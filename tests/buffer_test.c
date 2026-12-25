@@ -30,8 +30,7 @@
 #include <stdint.h>
 #include <unistd.h>
 #include <sys/types.h>
-#include <sys/stat.h>
-#include <fcntl.h>
+#include <sys/socket.h>
 #include <ev.h>
 #include "buffer.h"
 
@@ -152,11 +151,11 @@ static void test_buffer_wrapped(void) {
     assert(buffer_push(buffer, filler, sizeof(filler)) == sizeof(filler));
     buffer_pop(buffer, NULL, sizeof(filler) - 1);
     assert(buffer_size(buffer) == 512);
-    assert(pipe(fds) == 0);
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0);
     assert(write(fds[1], data, sizeof(data)) == sizeof(data));
-    assert(buffer_read(buffer, fds[0]) == sizeof(data));
+    assert(buffer_recv(buffer, fds[0], 0, test_loop) == sizeof(data));
     assert(buffer->head + buffer_len(buffer) > buffer_size(buffer));
-    assert(buffer_write(buffer, fds[1]) == sizeof(data) + 1);
+    assert(buffer_send(buffer, fds[1], 0, test_loop) == sizeof(data) + 1);
     assert(buffer_len(buffer) == 0);
     assert(read(fds[0], output, sizeof(output)) == sizeof(data) + 1);
     assert(output[0] == 0);
@@ -198,30 +197,23 @@ static void test3(void) {
 
 static void test4(void) {
     struct Buffer *buffer;
-    int read_fd, write_fd;
+    char block[5000] = {0};
+    int fds[2];
 
     buffer = new_buffer(16384, test_loop);
     assert(buffer != NULL);
-
-    read_fd = open("/dev/zero", O_RDONLY);
-    if (read_fd < 0) {
-        perror("open:");
-        exit(1);
-    }
-
-    write_fd = open("/dev/null", O_WRONLY);
-    if (write_fd < 0) {
-        perror("open:");
-        exit(1);
-    }
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0);
 
     while (buffer->tx_bytes < 65536) {
-        buffer_read(buffer, read_fd);
-        buffer_write(buffer, write_fd);
+        assert(write(fds[1], block, sizeof(block)) == sizeof(block));
+        assert(buffer_recv(buffer, fds[0], 0, test_loop) == sizeof(block));
+        assert(buffer_send(buffer, fds[0], 0, test_loop) == sizeof(block));
+        assert(read(fds[1], block, sizeof(block)) == sizeof(block));
     }
+    assert(buffer->rx_bytes == buffer->tx_bytes);
 
-    close(read_fd);
-    close(write_fd);
+    close(fds[0]);
+    close(fds[1]);
     free_buffer(buffer);
 }
 

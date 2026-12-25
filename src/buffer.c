@@ -25,14 +25,11 @@
  * POSSIBILITY OF SUCH DAMAGE.
  */
 #include <stdio.h>
-#include <stdlib.h> /* malloc, realloc */
+#include <stdlib.h> /* malloc */
 #include <string.h> /* memcpy */
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
-#include <time.h>
-#include <errno.h>
-#include <unistd.h>
 #include <limits.h>
 #include <stdint.h>
 #include <ev.h>
@@ -47,8 +44,8 @@
  * range, MAX_CONNECTION_BUFFER_LIMIT in config.h (1 GiB). */
 static const size_t BUFFER_MAX_SIZE = 1024 * 1024 * 1024;
 
-static size_t setup_write_iov(const struct Buffer *, struct iovec *, size_t);
-static size_t setup_read_iov(const struct Buffer *, struct iovec *, size_t);
+static size_t setup_write_iov(const struct Buffer *, struct iovec *);
+static size_t setup_read_iov(const struct Buffer *, struct iovec *);
 static inline void advance_write_position(struct Buffer *, size_t);
 static inline void advance_read_position(struct Buffer *, size_t);
 static size_t next_power_of_two(size_t);
@@ -158,20 +155,9 @@ buffer_reserve(struct Buffer *buf, size_t min_room) {
     if (buf->len >= buf->max_size || min_room > buf->max_size - buf->len)
         return -1;
 
-    size_t required = buf->len + min_room;
-    size_t current_size = buffer_size(buf);
-    size_t new_size = next_power_of_two(required);
-
-    if (new_size == 0 || new_size > buf->max_size)
-        return -1;
-
-    if (new_size < current_size)
-        new_size = current_size;
-
-    if (new_size == current_size)
-        return 0;
-
-    return buffer_resize(buf, new_size) < 0 ? -1 : 0;
+    /* More than the current size, and refused above max_size */
+    return buffer_resize(buf, next_power_of_two(buf->len + min_room)) < 0 ?
+            -1 : 0;
 }
 
 void
@@ -285,7 +271,7 @@ buffer_recv(struct Buffer *buffer, int sockfd, int flags, struct ev_loop *loop) 
     struct iovec iov[2];
     struct msghdr msg = {
         .msg_iov = iov,
-        .msg_iovlen = setup_write_iov(buffer, iov, 0)
+        .msg_iovlen = setup_write_iov(buffer, iov)
     };
 
     ssize_t bytes = recvmsg(sockfd, &msg, flags);
@@ -306,52 +292,12 @@ buffer_send(struct Buffer *buffer, int sockfd, int flags, struct ev_loop *loop) 
     struct iovec iov[2];
     struct msghdr msg = {
         .msg_iov = iov,
-        .msg_iovlen = setup_read_iov(buffer, iov, 0)
+        .msg_iovlen = setup_read_iov(buffer, iov)
     };
 
     ssize_t bytes = sendmsg(sockfd, &msg, flags);
 
     buffer->last_send = ev_now(loop);
-
-    if (bytes > 0)
-        advance_read_position(buffer, (size_t)bytes);
-
-    return bytes;
-}
-
-/*
- * Read data from file into buffer
- */
-ssize_t
-buffer_read(struct Buffer *buffer, int fd) {
-    if (buffer == NULL)
-        return -1;
-
-    /* coalesce when reading into an empty buffer */
-    if (buffer->len == 0)
-        buffer->head = 0;
-
-    struct iovec iov[2];
-    size_t iov_len = setup_write_iov(buffer, iov, 0);
-    ssize_t bytes = readv(fd, iov, iov_len);
-
-    if (bytes > 0)
-        advance_write_position(buffer, (size_t)bytes);
-
-    return bytes;
-}
-
-/*
- * Write data to file from buffer
- */
-ssize_t
-buffer_write(struct Buffer *buffer, int fd) {
-    if (buffer == NULL)
-        return -1;
-
-    struct iovec iov[2];
-    size_t iov_len = setup_read_iov(buffer, iov, 0);
-    ssize_t bytes = writev(fd, iov, iov_len);
 
     if (bytes > 0)
         advance_read_position(buffer, (size_t)bytes);
@@ -503,10 +449,6 @@ buffer_prepend(struct Buffer *dst, const void *src, size_t len) {
     if (len == 0)
         return 0;
 
-    /* For empty buffers, prepend is the same as push */
-    if (dst->len == 0)
-        return buffer_push(dst, src, len);
-
     if (buffer_reserve(dst, len) < 0)
         return 0;
 
@@ -532,7 +474,7 @@ buffer_prepend(struct Buffer *dst, const void *src, size_t len) {
  * returns the number of entries setup
  */
 static size_t
-setup_write_iov(const struct Buffer *buffer, struct iovec *iov, size_t len) {
+setup_write_iov(const struct Buffer *buffer, struct iovec *iov) {
     const size_t size = buffer_size(buffer);
     if (buffer->len > size)
         return 0; /* corruption detected */
@@ -541,48 +483,40 @@ setup_write_iov(const struct Buffer *buffer, struct iovec *iov, size_t len) {
     if (room == 0) /* trivial case: no room */
         return 0;
 
-    size_t write_len = room;
-    /* Allow caller to specify maximum length */
-    if (len != 0)
-        write_len = MIN(room, len);
-
     size_t start = (buffer->head + buffer->len) & buffer->size_mask;
 
-    if (start + write_len <= size) {
+    if (start + room <= size) {
         iov[0].iov_base = buffer->buffer + start;
-        iov[0].iov_len = write_len;
+        iov[0].iov_len = room;
 
         return 1;
     } else {
         iov[0].iov_base = buffer->buffer + start;
         iov[0].iov_len = size - start;
         iov[1].iov_base = buffer->buffer;
-        iov[1].iov_len = write_len - iov[0].iov_len;
+        iov[1].iov_len = room - iov[0].iov_len;
 
         return 2;
     }
 }
 
 static size_t
-setup_read_iov(const struct Buffer *buffer, struct iovec *iov, size_t len) {
+setup_read_iov(const struct Buffer *buffer, struct iovec *iov) {
     if (buffer->len == 0)
         return 0;
 
     const size_t size = buffer_size(buffer);
-    size_t read_len = buffer->len;
-    if (len != 0)
-        read_len = MIN(len, buffer->len);
 
-    if (buffer->head + read_len <= size) {
+    if (buffer->head + buffer->len <= size) {
         iov[0].iov_base = buffer->buffer + buffer->head;
-        iov[0].iov_len = read_len;
+        iov[0].iov_len = buffer->len;
 
         return 1;
     } else {
         iov[0].iov_base = buffer->buffer + buffer->head;
         iov[0].iov_len = size - buffer->head;
         iov[1].iov_base = buffer->buffer;
-        iov[1].iov_len = read_len - iov[0].iov_len;
+        iov[1].iov_len = buffer->len - iov[0].iov_len;
 
         return 2;
     }
@@ -590,20 +524,12 @@ setup_read_iov(const struct Buffer *buffer, struct iovec *iov, size_t len) {
 
 static size_t
 next_power_of_two(size_t value) {
-    if (value == 0)
-        return 0;
-
     value--;
 
     for (size_t shift = 1; shift < sizeof(size_t) * CHAR_BIT; shift <<= 1)
         value |= value >> shift;
 
-    value++;
-
-    if (value == 0)
-        return 0;
-
-    return value;
+    return value + 1;
 }
 
 static inline void
