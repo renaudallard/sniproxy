@@ -49,10 +49,6 @@
 #define TLS_MAX_CLIENT_HELLO_LEN 65536
 #define TLS_MAX_CLIENT_HELLO_RECORDS 128
 
-static size_t tls_max_extensions = TLS_DEFAULT_MAX_EXTENSIONS;
-static size_t tls_max_extension_length = TLS_DEFAULT_MAX_EXTENSION_LENGTH;
-
-
 #include "util.h"
 #include "sni_parse.h"
 
@@ -62,14 +58,12 @@ static int join_client_hello(const uint8_t *, size_t, size_t, uint8_t **);
 static int parse_client_hello(const uint8_t *, size_t, char **);
 static int parse_client_hello_fields(const uint8_t *, size_t, char **, int *);
 
-static uint8_t min_client_hello_version_major = 3;
-static uint8_t min_client_hello_version_minor = 3;
+static uint16_t min_client_hello_version = 0x0303;
 
 void
 tls_set_min_client_hello_version(uint8_t major, uint8_t minor)
 {
-    min_client_hello_version_major = major;
-    min_client_hello_version_minor = minor;
+    min_client_hello_version = (uint16_t)(major << 8 | minor);
 }
 
 
@@ -177,7 +171,7 @@ parse_tls_header(const char *data_char, size_t data_len, char **hostname) {
     if (record_remaining < 4) {
         result = join_client_hello(data, data_len, 4, &joined);
         if (result < 0)
-            return result == -5 ? TLS_ERR_UNSUPPORTED_CLIENT_HELLO : result;
+            return result;
         handshake = joined;
     }
 
@@ -199,7 +193,7 @@ parse_tls_header(const char *data_char, size_t data_len, char **hostname) {
 
     result = join_client_hello(data, data_len, len + 4, &joined);
     if (result < 0)
-        return result == -5 ? TLS_ERR_UNSUPPORTED_CLIENT_HELLO : result;
+        return result;
 
     result = parse_client_hello(joined, len, hostname);
     free(joined);
@@ -211,8 +205,8 @@ parse_tls_header(const char *data_char, size_t data_len, char **hostname) {
  * the hello_len bytes of a ClientHello. All of them are checked to be
  * there before anything is copied, so that a client sending the records
  * in small pieces does not have them copied again on every read.
- * Returns 0, -1 while more is needed, -4 on malloc failure or -5 when the
- * records cannot carry a ClientHello.
+ * Returns 0, -1 while more is needed, -4 on malloc failure or
+ * TLS_ERR_UNSUPPORTED_CLIENT_HELLO when the records cannot carry one.
  */
 static int
 join_client_hello(const uint8_t *data, size_t data_len, size_t hello_len,
@@ -222,20 +216,20 @@ join_client_hello(const uint8_t *data, size_t data_len, size_t hello_len,
     size_t records = 0;
 
     if (hello_len > TLS_MAX_CLIENT_HELLO_LEN)
-        return -5;
+        return TLS_ERR_UNSUPPORTED_CLIENT_HELLO;
 
     while (have < hello_len) {
         if (++records > TLS_MAX_CLIENT_HELLO_RECORDS)
-            return -5;
+            return TLS_ERR_UNSUPPORTED_CLIENT_HELLO;
         if (data_len - pos < TLS_HEADER_LEN)
             return -1;
         if (data[pos] != TLS_HANDSHAKE_CONTENT_TYPE || data[pos + 1] != 3)
-            return -5;
+            return TLS_ERR_UNSUPPORTED_CLIENT_HELLO;
 
         size_t record_len = ((size_t)data[pos + 3] << 8) +
             (size_t)data[pos + 4];
         if (record_len == 0)
-            return -5;
+            return TLS_ERR_UNSUPPORTED_CLIENT_HELLO;
         if (data_len - pos - TLS_HEADER_LEN < record_len)
             return -1;
 
@@ -292,13 +286,11 @@ parse_client_hello_fields(const uint8_t *handshake, size_t hello_len,
     if ((size_t)(body_end - body) < CLIENT_HELLO_VERSION_RANDOM_LEN)
         return -5;
 
-    uint8_t client_hello_version_major = body[0];
-    uint8_t client_hello_version_minor = body[1];
+    uint16_t version = (uint16_t)(body[0] << 8 | body[1]);
 
-    if (client_hello_version_major < 3 ||
-            (client_hello_version_major == 3 && client_hello_version_minor == 0)) {
+    if (version <= 0x0300) {
         debug("Client hello TLS version %" PRIu8 ".%" PRIu8 " cannot carry SNI, rejecting.",
-              client_hello_version_major, client_hello_version_minor);
+              body[0], body[1]);
         return TLS_ERR_UNSUPPORTED_CLIENT_HELLO;
     }
 
@@ -308,15 +300,11 @@ parse_client_hello_fields(const uint8_t *handshake, size_t hello_len,
      * below; for TLS 1.3+ minimums, rely on the supported_versions check.
      * A server takes the version from that extension whenever it is sent,
      * so it is checked against any minimum, and required for TLS 1.3+. */
-    int require_supported_versions = (min_client_hello_version_major > 3) ||
-        (min_client_hello_version_major == 3 && min_client_hello_version_minor >= 4);
+    int require_supported_versions = min_client_hello_version >= 0x0304;
 
-    if (!require_supported_versions &&
-            (client_hello_version_major < min_client_hello_version_major ||
-            (client_hello_version_major == min_client_hello_version_major &&
-             client_hello_version_minor < min_client_hello_version_minor))) {
+    if (!require_supported_versions && version < min_client_hello_version) {
         debug("Client hello TLS version %" PRIu8 ".%" PRIu8 " is not supported.",
-              client_hello_version_major, client_hello_version_minor);
+              body[0], body[1]);
         return TLS_ERR_UNSUPPORTED_CLIENT_HELLO;
     }
     if (!require_supported_versions)
@@ -367,9 +355,7 @@ parse_client_hello_fields(const uint8_t *handshake, size_t hello_len,
         return -5;
 
     int sv = sni_extensions_have_required_version(body, len,
-            min_client_hello_version_major,
-            min_client_hello_version_minor,
-            tls_max_extensions);
+            min_client_hello_version);
     /* Extensions it cannot read, or more than it reads, may hide a
      * supported_versions below the minimum: the version is not checked */
     if (sv < 0) {
@@ -380,6 +366,5 @@ parse_client_hello_fields(const uint8_t *handshake, size_t hello_len,
         return TLS_ERR_UNSUPPORTED_CLIENT_HELLO;
     *version_checked = 1;
 
-    return sni_parse_extensions(body, len, hostname,
-            tls_max_extensions, tls_max_extension_length);
+    return sni_parse_extensions(body, len, hostname);
 }

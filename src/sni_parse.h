@@ -122,8 +122,7 @@ sni_check_renegotiation(const uint8_t *data, size_t data_len) {
 }
 
 static inline int
-sni_parse_extensions(const uint8_t *data, size_t data_len, char **hostname,
-        size_t max_extensions, size_t max_extension_length) {
+sni_parse_extensions(const uint8_t *data, size_t data_len, char **hostname) {
     size_t pos = 0;
     size_t ext_count = 0;
     int sni_result = -2;
@@ -133,69 +132,42 @@ sni_parse_extensions(const uint8_t *data, size_t data_len, char **hostname,
     if (rc < 0)
         return rc;
 
-    while (pos < data_len) {
-        size_t remaining = data_len - pos;
-        if (remaining < 4)
+    while (data_len - pos >= 4) {
+        if (ext_count++ >= TLS_DEFAULT_MAX_EXTENSIONS) {
+            debug("ClientHello exceeded maximum extension count (%d)",
+                    TLS_DEFAULT_MAX_EXTENSIONS);
             break;
-
-        if (ext_count++ >= max_extensions) {
-            debug("ClientHello exceeded maximum extension count (%zu)",
-                    max_extensions);
-            if (sni_result > 0 && hostname != NULL && *hostname != NULL) {
-                free(*hostname);
-                *hostname = NULL;
-            }
-            return -5;
         }
 
         size_t len = ((size_t)data[pos + 2] << 8) +
             (size_t)data[pos + 3];
 
-        if (len > remaining - 4) {
-            if (sni_result > 0 && hostname != NULL && *hostname != NULL) {
-                free(*hostname);
-                *hostname = NULL;
-            }
-            return -5;
-        }
+        if (len > data_len - pos - 4)
+            break;
 
         /* Only server_name is copied out: the others are skipped or only
          * have a few bytes read, and some are legitimately large, such
          * as a session ticket that embeds a client certificate chain or
          * post-quantum key shares. */
-        if (data[pos] == 0x00 && data[pos + 1] == 0x00 &&
-                len > max_extension_length) {
-            if (sni_result > 0 && hostname != NULL && *hostname != NULL) {
-                free(*hostname);
-                *hostname = NULL;
-            }
-            return -5;
-        }
-
         if (data[pos] == 0x00 && data[pos + 1] == 0x00) {
-            /* Only accept the first SNI extension; a duplicate is
-             * malformed and we must not leak the prior hostname. */
-            if (sni_seen) {
-                if (sni_result > 0 && hostname != NULL && *hostname != NULL) {
-                    free(*hostname);
-                    *hostname = NULL;
-                }
-                return -5;
-            }
+            /* Only the first server_name is accepted, and the scan goes
+             * on after it, with or without a host_name, so that a second
+             * one is refused. */
+            if (sni_seen || len > TLS_DEFAULT_MAX_EXTENSION_LENGTH)
+                break;
             sni_seen = 1;
             sni_result = sni_parse_server_name_extension(data + pos + 4,
                     len, hostname);
             if (sni_result < 0 && sni_result != -2)
                 return sni_result;
-            /* Continue scanning, with or without a host_name, so that a
-             * second server_name extension is refused. */
         }
 
         pos += 4 + len;
     }
 
+    /* The scan stopped early, or bytes are left over */
     if (pos != data_len) {
-        if (sni_result > 0 && hostname != NULL && *hostname != NULL) {
+        if (sni_result > 0) {
             free(*hostname);
             *hostname = NULL;
         }
@@ -205,10 +177,12 @@ sni_parse_extensions(const uint8_t *data, size_t data_len, char **hostname,
     return sni_result;
 }
 
+/* Returns 1 when the extension lists the required version or a later one,
+ * TLS_ERR_UNSUPPORTED_CLIENT_HELLO when it does not, or -5 when it is
+ * malformed */
 static inline int
 sni_parse_supported_versions_extension(const uint8_t *data, size_t data_len,
-        uint8_t required_major, uint8_t required_minor,
-        int require_supported_versions, int *version_ok) {
+        uint16_t required) {
     if (data_len < 1)
         return -5;
 
@@ -221,11 +195,6 @@ sni_parse_supported_versions_extension(const uint8_t *data, size_t data_len,
     if ((list_len & 1) != 0)
         return -5;
 
-    if (version_ok == NULL)
-        return 0;
-
-    uint16_t required = ((uint16_t)required_major << 8) | required_minor;
-
     for (size_t i = 0; i < list_len; i += 2) {
         uint16_t version = ((uint16_t)data[i] << 8) | data[i + 1];
         /* Only real TLS versions count: GREASE values such as 0x0a0a and
@@ -233,51 +202,34 @@ sni_parse_supported_versions_extension(const uint8_t *data, size_t data_len,
          * than any TLS version and would otherwise satisfy a TLS 1.3
          * minimum for a client that only speaks 1.2, which a server picks
          * from the same list. */
-        if ((version >> 8) == required_major && version >= required &&
-                version <= SNI_TLS_VERSION_MAX) {
-            *version_ok = 1;
-            break;
-        }
+        if (version >= required && version <= SNI_TLS_VERSION_MAX)
+            return 1;
     }
 
-    if (require_supported_versions && !*version_ok)
-        return TLS_ERR_UNSUPPORTED_CLIENT_HELLO;
-
-    return 0;
+    return TLS_ERR_UNSUPPORTED_CLIENT_HELLO;
 }
 
+/* As above for the supported_versions among the extensions, or 0 when
+ * there is none */
 static inline int
 sni_extensions_have_required_version(const uint8_t *data, size_t data_len,
-        uint8_t required_major, uint8_t required_minor,
-        size_t max_extensions) {
+        uint16_t required) {
     size_t pos = 0;
-    size_t len;
     size_t ext_count = 0;
 
-    while (pos < data_len) {
-        size_t remaining = data_len - pos;
-        if (remaining < 4)
-            break;
-
-        if (ext_count++ >= max_extensions)
+    while (data_len - pos >= 4) {
+        if (ext_count++ >= TLS_DEFAULT_MAX_EXTENSIONS)
             return -5;
 
-        len = ((size_t)data[pos + 2] << 8) +
+        size_t len = ((size_t)data[pos + 2] << 8) +
             (size_t)data[pos + 3];
 
-        if (len > remaining - 4)
+        if (len > data_len - pos - 4)
             return -5;
 
-        if (data[pos] == 0x00 && data[pos + 1] == 0x2b) {
-            int version_ok = 0;
-            int rc = sni_parse_supported_versions_extension(data + pos + 4,
-                    len, required_major, required_minor, 1, &version_ok);
-            if (rc == TLS_ERR_UNSUPPORTED_CLIENT_HELLO)
-                return rc;
-            if (rc < 0)
-                return rc;
-            return version_ok ? 1 : TLS_ERR_UNSUPPORTED_CLIENT_HELLO;
-        }
+        if (data[pos] == 0x00 && data[pos + 1] == 0x2b)
+            return sni_parse_supported_versions_extension(data + pos + 4,
+                    len, required);
 
         pos += 4 + len;
     }

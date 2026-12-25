@@ -51,9 +51,6 @@
 /* Version(2) + Random(32) */
 #define DTLS_CLIENT_HELLO_VERSION_RANDOM_LEN 34
 
-static size_t dtls_max_extensions = TLS_DEFAULT_MAX_EXTENSIONS;
-static size_t dtls_max_extension_length = TLS_DEFAULT_MAX_EXTENSION_LENGTH;
-
 static int parse_dtls_header(const char *, size_t, char **);
 
 const struct Protocol *const dtls_protocol = &(struct Protocol){
@@ -278,6 +275,5 @@ parse_dtls_header(const char *data_char, size_t data_len, char **hostname) {
     if ((size_t)(body_end - body) < len)
         return -5;
 
-    return sni_parse_extensions(body, len, hostname,
-            dtls_max_extensions, dtls_max_extension_length);
+    return sni_parse_extensions(body, len, hostname);
 }
