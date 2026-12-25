@@ -228,7 +228,8 @@ as the kernel does not.
 - `idle_timer`: Connection timeout watcher
 - `idle_timeout`: The `idle_timeout` in force when the connection was
   accepted, so a reload leaves existing connections alone
-- `established_timestamp`: For connection duration logging
+- `established_timestamp`: For the duration in the access log, from accept
+  to close on the monotonic clock
 - `use_proxy_header`: Whether to send PROXY header to backend
 - **Memory tracking (0.9.0)**: Connections participate in global memory accounting,
   tracking both connection structure size and associated buffer memory for

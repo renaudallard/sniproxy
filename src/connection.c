@@ -626,7 +626,7 @@ accept_connection(struct Listener *listener, struct ev_loop *loop) {
     ev_io_init(client_watcher, connection_cb, sockfd, EV_READ);
     con->client.watcher.data = con;
     con->state = ACCEPTED;
-    con->established_timestamp = now;
+    con->established_timestamp = monotonic_now();
 
     con->peer_addr = con->client.addr;
 
@@ -4245,15 +4245,7 @@ new_connection(struct ev_loop *loop) {
 
 static void
 log_connection(struct Connection *con) {
-    ev_tstamp last_activity = MAX(con->client.buffer->last_recv,
-                                   con->server.buffer->last_recv);
-    ev_tstamp duration = last_activity - con->established_timestamp;
-
-    /* Guard against negative duration due to system time adjustments
-     * (NTP sync, manual time change, or clock drift). Clamp to 0.0. */
-    if (duration < 0.0) {
-        duration = 0.0;
-    }
+    double duration = monotonic_now() - con->established_timestamp;
 
     char client_address[ADDRESS_BUFFER_SIZE];
     char listener_address[ADDRESS_BUFFER_SIZE];

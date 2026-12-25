@@ -148,7 +148,7 @@ struct ResolverPending {
     struct ResolverPending *next_host;
     struct ResolverPending *next_unsent;
     int unsent;             /* waiting for room on the IPC socket */
-    /* Times on resolver_clock() */
+    /* Times on monotonic_now() */
     ev_tstamp asked;        /* when the first client asked */
     ev_tstamp answered;     /* when answered early, see resolver_answered */
 };
@@ -415,7 +415,6 @@ static void resolver_cleanup_pending_queries(void);
 static void resolver_free_pending_list(struct ResolverPending *list, int notify_clients);
 static int resolver_pending_wanted(const struct ResolverPending *pending);
 static void resolver_watch_overdue(void);
-static ev_tstamp resolver_clock(void);
 static int resolver_restart(int);
 static void resolver_stat_conf(struct stat *);
 static void resolver_cancel_scheduled_restart(void);
@@ -737,7 +736,7 @@ resolv_init(struct ev_loop *loop, char **nameservers, char **search, int mode,
 
     resolver_sock = sockets[0];
     resolver_pid = pid;
-    resolver_heard = resolver_clock();
+    resolver_heard = monotonic_now();
     default_resolv_mode = mode;
 #if defined(__FreeBSD__) && defined(HAVE_CAPSICUM)
     if (resolver_rights_limited)
@@ -935,7 +934,7 @@ resolv_query(const char *hostname, int mode, uint32_t affinity_seed,
     new_pending->resolv_mode = requested_mode;
     new_pending->affinity_seed = affinity_seed;
     new_pending->host_hash = host_hash;
-    new_pending->asked = resolver_clock();
+    new_pending->asked = monotonic_now();
     /* id is assigned under resolver_queries_lock below, where uniqueness
      * among in-flight queries can be guaranteed. */
 
@@ -1016,21 +1015,12 @@ resolv_cancel(struct ResolvQuery *handle) {
     pthread_mutex_unlock(&resolver_queries_lock);
 }
 
-/* The time on a clock that a change of the wall clock leaves alone */
-static ev_tstamp
-resolver_clock(void) {
-    struct timespec ts;
-
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (ev_tstamp)ts.tv_sec + (ev_tstamp)ts.tv_nsec * 1e-9;
-}
-
 /* Give up the queries left unanswered, or never reported done, for too
  * long, and stop checking once none is left */
 static void
 resolver_overdue_cb(struct ev_loop *loop, struct ev_timer *w,
         int revents __attribute__((unused))) {
-    ev_tstamp now = resolver_clock();
+    ev_tstamp now = monotonic_now();
     struct ResolverPending *expired = NULL;
     struct ResolverPending *unanswered = NULL;
     int remaining = 0;
@@ -1235,7 +1225,7 @@ resolver_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
             break;
         }
 
-        resolver_heard = resolver_clock();
+        resolver_heard = monotonic_now();
         uint8_t *plain = NULL;
         size_t plain_len = 0;
         int useful = ipc_crypto_open(&resolver_ipc_crypto, buffer,
@@ -1430,7 +1420,7 @@ resolver_handle_early_result(uint32_t id, const uint8_t *payload,
 
     pthread_mutex_lock(&resolver_queries_lock);
     pending->clients = clients;
-    pending->answered = resolver_clock();
+    pending->answered = monotonic_now();
     pending->next_host = resolver_answered;
     resolver_answered = pending;
     pthread_mutex_unlock(&resolver_queries_lock);
@@ -2582,7 +2572,7 @@ static int
 resolver_child_forward_log(int priority, const char *text, size_t len) {
     static ev_tstamp second;
     static unsigned int sent;
-    ev_tstamp now = resolver_clock();
+    ev_tstamp now = monotonic_now();
 
     if (child_sock < 0 || len > RESOLVER_IPC_MAX_PAYLOAD)
         return -1;
@@ -3652,7 +3642,7 @@ resolver_child_dot_socket_attach(ares_socket_t fd, struct ResolverDotServer *ser
     sock->base_events = 0;
     sock->handshake_events = EV_READ | EV_WRITE;
     sock->failed = 0;
-    sock->waiting = resolver_clock();
+    sock->waiting = monotonic_now();
 #ifdef RESOLVER_DOT_CHECK_ANSWERS
     sock->in_len = 0;
     sock->in_checked = 0;
@@ -3814,7 +3804,7 @@ resolver_child_dot_ensure_handshake(struct ResolverChildDotSocket *sock) {
 static void
 resolver_child_dot_drop_silent(void) {
     struct ResolverChildDotSocket *sock = child_dot_socket_list;
-    ev_tstamp now = resolver_clock();
+    ev_tstamp now = monotonic_now();
 
     while (sock != NULL) {
         if (sock->failed || sock->waiting == 0.0 ||
@@ -4053,7 +4043,7 @@ resolver_child_dot_asendv(ares_socket_t fd, const struct iovec *iov, int iovcnt,
         free(buf);
 
     if (sock->waiting == 0.0)
-        sock->waiting = resolver_clock();
+        sock->waiting = monotonic_now();
     if (ret > 0)
         return ret;
 

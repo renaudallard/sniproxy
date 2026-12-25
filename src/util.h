@@ -32,6 +32,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <time.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 
@@ -48,6 +49,15 @@ log_due(double *last, double now) {
         return 0;
     *last = now;
     return 1;
+}
+
+/* Seconds on a clock that setting the time does not change */
+static inline double
+monotonic_now(void) {
+    struct timespec now = { 0, 0 };
+
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (double)now.tv_sec + (double)now.tv_nsec / 1e9;
 }
 
 /* Whether an environment variable is set to anything but nothing */

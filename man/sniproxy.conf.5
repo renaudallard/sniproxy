@@ -440,6 +440,9 @@ sessions are not written to the access log.
 Inside a listener the file may also be given on one line, as
 \fBaccess_log /var/log/sniproxy/access.log\fR.
 
+Each line ends with the seconds from accepting the connection to closing
+it.
+
 Only one global \fBaccess_log\fR block may be given; a second one is a
 configuration error. This does not affect the per-listener
 \fBaccess_log\fR, which overrides the global one.
