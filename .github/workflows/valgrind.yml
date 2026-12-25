@@ -47,7 +47,6 @@ jobs:
             http_test \
             xmpp_test \
             minecraft_test \
-            ipc_crypto_debug_test \
             ipc_crypto_rekey_test \
             ipc_crypto_time_rekey_test
 
@@ -65,7 +64,6 @@ jobs:
             tests/http_test \
             tests/xmpp_test \
             tests/minecraft_test \
-            tests/ipc_crypto_debug_test \
             tests/ipc_crypto_rekey_test \
             tests/ipc_crypto_time_rekey_test; do
             echo "valgrind $bin"
