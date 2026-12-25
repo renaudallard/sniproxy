@@ -4,7 +4,6 @@
 #include <fcntl.h>
 #include <string.h>
 #include <ev.h>
-#define PACKAGE_NAME "sniproxy"
 #include "config.h"
 
 #define MAX_CONFIG_SIZE (256 * 1024)

@@ -3,104 +3,12 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include <stdarg.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
+#include "binder.h"
+#include "logger.h"
 #include "protocol.h"
 #include "listener.h"
-
-struct Logger;
-
-static int stub_protocol_parse_cb(const char *buf __attribute__((unused)),
-        size_t len __attribute__((unused)),
-        char **host __attribute__((unused))) {
-    return -1;
-}
-
-static const char http_abort_message[] = "http abort";
-static const struct Protocol http_protocol_impl = {
-    .name = "http",
-    .default_port = 80,
-    .parse_packet = stub_protocol_parse_cb,
-    .abort_message = http_abort_message,
-    .abort_message_len = sizeof(http_abort_message) - 1,
-    .sock_type = SOCK_STREAM,
-};
-
-static const char tls_abort_message[] = "tls abort";
-static const struct Protocol tls_protocol_impl = {
-    .name = "tls",
-    .default_port = 443,
-    .parse_packet = stub_protocol_parse_cb,
-    .abort_message = tls_abort_message,
-    .abort_message_len = sizeof(tls_abort_message) - 1,
-    .sock_type = SOCK_STREAM,
-};
-
-static const struct Protocol dtls_protocol_impl = {
-    .name = "dtls",
-    .default_port = 443,
-    .parse_packet = stub_protocol_parse_cb,
-    .abort_message = NULL,
-    .abort_message_len = 0,
-    .sock_type = SOCK_DGRAM,
-};
-
-/* Mark stub protocol pointers weak so real implementations can override them
- * when linked in, avoiding multiple definition errors. */
-const struct Protocol *const http_protocol __attribute__((weak)) = &http_protocol_impl;
-const struct Protocol *const tls_protocol __attribute__((weak)) = &tls_protocol_impl;
-const struct Protocol *const dtls_protocol __attribute__((weak)) = &dtls_protocol_impl;
-
-static void swallow_log(const char *fmt __attribute__((unused)),
-        va_list ap __attribute__((unused))) {}
-
-void fatal(const char *fmt, ...) {
-    va_list ap;
-    va_start(ap, fmt);
-    swallow_log(fmt, ap);
-    va_end(ap);
-    abort();
-}
-
-void err(const char *fmt, ...) {
-    va_list ap;
-    va_start(ap, fmt);
-    swallow_log(fmt, ap);
-    va_end(ap);
-}
-
-void warn(const char *fmt, ...) {
-    va_list ap;
-    va_start(ap, fmt);
-    swallow_log(fmt, ap);
-    va_end(ap);
-}
-
-void notice(const char *fmt, ...) {
-    va_list ap;
-    va_start(ap, fmt);
-    swallow_log(fmt, ap);
-    va_end(ap);
-}
-
-void info(const char *fmt, ...) {
-    va_list ap;
-    va_start(ap, fmt);
-    swallow_log(fmt, ap);
-    va_end(ap);
-}
-
-void debug(const char *fmt, ...) {
-    va_list ap;
-    va_start(ap, fmt);
-    swallow_log(fmt, ap);
-    va_end(ap);
-}
-
-void log_msg(struct Logger *logger __attribute__((unused)),
-        int priority __attribute__((unused)),
-        const char *fmt __attribute__((unused)), ...) {}
 
 struct Logger *
 logger_ref_get(struct Logger *logger) {
@@ -121,7 +29,9 @@ dir_open_as_root(const char *path __attribute__((unused)),
 int
 bind_socket(const struct sockaddr *addr __attribute__((unused)),
         size_t len __attribute__((unused)),
-        int sock_type __attribute__((unused))) {
+        int sock_type __attribute__((unused)),
+        int ipv6_v6only __attribute__((unused)),
+        int reuseport __attribute__((unused))) {
     errno = EACCES;
     return -1;
 }

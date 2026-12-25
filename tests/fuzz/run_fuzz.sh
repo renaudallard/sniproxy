@@ -103,14 +103,6 @@ vlog() {
     fi
 }
 
-run_with_optional_quiet() {
-    if [[ "${FUZZ_VERBOSE}" -ne 0 ]]; then
-        "$@"
-    else
-        "$@" >/dev/null
-    fi
-}
-
 build_fuzzer() {
     local target=$1
     shift
@@ -125,31 +117,37 @@ vlog "Building fuzzers..."
 
 build_fuzzer ipc_msg_fuzz \
     "$ROOT_DIR/tests/fuzz/ipc_msg_fuzz.c" \
+    "$ROOT_DIR/tests/fuzz/stub_logger.c" \
     "$ROOT_DIR/src/ipc_crypto.c" \
     -lcrypto
 
 build_fuzzer ipc_crypto_fuzz \
     "$ROOT_DIR/tests/fuzz/ipc_crypto_fuzz.c" \
+    "$ROOT_DIR/tests/fuzz/stub_logger.c" \
     "$ROOT_DIR/src/ipc_crypto.c" \
     -lcrypto
 
 build_fuzzer ipc_state_fuzz \
     "$ROOT_DIR/tests/fuzz/ipc_state_fuzz.c" \
+    "$ROOT_DIR/tests/fuzz/stub_logger.c" \
     "$ROOT_DIR/src/ipc_crypto.c" \
     -lcrypto
 
 build_fuzzer address_fuzz \
     "$ROOT_DIR/tests/fuzz/address_fuzz.c" \
+    "$ROOT_DIR/tests/fuzz/stub_logger.c" \
     "$ROOT_DIR/src/address.c"
 
 build_fuzzer table_lookup_fuzz \
     "$ROOT_DIR/tests/fuzz/table_lookup_fuzz.c" \
+    "$ROOT_DIR/tests/fuzz/stub_logger.c" \
     "$ROOT_DIR/src/address.c" \
     "$ROOT_DIR/src/backend.c" \
     "$ROOT_DIR/src/table.c"
 
 build_fuzzer listener_acl_fuzz \
     "$ROOT_DIR/tests/fuzz/listener_acl_fuzz.c" \
+    "$ROOT_DIR/tests/fuzz/stub_logger.c" \
     "$ROOT_DIR/src/listener.c" \
     "$ROOT_DIR/src/address.c" \
     "$ROOT_DIR/src/backend.c" \
@@ -165,6 +163,7 @@ build_fuzzer listener_acl_fuzz \
 
 build_fuzzer resolver_response_fuzz \
     "$ROOT_DIR/tests/fuzz/resolver_response_fuzz.c" \
+    "$ROOT_DIR/tests/fuzz/stub_logger.c" \
     "$ROOT_DIR/src/address.c" \
     "$ROOT_DIR/src/ipc_crypto.c" \
     "$ROOT_DIR/src/resolv.c" \
@@ -205,6 +204,7 @@ build_fuzzer http2_fuzz \
 
 build_fuzzer http_fuzz \
     "$ROOT_DIR/tests/fuzz/http_fuzz.c" \
+    "$ROOT_DIR/tests/fuzz/stub_logger.c" \
     "$ROOT_DIR/src/http.c" \
     "$ROOT_DIR/src/http2.c" \
     "$ROOT_DIR/src/http2_huffman.c"
@@ -218,10 +218,12 @@ build_fuzzer cfg_tokenizer_fuzz \
 
 build_fuzzer tls_fuzz \
     "$ROOT_DIR/tests/fuzz/tls_fuzz.c" \
+    "$ROOT_DIR/tests/fuzz/stub_logger.c" \
     "$ROOT_DIR/src/tls.c"
 
 build_fuzzer dtls_fuzz \
     "$ROOT_DIR/tests/fuzz/dtls_fuzz.c" \
+    "$ROOT_DIR/tests/fuzz/stub_logger.c" \
     "$ROOT_DIR/src/dtls.c" \
     "$ROOT_DIR/src/tls.c"
 
@@ -321,8 +323,7 @@ else
 
     for target in "${FUZZ_TARGETS[@]}"; do
         IFS=':' read -r fuzzer corpus <<< "$target"
-        run_with_optional_quiet "$OUT_DIR/$fuzzer" -max_total_time=$FUZZ_RUNTIME \
-            -artifact_prefix="$ARTIFACT_DIR/" "$CORPUS_ROOT/$corpus"
+        run_single_fuzzer "$fuzzer" "$corpus"
     done
 
     vlog "Fuzzing complete. No crashes detected."

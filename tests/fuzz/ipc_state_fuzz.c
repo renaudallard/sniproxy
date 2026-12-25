@@ -1,63 +1,8 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include <stdarg.h>
 #include <unistd.h>
 #include "ipc_crypto.h"
-#define PACKAGE_NAME "sniproxy"
-
-struct Logger;
-
-/* Minimal logger stubs to satisfy linker dependencies */
-static void swallow_log(const char *fmt __attribute__((unused)),
-                        va_list ap __attribute__((unused))) {}
-
-void fatal(const char *fmt, ...) {
-    va_list ap;
-    va_start(ap, fmt);
-    swallow_log(fmt, ap);
-    va_end(ap);
-    abort();
-}
-
-void err(const char *fmt, ...) {
-    va_list ap;
-    va_start(ap, fmt);
-    swallow_log(fmt, ap);
-    va_end(ap);
-}
-
-void warn(const char *fmt, ...) {
-    va_list ap;
-    va_start(ap, fmt);
-    swallow_log(fmt, ap);
-    va_end(ap);
-}
-
-void notice(const char *fmt, ...) {
-    va_list ap;
-    va_start(ap, fmt);
-    swallow_log(fmt, ap);
-    va_end(ap);
-}
-
-void info(const char *fmt, ...) {
-    va_list ap;
-    va_start(ap, fmt);
-    swallow_log(fmt, ap);
-    va_end(ap);
-}
-
-void debug(const char *fmt, ...) {
-    va_list ap;
-    va_start(ap, fmt);
-    swallow_log(fmt, ap);
-    va_end(ap);
-}
-
-void log_msg(struct Logger *logger __attribute__((unused)),
-             int priority __attribute__((unused)),
-             const char *fmt __attribute__((unused)), ...) {}
 
 static int
 ensure_crypto_init(void) {
