@@ -47,8 +47,6 @@ struct huffman_node {
 static struct huffman_node huffman_tree[HUFFMAN_TREE_NODES];
 static int huffman_built;
 
-static int build_huffman_tree(void);
-
 static int
 build_huffman_tree(void) {
     size_t size = 1;

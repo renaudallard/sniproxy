@@ -37,12 +37,6 @@
 /* What the HPACK decoding helpers return when the data ends too early */
 #define HPACK_TRUNCATED (-2)
 
-static size_t http2_max_headers = HTTP2_DEFAULT_MAX_HEADERS;
-static size_t http2_max_frame_size = HTTP2_DEFAULT_MAX_FRAME_SIZE;
-static size_t http2_max_frames_per_connection = HTTP2_DEFAULT_MAX_FRAMES_PER_CONNECTION;
-static size_t http2_max_continuation_frames = HTTP2_DEFAULT_MAX_CONTINUATION_FRAMES;
-
-
 struct hpack_entry {
     char *name;
     size_t name_len;
@@ -155,7 +149,6 @@ static const struct hpack_table_entry static_table[] = {
 
 #define STATIC_TABLE_LENGTH (sizeof(static_table) / sizeof(static_table[0]))
 
-static void hpack_decoder_init(struct hpack_decoder *decoder);
 static void hpack_decoder_free(struct hpack_decoder *decoder);
 static int hpack_set_dynamic_size(struct hpack_decoder *decoder, size_t size);
 static int hpack_add_entry(struct hpack_decoder *decoder, const char *name, size_t name_len, const char *value, size_t value_len);
@@ -172,14 +165,10 @@ static int hpack_decode_string(const unsigned char *data, size_t data_len, size_
 
 static void hpack_drop_last_entry(struct hpack_decoder *decoder);
 
-static void header_block_free(struct header_block *block);
 static int header_block_append(struct header_block *block, const unsigned char *data, size_t len);
 
 static void
 hpack_drop_last_entry(struct hpack_decoder *decoder) {
-    if (decoder == NULL || decoder->dynamic_count == 0)
-        return;
-
     size_t tail = (decoder->dynamic_head + decoder->dynamic_count - 1) % decoder->dynamic_capacity;
     struct hpack_entry *entry = &decoder->dynamic_entries[tail];
 
@@ -206,17 +195,11 @@ static int append_hostname_if_needed(struct host_accumulator *hosts,
 
 static int parse_frames(const unsigned char *data, size_t data_len, char **hostname);
 
+/* Parse a request that starts with HTTP2_PREFACE, or with the part of it
+ * received so far. Returns what parse_http_header() does. */
 int
 parse_http2_header(const unsigned char *data, size_t data_len, char **hostname) {
-    static const unsigned char preface[] = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
-    size_t preface_len = sizeof(preface) - 1;
-
-    if (hostname == NULL)
-        return -3;
-
-    size_t cmp_len = data_len < preface_len ? data_len : preface_len;
-    if (memcmp(data, preface, cmp_len) != 0)
-        return -5;
+    size_t preface_len = sizeof(HTTP2_PREFACE) - 1;
 
     if (data_len < preface_len)
         return -1;
@@ -226,8 +209,9 @@ parse_http2_header(const unsigned char *data, size_t data_len, char **hostname) 
 
 static int
 parse_frames(const unsigned char *data, size_t data_len, char **hostname) {
-    struct hpack_decoder decoder;
-    hpack_decoder_init(&decoder);
+    struct hpack_decoder decoder = {
+        .max_dynamic_size = HTTP2_DEFAULT_DYNAMIC_TABLE_SIZE,
+    };
     struct header_block block = { NULL, 0, 0, 0, 0 };
     struct host_accumulator hosts = { NULL, 0 };
 
@@ -240,7 +224,7 @@ parse_frames(const unsigned char *data, size_t data_len, char **hostname) {
         if (remaining < 9)
             break;
 
-        if (++frame_count > http2_max_frames_per_connection) {
+        if (++frame_count > HTTP2_DEFAULT_MAX_FRAMES_PER_CONNECTION) {
             result = -5;
             goto done;
         }
@@ -256,7 +240,7 @@ parse_frames(const unsigned char *data, size_t data_len, char **hostname) {
                              data[pos + 8];
         pos += 9;
 
-        if (length > http2_max_frame_size) {
+        if (length > HTTP2_DEFAULT_MAX_FRAME_SIZE) {
             result = -5;
             goto done;
         }
@@ -266,7 +250,11 @@ parse_frames(const unsigned char *data, size_t data_len, char **hostname) {
             goto done;
         }
 
-        const unsigned char *payload = data + pos;
+        /* The part of a header block the frame carries */
+        const unsigned char *fragment = data + pos;
+        size_t fragment_len = length;
+
+        pos += length;
 
         switch (type) {
             case 0x1: { /* HEADERS */
@@ -278,7 +266,7 @@ parse_frames(const unsigned char *data, size_t data_len, char **hostname) {
                         result = -5;
                         goto done;
                     }
-                    pad_length = payload[idx++];
+                    pad_length = fragment[idx++];
                     if (pad_length > length - idx) {
                         result = -5;
                         goto done;
@@ -296,7 +284,8 @@ parse_frames(const unsigned char *data, size_t data_len, char **hostname) {
                 if (length < idx)
                     idx = length;
 
-                size_t fragment_len = length - idx;
+                fragment += idx;
+                fragment_len -= idx;
                 if (pad_length > fragment_len) {
                     result = -5;
                     goto done;
@@ -309,88 +298,61 @@ parse_frames(const unsigned char *data, size_t data_len, char **hostname) {
                 }
                 block.stream_id = stream_id;
                 block.continuation_count = 0;
-                if (fragment_len > 0) {
-                    if (!header_block_append(&block, payload + idx, fragment_len)) {
-                        result = decode_oversized_header_block(&decoder,
-                                &block, payload + idx, fragment_len, &hosts);
-                        goto header_block_done;
-                    }
-                }
-
-                if (flags & 0x04) {
-                    result = decode_header_block(&decoder, block.data,
-                            block.len, &hosts, 0);
-                    goto header_block_done;
-                }
                 break;
             }
-            case 0x9: { /* CONTINUATION */
+            case 0x9: /* CONTINUATION */
                 if (block.stream_id == 0 || block.stream_id != stream_id) {
                     result = -5;
                     goto done;
                 }
-                if (++block.continuation_count > http2_max_continuation_frames) {
+                if (++block.continuation_count >
+                        HTTP2_DEFAULT_MAX_CONTINUATION_FRAMES) {
                     result = -5;
                     goto done;
                 }
-                if (length > 0) {
-                    if (!header_block_append(&block, payload, length)) {
-                        result = decode_oversized_header_block(&decoder,
-                                &block, payload, length, &hosts);
-                        goto header_block_done;
-                    }
-                }
-                if (flags & 0x04) {
-                    result = decode_header_block(&decoder, block.data,
-                            block.len, &hosts, 0);
-                    goto header_block_done;
-                }
                 break;
-            }
             case 0x4: /* SETTINGS */
-                if (!(flags & 0x1)) {
-                    if (length % 6 != 0) {
-                        result = -5;
-                        goto done;
-                    }
-                    /* SETTINGS_HEADER_TABLE_SIZE in the client's
-                     * SETTINGS describes the client's own decoder and
-                     * may carry any 32 bit value (RFC 7540 6.5.2); it
-                     * places no limit on decoding the client's header
-                     * blocks, so it must not be applied to this decoder
-                     * or rejected. The decoder limit is driven by the
-                     * dynamic table size updates inside the header
-                     * block, which are capped separately. */
+                /* SETTINGS_HEADER_TABLE_SIZE in the client's SETTINGS
+                 * describes the client's own decoder and may carry any
+                 * 32 bit value (RFC 7540 6.5.2); it places no limit on
+                 * decoding the client's header blocks, so it must not be
+                 * applied to this decoder or rejected. The decoder limit
+                 * is driven by the dynamic table size updates inside the
+                 * header block, which are capped separately. */
+                if (!(flags & 0x1) && length % 6 != 0) {
+                    result = -5;
+                    goto done;
                 }
-                break;
+                continue;
             default:
-                break;
+                continue;
         }
 
-        pos += length;
+        if (!header_block_append(&block, fragment, fragment_len))
+            result = decode_oversized_header_block(&decoder, &block,
+                    fragment, fragment_len, &hosts);
+        else if (flags & 0x04)
+            result = decode_header_block(&decoder, block.data, block.len,
+                    &hosts, 0);
+        else
+            continue;
+
+        /* The first complete header block is the client's first request and
+         * must name the host. Later blocks are not looked at: every read
+         * parses the buffer again from its start, so decoding them could
+         * cost a full HPACK pass over the buffer for each byte received. */
+        if (result >= 0)
+            result = hosts.primary != NULL ? (int)hosts.primary_len : -2;
+        break;
     }
-
-    /* No complete header block yet: the request is still arriving. */
-    goto done;
-
- header_block_done:
-    /* The first complete header block is the client's first request and
-     * must name the host. Later blocks are not looked at: every read
-     * parses the buffer again from its start, so decoding them could
-     * cost a full HPACK pass over the buffer for each byte received. */
-    if (result >= 0)
-        result = hosts.primary != NULL ? (int)hosts.primary_len : -2;
 
  done:
-    if (result >= 0 && hosts.primary != NULL) {
+    if (result >= 0)
         *hostname = hosts.primary;
-        hosts.primary = NULL;
-    }
-
-    if (hosts.primary != NULL)
+    else
         free(hosts.primary);
 
-    header_block_free(&block);
+    secure_free(block.data, block.len);
     hpack_decoder_free(&decoder);
 
     return result;
@@ -439,7 +401,7 @@ decode_header_block(struct hpack_decoder *decoder,
          * RFC 7541 Section 4.2 limits them to at most 2 and only
          * at the start of a header block */
         if ((byte & 0xE0) != 0x20) {
-            if (++header_count > http2_max_headers)
+            if (++header_count > HTTP2_DEFAULT_MAX_HEADERS)
                 return -5;
         }
 
@@ -561,10 +523,7 @@ static int
 append_hostname_if_needed(struct host_accumulator *hosts,
         const char *name, size_t name_len,
         const char *value, size_t value_len) {
-    if (name == NULL || value == NULL)
-        return 0;
-
-    if (name_len == 0 || value_len == 0)
+    if (value_len == 0)
         return 0;
 
     const struct hpack_table_entry *authority_entry =
@@ -610,28 +569,11 @@ append_hostname_if_needed(struct host_accumulator *hosts,
 }
 
 static void
-hpack_decoder_init(struct hpack_decoder *decoder) {
-    decoder->dynamic_entries = NULL;
-    decoder->dynamic_count = 0;
-    decoder->dynamic_capacity = 0;
-    decoder->dynamic_head = 0;
-    decoder->dynamic_size = 0;
-    decoder->max_dynamic_size = HTTP2_DEFAULT_DYNAMIC_TABLE_SIZE;
-}
-
-static void
 hpack_decoder_free(struct hpack_decoder *decoder) {
-    if (decoder == NULL)
-        return;
-
     while (decoder->dynamic_count > 0)
         hpack_drop_last_entry(decoder);
 
     free(decoder->dynamic_entries);
-    decoder->dynamic_entries = NULL;
-    decoder->dynamic_capacity = 0;
-    decoder->dynamic_head = 0;
-    decoder->dynamic_size = 0;
 }
 
 static int
@@ -738,10 +680,8 @@ hpack_get_indexed(const struct hpack_decoder *decoder, size_t index,
 
     if (index <= STATIC_TABLE_LENGTH) {
         const struct hpack_table_entry *entry = &static_table[index - 1];
-        if (name != NULL) {
-            *name = entry->name;
-            *name_len = entry->name_len;
-        }
+        *name = entry->name;
+        *name_len = entry->name_len;
         if (value != NULL) {
             *value = entry->value;
             *value_len = entry->value_len;
@@ -755,10 +695,8 @@ hpack_get_indexed(const struct hpack_decoder *decoder, size_t index,
 
     size_t ring_index = (decoder->dynamic_head + dynamic_index) % decoder->dynamic_capacity;
     const struct hpack_entry *entry = &decoder->dynamic_entries[ring_index];
-    if (name != NULL) {
-        *name = entry->name;
-        *name_len = entry->name_len;
-    }
+    *name = entry->name;
+    *name_len = entry->name_len;
     if (value != NULL) {
         *value = entry->value;
         *value_len = entry->value_len;
@@ -779,8 +717,6 @@ hpack_get_name(const struct hpack_decoder *decoder, size_t index,
 static int
 decode_integer(const unsigned char *data, size_t data_len, unsigned int prefix,
         size_t *value, size_t *consumed) {
-    if (prefix >= 8)
-        return -5;
     if (data_len == 0)
         return HPACK_TRUNCATED;
 
@@ -899,15 +835,4 @@ header_block_append(struct header_block *block, const unsigned char *data, size_
     block->len += len;
 
     return 1;
-}
-
-static void
-header_block_free(struct header_block *block) {
-    if (block == NULL)
-        return;
-    secure_free(block->data, block->len);
-    block->data = NULL;
-    block->cap = 0;
-    block->len = 0;
-    block->stream_id = 0;
 }
