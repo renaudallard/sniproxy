@@ -3518,24 +3518,17 @@ resolver_child_init_dot_ssl_ctx(void) {
         return -1;
     }
 
-    const char *default_cafile = X509_get_default_cert_file();
-    if (default_cafile != NULL) {
-        if (SSL_CTX_load_verify_locations(child_dot_ssl_ctx, default_cafile, NULL) != 1)
-            debug_log("resolver child: failed to load default CA file %s", default_cafile);
-    }
+    /* A library built for a directory of its own finds nothing there. An
+     * operator who named other CAs in the environment gets only those. */
+    int own_paths = getenv(X509_get_default_cert_file_env()) != NULL ||
+            getenv(X509_get_default_cert_dir_env()) != NULL;
 
-    const char *default_cadir = X509_get_default_cert_dir();
-    if (default_cadir != NULL) {
-        if (SSL_CTX_load_verify_locations(child_dot_ssl_ctx, NULL, default_cadir) != 1)
-            debug_log("resolver child: failed to load default CA dir %s", default_cadir);
-    }
-
-    for (size_t i = 0; resolver_cafile_fallbacks[i] != NULL; i++) {
+    for (size_t i = 0; !own_paths && resolver_cafile_fallbacks[i] != NULL; i++) {
         if (SSL_CTX_load_verify_locations(child_dot_ssl_ctx, resolver_cafile_fallbacks[i], NULL) == 1)
             break;
     }
 
-    for (size_t i = 0; resolver_cadir_fallbacks[i] != NULL; i++) {
+    for (size_t i = 0; !own_paths && resolver_cadir_fallbacks[i] != NULL; i++) {
         if (SSL_CTX_load_verify_locations(child_dot_ssl_ctx, NULL, resolver_cadir_fallbacks[i]) == 1)
             break;
     }

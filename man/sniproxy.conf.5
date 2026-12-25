@@ -501,7 +501,16 @@ a connection with a query on it still unanswered. A connection on which
 nothing comes back for 5 seconds is closed, and its lookups are sent again
 on a new one.
 
-All configured nameservers form a single failover pool. Listing a cleartext
+The certificate of a DNS-over-TLS server is checked against the
+certificate authorities the system trusts, or with OpenSSL against those
+\fBSSL_CERT_FILE\fR and \fBSSL_CERT_DIR\fR name in the environment
+sniproxy is started with. Setting one of them leaves the other's default
+in place.
+
+All configured nameservers form a single failover pool. One
+\fBdot://\fR hostname that cannot be looked up stops every lookup all the
+same, also those another server could answer, so give addresses when
+listing more than one server. Listing a cleartext
 nameserver alongside a \fBdot://\fR one therefore allows queries to fall back
 to unauthenticated DNS if the TLS handshake fails; a warning is logged for
 such a configuration. List only \fBdot://\fR entries to require
