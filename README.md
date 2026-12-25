@@ -423,11 +423,14 @@ A config file has a small set of **global** directives followed by one or
 more `listener <addr>` and `table <name>` blocks. SIGHUP triggers a
 zero-downtime reload. A few settings only change on restart, and the
 reload logs a warning when it ignores one: `user`, `group`, `pidfile`,
-the resolver's `nameserver`, `search`, `mode`, `dnssec_validation` and
-`cache_ttl` (its query limits do change), and, for listeners that
-already exist, `tcp_fastopen`, `reuseport` and `ipv6_v6only`. So does a `source client`
+and, for listeners that already exist, `tcp_fastopen`, `reuseport` and
+`ipv6_v6only`. So does a `source client`
 added by a reload when sniproxy was started as root with no listener
-using it. SIGUSR1 dumps the live connection table to a temporary
+using it. When `/etc/resolv.conf` or a setting of the `resolver` block
+has changed, a reload starts a new resolver process, which reads them
+and takes over the lookups under way. The resolver and binder processes
+take a raised `error_log` priority, or a change between stderr, syslog
+and a file, only when they are started again. SIGUSR1 dumps the live connection table to a temporary
 `connections-XXXXXXXX` file under
 `$XDG_RUNTIME_DIR/sniproxy`, `/var/run/sniproxy`, or
 `/tmp/sniproxy-<uid>` (tried in that order, without the first on

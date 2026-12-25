@@ -635,8 +635,8 @@ buffer assembly, reducing the number of buffer operations required
      with a warning
    - New listeners: bound and started
 4. Apply the other global settings (limits, buffer caps, backend ACL,
-   logs); user, group, pidfile and the resolver's servers, search domains,
-   mode and DNSSEC setting wait for a restart
+   logs) and start a new resolver process when its settings or
+   `/etc/resolv.conf` changed; user, group and pidfile wait for a restart
 5. Use reference counting to defer freeing old objects
 6. Connections that are already routed keep their backend; those still
    waiting for their request are routed with the new tables, and new

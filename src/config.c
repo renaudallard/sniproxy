@@ -873,19 +873,29 @@ reload_config(struct Config *config, struct ev_loop *loop) {
         warn("ignoring changed tcp_fastopen directive on reload for existing "
              "listeners (requires restart)");
 
-    /* Warn if resolver config changed since the resolver child is not
-     * restarted on reload. Nameserver, search domain, mode, DNSSEC and
-     * cache changes require a full restart to take effect. */
-    if (!string_vectors_equal(config->resolver.nameservers,
-                new_config->resolver.nameservers) ||
-            !string_vectors_equal(config->resolver.search,
-                new_config->resolver.search) ||
-            config->resolver.mode != new_config->resolver.mode ||
-            config->resolver.dnssec_validation_mode !=
-                new_config->resolver.dnssec_validation_mode ||
-            config->resolver.cache_ttl != new_config->resolver.cache_ttl)
-        warn("ignoring changed resolver directive on reload "
-             "(requires restart)");
+    /* The resolver process reads its settings, and resolv.conf, only when it
+     * starts. The current ones outlive it, so take over the new vectors. */
+    struct ResolverConfig *cur = &config->resolver;
+    struct ResolverConfig *want = &new_config->resolver;
+    int changed = !string_vectors_equal(cur->nameservers, want->nameservers) ||
+            !string_vectors_equal(cur->search, want->search) ||
+            cur->mode != want->mode ||
+            cur->dnssec_validation_mode != want->dnssec_validation_mode ||
+            cur->cache_ttl != want->cache_ttl;
+    if (changed) {
+        char **nameservers = cur->nameservers;
+        char **search = cur->search;
+
+        cur->nameservers = want->nameservers;
+        cur->search = want->search;
+        want->nameservers = nameservers;
+        want->search = search;
+        cur->mode = want->mode;
+        cur->dnssec_validation_mode = want->dnssec_validation_mode;
+        cur->cache_ttl = want->cache_ttl;
+    }
+    resolv_reload(cur->nameservers, cur->search, cur->mode,
+            cur->dnssec_validation_mode, cur->cache_ttl, changed);
 
     /* update access_log */
     logger_ref_put(config->access_log);

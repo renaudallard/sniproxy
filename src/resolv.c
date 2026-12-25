@@ -320,6 +320,9 @@ static char **resolver_saved_search = NULL;
 static int resolver_saved_dnssec_mode = DEFAULT_DNSSEC_VALIDATION_MODE;
 static unsigned int resolver_saved_cache_ttl;
 static int resolver_saved_mode = RESOLV_MODE_IPV4_ONLY;
+/* resolv.conf as it was when the resolver process, which reads it only
+ * then, was started */
+static struct stat resolver_saved_conf;
 
 /* Frames of the resolver that did nothing, and the second they came in */
 static ev_tstamp useless_second;
@@ -414,6 +417,7 @@ static int resolver_pending_wanted(const struct ResolverPending *pending);
 static void resolver_watch_overdue(void);
 static ev_tstamp resolver_clock(void);
 static int resolver_restart(int);
+static void resolver_stat_conf(struct stat *);
 static void resolver_cancel_scheduled_restart(void);
 static void resolver_resubmit_pending_queries(void);
 static void resolver_fail_pending_restart_list(void);
@@ -597,6 +601,13 @@ resolver_fuzz_handle_addrinfo(struct ResolverChildQuery *query,
 }
 #endif /* FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION */
 
+static void
+resolver_stat_conf(struct stat *st) {
+    memset(st, 0, sizeof(*st));
+    if (stat("/etc/resolv.conf", st) < 0)
+        memset(st, 0, sizeof(*st));
+}
+
 int
 resolv_init(struct ev_loop *loop, char **nameservers, char **search, int mode,
         int dnssec_mode, unsigned int cache_ttl) {
@@ -630,6 +641,7 @@ resolv_init(struct ev_loop *loop, char **nameservers, char **search, int mode,
     resolver_saved_mode = mode;
     resolver_saved_dnssec_mode = dnssec_mode;
     resolver_saved_cache_ttl = cache_ttl;
+    resolver_stat_conf(&resolver_saved_conf);
 
     if (resolver_bucket_salt == 0) {
         resolver_bucket_salt = arc4random();
@@ -1879,7 +1891,7 @@ resolver_restart(int retry) {
     }
     clock_gettime(CLOCK_MONOTONIC, &last_restart);
 
-    notice("resolver child restarting after IPC failure");
+    notice("replacing the resolver process");
     /* Tear the dead channel down first either way: it stops the IPC
      * watcher, so a deferred retry cannot spin on a socket at EOF. */
     resolv_shutdown(resolver_loop_ref);
@@ -1912,6 +1924,33 @@ resolver_restart(int retry) {
         resolver_schedule_restart();
 
     return rc;
+}
+
+/* On reload: a new resolver process, which takes over the lookups in
+ * flight, when its settings or resolv.conf have changed, and only then, as
+ * it has to find a dot:// server given by name again. The vectors must
+ * outlive the resolver. */
+void
+resolv_reload(char **nameservers, char **search, int mode, int dnssec_mode,
+        unsigned int cache_ttl, int changed) {
+    struct stat st;
+
+    resolver_saved_nameservers = nameservers;
+    resolver_saved_search = search;
+    resolver_saved_mode = mode;
+    resolver_saved_dnssec_mode = dnssec_mode;
+    resolver_saved_cache_ttl = cache_ttl;
+
+    resolver_stat_conf(&st);
+    if (!changed && st.st_dev == resolver_saved_conf.st_dev &&
+            st.st_ino == resolver_saved_conf.st_ino &&
+            st.st_size == resolver_saved_conf.st_size &&
+            st.st_mtime == resolver_saved_conf.st_mtime &&
+            st.st_ctime == resolver_saved_conf.st_ctime)
+        return;
+
+    notice("%s changed", changed ? "resolver settings" : "/etc/resolv.conf");
+    (void)resolver_restart(1);
 }
 
 static void __attribute__((noreturn))

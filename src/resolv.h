@@ -40,6 +40,7 @@ struct ResolvQuery *resolv_query_as_is(const char *, int, uint32_t,
         void(*)(struct Address *, void *), void (*)(void *), void *);
 void resolv_cancel(struct ResolvQuery *);
 void resolv_shutdown(struct ev_loop *);
+void resolv_reload(char **, char **, int, int, unsigned int, int);
 void resolv_parent_capsicum_limit_rights(void);
 
 enum resolv_mode {
