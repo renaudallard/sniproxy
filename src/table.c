@@ -39,18 +39,6 @@
 
 static void free_table(struct Table *);
 
-static inline uint32_t table_hash_hostname(const char *name, size_t len);
-static struct Backend *table_cache_probe(const struct Table *, const char *, size_t, uint32_t);
-static void table_cache_store(struct Table *, const char *, size_t, uint32_t, struct Backend *);
-static void table_cache_clear(struct Table *);
-
-
-static inline struct Backend *
-table_lookup_backend(const struct Table *table, const char *name,
-        size_t name_len, int *match_error) {
-    return lookup_backend(&table->backends, name, name_len, match_error);
-}
-
 static inline uint32_t
 table_hash_hostname(const char *name, size_t len) {
     uint32_t hash = 2166136261u;
@@ -63,13 +51,11 @@ table_hash_hostname(const char *name, size_t len) {
 
 static struct Backend *
 table_cache_probe(const struct Table *table, const char *name, size_t len, uint32_t hash) {
-    if (table == NULL || len == 0 || len > TABLE_CACHE_MAX_NAME_LEN)
+    if (len > TABLE_CACHE_MAX_NAME_LEN)
         return NULL;
 
     const struct TableCacheEntry *entry = &table->cache[hash & (TABLE_CACHE_SIZE - 1u)];
     if (entry->backend == NULL)
-        return NULL;
-    if (entry->generation != table->cache_generation)
         return NULL;
     if (entry->hash != hash || entry->name_len != len)
         return NULL;
@@ -80,30 +66,15 @@ table_cache_probe(const struct Table *table, const char *name, size_t len, uint3
 
 static void
 table_cache_store(struct Table *table, const char *name, size_t len, uint32_t hash, struct Backend *backend) {
-    if (table == NULL || backend == NULL || len == 0 || len > TABLE_CACHE_MAX_NAME_LEN)
+    if (len > TABLE_CACHE_MAX_NAME_LEN)
         return;
 
     struct TableCacheEntry *entry = &table->cache[hash & (TABLE_CACHE_SIZE - 1u)];
     entry->hash = hash;
     entry->name_len = (uint16_t)len;
-    entry->generation = table->cache_generation;
     memcpy(entry->name, name, len);
-    entry->name[len] = '\0';
     entry->backend = backend;
 }
-
-static void
-table_cache_clear(struct Table *table) {
-    if (table == NULL)
-        return;
-
-    table->cache_generation++;
-    if (table->cache_generation == 0)
-        table->cache_generation = 1;
-
-    memset(table->cache, 0, sizeof(table->cache));
-}
-
 
 struct Table *
 new_table(void) {
@@ -116,8 +87,6 @@ new_table(void) {
     }
 
     STAILQ_INIT(&table->backends);
-    table->cache_generation = 1;
-    memset(table->cache, 0, sizeof(table->cache));
 
     return table;
 }
@@ -172,24 +141,10 @@ backends_move(struct Backend_head *to, struct Backend_head *from) {
 
 int
 valid_table(struct Table *table) {
-    if (table == NULL) {
-        err("Invalid table definition");
-        return 0;
-    }
-
-    const char *table_name = table->name != NULL ? table->name : "(default)";
-
     if (STAILQ_FIRST(&table->backends) == NULL) {
-        err("Table \"%s\" does not define any backends", table_name);
+        err("Table \"%s\" does not define any backends",
+                table->name != NULL ? table->name : "(default)");
         return 0;
-    }
-
-    struct Backend *backend;
-    STAILQ_FOREACH(backend, &table->backends, entries) {
-        if (!valid_backend(backend)) {
-            err("Table \"%s\" contains an invalid backend definition", table_name);
-            return 0;
-        }
     }
 
     return 1;
@@ -251,34 +206,21 @@ table_portless_backend(const struct Table *table) {
 
 struct LookupResult
 table_lookup_server_address(struct Table *table, const char *name, size_t name_len) {
-    if (table == NULL)
-        return (struct LookupResult){.address = NULL};
-
-    struct Backend *backend = NULL;
-    uint32_t hash = 0;
-    int cacheable = (name != NULL && name_len > 0 &&
-            name_len <= TABLE_CACHE_MAX_NAME_LEN);
-
-    if (cacheable) {
-        hash = table_hash_hostname(name, name_len);
-        backend = table_cache_probe(table, name, name_len, hash);
-    }
+    uint32_t hash = table_hash_hostname(name, name_len);
+    struct Backend *backend = table_cache_probe(table, name, name_len, hash);
 
     if (backend == NULL) {
         int match_error = 0;
 
-        backend = table_lookup_backend(table, name, name_len, &match_error);
+        backend = lookup_backend(&table->backends, name, name_len,
+                &match_error);
         if (match_error)
             return (struct LookupResult){.address = NULL, .refused = 1};
         if (backend == NULL) {
-            if (name != NULL)
-                info("No match found for %.*s", (int)name_len, name);
-            else
-                info("No match found for <null hostname>");
+            info("No match found for %.*s", (int)name_len, name);
             return (struct LookupResult){.address = NULL};
         }
-        if (cacheable)
-            table_cache_store(table, name, name_len, hash, backend);
+        table_cache_store(table, name, name_len, hash, backend);
     }
 
     return (struct LookupResult){.address = backend->address,
@@ -329,7 +271,8 @@ reload_tables(struct Table_head *tables, struct Table_head *new_tables) {
             backends_move(&existing->backends, &iter->backends);
             backends_move(&iter->backends, &temp);
             existing->backend_affinity = iter->backend_affinity;
-            table_cache_clear(existing);
+            /* The cache points to the old backends */
+            memset(existing->cache, 0, sizeof(existing->cache));
         } else {
             add_table(tables, iter);
         }
@@ -339,15 +282,6 @@ reload_tables(struct Table_head *tables, struct Table_head *new_tables) {
 
 void
 print_table_config(FILE *file, struct Table *table) {
-    if (file == NULL) {
-        warn("print_table_config called without a FILE handle");
-        return;
-    }
-    if (table == NULL) {
-        warn("print_table_config called with NULL table");
-        return;
-    }
-
     struct Backend *backend = STAILQ_FIRST(&table->backends);
 
     if (table->name == NULL)
@@ -368,11 +302,6 @@ print_table_config(FILE *file, struct Table *table) {
 static void
 free_table(struct Table *table) {
     struct Backend *iter;
-
-    if (table == NULL)
-        return;
-
-    table_cache_clear(table);
 
     while ((iter = STAILQ_FIRST(&table->backends)) != NULL)
         remove_backend(&table->backends, iter);

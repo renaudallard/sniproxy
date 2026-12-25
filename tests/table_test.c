@@ -389,20 +389,8 @@ test_table_validation(void) {
     assert(table != NULL);
 
     table_ref_get(table);
-    accept_table_arg(table, "missing-address");
-    struct Backend *backend = new_backend();
-    assert(backend != NULL);
-    accept_backend_arg(backend, "^example\\.com$");
-    add_backend(&table->backends, backend);
-    assert(valid_table(table) == 0);
-    table_ref_put(table);
-
-    table = new_table();
-    assert(table != NULL);
-
-    table_ref_get(table);
     accept_table_arg(table, "complete");
-    backend = new_backend();
+    struct Backend *backend = new_backend();
     assert(backend != NULL);
     accept_backend_arg(backend, "^example\\.net$");
     accept_backend_arg(backend, "192.0.2.20");

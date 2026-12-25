@@ -41,8 +41,7 @@ SLIST_HEAD(Table_head, Table);
 struct TableCacheEntry {
     uint32_t hash;
     uint16_t name_len;
-    uint16_t generation;
-    char name[TABLE_CACHE_MAX_NAME_LEN + 1];
+    char name[TABLE_CACHE_MAX_NAME_LEN];     /* not NUL terminated */
     struct Backend *backend;
 };
 
@@ -53,7 +52,6 @@ struct Table {
     /* Runtime fields */
     int reference_count;
     struct Backend_head backends;
-    uint16_t cache_generation;
     struct TableCacheEntry cache[TABLE_CACHE_SIZE];
     SLIST_ENTRY(Table) entries;
 };
