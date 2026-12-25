@@ -867,6 +867,8 @@ afterthought.
   The binder, which binds by path, runs without Capsicum, and only the
   main process's end of its IPC socket is limited.
   `SNIPROXY_DISABLE_CAPSICUM=1` turns Capsicum off for debugging.
+  The logger cannot connect to syslog again from there: restart sniproxy
+  after syslogd has been restarted, or its syslog lines are lost.
 - **Linux sandboxing**: seccomp BPF filters per process type, when
   built with libseccomp (configure uses it if it finds it, and the build
   has no seccomp otherwise, with a warning; `--enable-seccomp` makes a
@@ -906,7 +908,8 @@ afterthought.
   be pinged. The main process writes the log files itself in the
   meantime, unless the logger stopped answering, as when the file system
   of a log file hangs: the lines are then dropped, and counted, until that
-  logger is gone and another one runs. Every process
+  logger is gone and another one runs. Lines the lost logger had been sent
+  but not written yet are lost without being counted. Every process
   is also made non-dumpable, so that another process of the same user,
   a compromised helper included, cannot read or write its memory through
   `/proc`; as a consequence no core file is written.

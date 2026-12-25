@@ -93,7 +93,9 @@ connection limit (see
 .B max_connections
 in
 .BR sniproxy.conf (5))
-is then derived from the limit in force\&.
+is then derived from the limit in force\&. The log files are opened before
+this limit is set, so a configuration with very many of them also needs a
+high enough soft limit at the start\&.
 
 .TP
 -V
@@ -224,7 +226,9 @@ startup, and a reload cannot follow a configuration file symlink
 repointed to a file outside it\&. The logger process is forked before the
 filesystem view is locked and unveils only its own log files just before
 it drops privileges, so a log file first named by a reload is only
-opened after a restart\&. A logger restarted by the health check runs
+opened after a restart\&. \fBunveil\fR(2) takes 128 paths per process, which
+limits a configuration to about 120 log files and Unix sockets together\&.
+A logger restarted by the health check runs
 within the view and promises of the main process instead\&.
 .PP
 On FreeBSD,
@@ -239,6 +243,10 @@ mode, which does not permit
 and limit the rights of their IPC descriptors with
 \fBcap_rights_limit\fR(2)
 instead; the binder is not confined\&.
+The logger cannot connect to syslog again in that mode, so restart
+sniproxy after
+\fBsyslogd\fR(8)
+has been restarted, or its syslog lines are lost\&.
 Set
 .B SNIPROXY_DISABLE_CAPSICUM
 to any non-empty value in the environment to disable Capsicum
