@@ -61,10 +61,8 @@ static size_t tls_max_extension_length = TLS_DEFAULT_MAX_EXTENSION_LENGTH;
 
 static int parse_tls_header(const char *, size_t, char **);
 static int join_client_hello(const uint8_t *, size_t, size_t, uint8_t **);
-static int parse_client_hello(const uint8_t *, size_t, uint8_t, uint8_t,
-        char **);
-static int parse_client_hello_fields(const uint8_t *, size_t, uint8_t,
-        uint8_t, char **, int *);
+static int parse_client_hello(const uint8_t *, size_t, char **);
+static int parse_client_hello_fields(const uint8_t *, size_t, char **, int *);
 
 static uint8_t min_client_hello_version_major = 3;
 static uint8_t min_client_hello_version_minor = 3;
@@ -200,15 +198,13 @@ parse_tls_header(const char *data_char, size_t data_len, char **hostname) {
     joined = NULL;
 
     if (len + 4 <= record_remaining)
-        return parse_client_hello(data + pos, len, tls_version_major,
-                tls_version_minor, hostname);
+        return parse_client_hello(data + pos, len, hostname);
 
     result = join_client_hello(data, data_len, len + 4, &joined);
     if (result < 0)
         return result == -5 ? TLS_ERR_UNSUPPORTED_CLIENT_HELLO : result;
 
-    result = parse_client_hello(joined, len, tls_version_major,
-            tls_version_minor, hostname);
+    result = parse_client_hello(joined, len, hostname);
     free(joined);
     return result;
 }
@@ -277,11 +273,9 @@ join_client_hello(const uint8_t *data, size_t data_len, size_t hello_len,
  */
 static int
 parse_client_hello(const uint8_t *handshake, size_t hello_len,
-        uint8_t tls_version_major, uint8_t tls_version_minor,
         char **hostname) {
     int version_checked = 0;
-    int result = parse_client_hello_fields(handshake, hello_len,
-            tls_version_major, tls_version_minor, hostname,
+    int result = parse_client_hello_fields(handshake, hello_len, hostname,
             &version_checked);
 
     if (result < -4 && !version_checked)
@@ -293,7 +287,6 @@ parse_client_hello(const uint8_t *handshake, size_t hello_len,
  * been checked against the -T minimum */
 static int
 parse_client_hello_fields(const uint8_t *handshake, size_t hello_len,
-        uint8_t tls_version_major, uint8_t tls_version_minor,
         char **hostname, int *version_checked) {
     const uint8_t *body = handshake + 4;
     const uint8_t *body_end = body + hello_len;
@@ -360,10 +353,12 @@ parse_client_hello_fields(const uint8_t *handshake, size_t hello_len,
         return -5;
     body += len;
 
-    if (body == body_end && tls_version_major == 3 && tls_version_minor == 0) {
-        debug("Received SSL 3.0 handshake without extensions, rejecting");
-        return TLS_ERR_UNSUPPORTED_CLIENT_HELLO;
-    }
+    /* RFC 5246 7.4.1.2 allows a hello without extensions. Such a client
+     * names no host and does not speak TLS 1.3. The version of the record
+     * says nothing here, as by E.1 servers accept any of them. */
+    if (body == body_end)
+        return require_supported_versions ?
+                TLS_ERR_UNSUPPORTED_CLIENT_HELLO : -2;
 
     /* Extensions */
     if ((size_t)(body_end - body) < 2)

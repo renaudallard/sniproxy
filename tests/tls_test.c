@@ -962,6 +962,29 @@ split_client_hello(const unsigned char *in, size_t in_len, size_t first_len,
     return in_len + 5;
 }
 
+/* A hello may end after its compression methods, whatever the version of
+ * its record: it names no host, and is not TLS 1.3 */
+static void
+test_no_extensions(void) {
+    unsigned char hello[128];
+    size_t len = build_client_hello_header(hello, 0) - 2;
+    char *hostname = NULL;
+
+    hello[4] = (unsigned char)(hello[4] - 2);
+    hello[8] = (unsigned char)(hello[8] - 2);
+    for (unsigned char minor = 0; minor < 4; minor++) {
+        hello[2] = minor;
+        assert(tls_protocol->parse_packet((const char *)hello, len,
+                    &hostname) == -2);
+        assert(hostname == NULL);
+    }
+
+    tls_set_min_client_hello_version(3, 4);
+    assert(tls_protocol->parse_packet((const char *)hello, len,
+                &hostname) == TLS_ERR_UNSUPPORTED_CLIENT_HELLO);
+    tls_set_min_client_hello_version(3, 3);
+}
+
 int main(void) {
     unsigned int i;
     int result;
@@ -1221,6 +1244,8 @@ int main(void) {
 
         free(hostname);
     }
+
+    test_no_extensions();
 
     return 0;
 }
