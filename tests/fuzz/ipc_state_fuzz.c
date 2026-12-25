@@ -122,7 +122,6 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                 state.send_counter = UINT64_MAX - (op & 0x0f);
                 state.recv_counter = UINT64_MAX - ((op >> 4) & 0x0f);
                 state.send_key_timestamp = 0;
-                state.recv_key_timestamp = 0;
             }
             break;
         case 7: /* clear state */

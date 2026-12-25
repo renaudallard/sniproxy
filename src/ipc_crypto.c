@@ -29,7 +29,6 @@
 #include <errno.h>
 #include <limits.h>
 #include <arpa/inet.h>
-#include <pthread.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
 #include <time.h>
@@ -163,9 +162,7 @@ hkdf_sha256(const uint8_t *salt, size_t salt_len,
 }
 
 static uint8_t ipc_crypto_master_key[32];
-static pthread_mutex_t ipc_crypto_master_lock = PTHREAD_MUTEX_INITIALIZER;
 static int ipc_crypto_master_initialized = 0;
-static int ipc_crypto_cleanup_registered = 0;
 
 /* A peer sending refused messages in a loop, as a compromised helper could,
  * must not fill the log: at most one refusal a second is reported, after
@@ -281,21 +278,16 @@ ipc_crypto_cipher_available(void) {
 
 int
 ipc_crypto_system_init(void) {
-    pthread_mutex_lock(&ipc_crypto_master_lock);
-    if (!ipc_crypto_master_initialized) {
-        if (!ipc_crypto_cipher_available() ||
-                RAND_bytes(ipc_crypto_master_key,
-                    sizeof(ipc_crypto_master_key)) != 1) {
-            pthread_mutex_unlock(&ipc_crypto_master_lock);
-            return -1;
-        }
-        if (!ipc_crypto_cleanup_registered) {
-            if (atexit(ipc_crypto_master_cleanup) == 0)
-                ipc_crypto_cleanup_registered = 1;
-        }
-        ipc_crypto_master_initialized = 1;
-    }
-    pthread_mutex_unlock(&ipc_crypto_master_lock);
+    if (ipc_crypto_master_initialized)
+        return 0;
+
+    if (!ipc_crypto_cipher_available() ||
+            RAND_bytes(ipc_crypto_master_key,
+                sizeof(ipc_crypto_master_key)) != 1)
+        return -1;
+
+    (void)atexit(ipc_crypto_master_cleanup);
+    ipc_crypto_master_initialized = 1;
     return 0;
 }
 
@@ -424,7 +416,6 @@ ipc_crypto_set_directional_keys(struct ipc_crypto_state *state,
     state->send_generation = 0;
     state->recv_generation = 0;
     state->send_key_timestamp = time(NULL);
-    state->recv_key_timestamp = time(NULL);
 
     return 0;
 }
@@ -492,9 +483,8 @@ ipc_crypto_rekey_recv(struct ipc_crypto_state *state) {
     /* Commit generation only after successful key derivation */
     state->recv_generation = new_generation;
 
-    /* Reset recv counter and update timestamp for new key generation */
+    /* Reset recv counter for new key generation */
     state->recv_counter = 0;
-    state->recv_key_timestamp = time(NULL);
 
     return 0;
 }
@@ -509,7 +499,6 @@ ipc_crypto_channel_init(struct ipc_crypto_state *state, uint32_t channel_id,
         goto fail_wipe;
 
     state->channel_id = channel_id;
-    state->send_counter = 0;
 
     state->seal_ctx = EVP_CIPHER_CTX_new();
     if (state->seal_ctx == NULL)
@@ -589,9 +578,7 @@ extract_counter_from_nonce(const uint8_t nonce[IPC_CRYPTO_NONCE_LEN]) {
 
 static int
 seal_internal(struct ipc_crypto_state *state, const uint8_t *plaintext,
-        size_t plaintext_len, uint8_t *frame, size_t frame_len) {
-    (void)frame_len;
-
+        size_t plaintext_len, uint8_t *frame) {
     /* Check if we need to rekey send direction based on counter threshold or time */
     time_t now = time(NULL);
     time_t key_age = now - state->send_key_timestamp;
@@ -672,7 +659,7 @@ ipc_crypto_seal(struct ipc_crypto_state *state, const uint8_t *plaintext,
     if (buffer == NULL)
         return -1;
 
-    if (seal_internal(state, plaintext, plaintext_len, buffer, total_len) < 0) {
+    if (seal_internal(state, plaintext, plaintext_len, buffer) < 0) {
         secure_memzero(buffer, total_len);
         free(buffer);
         return -1;
@@ -782,7 +769,6 @@ ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
     uint8_t saved_recv_key[32];
     uint32_t saved_recv_generation = state->recv_generation;
     uint64_t saved_recv_counter = state->recv_counter;
-    time_t saved_recv_key_timestamp = state->recv_key_timestamp;
     memcpy(saved_recv_key, state->recv_key, sizeof(saved_recv_key));
 
     /* Advance recv_generation to match sender if needed */
@@ -790,7 +776,6 @@ ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
         if (ipc_crypto_rekey_recv(state) < 0) {
             state->recv_generation = saved_recv_generation;
             state->recv_counter = saved_recv_counter;
-            state->recv_key_timestamp = saved_recv_key_timestamp;
             memcpy(state->recv_key, saved_recv_key, sizeof(state->recv_key));
             OPENSSL_cleanse(saved_recv_key, sizeof(saved_recv_key));
             OPENSSL_cleanse(output, payload_len > 0 ? payload_len : 1);
@@ -805,7 +790,6 @@ ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
         uint64_t recv_counter = state->recv_counter;
         state->recv_generation = saved_recv_generation;
         state->recv_counter = saved_recv_counter;
-        state->recv_key_timestamp = saved_recv_key_timestamp;
         memcpy(state->recv_key, saved_recv_key, sizeof(state->recv_key));
         OPENSSL_cleanse(saved_recv_key, sizeof(saved_recv_key));
         OPENSSL_cleanse(output, payload_len > 0 ? payload_len : 1);
@@ -848,7 +832,6 @@ ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
         /* AEAD verification failed - restore recv state */
         state->recv_generation = saved_recv_generation;
         state->recv_counter = saved_recv_counter;
-        state->recv_key_timestamp = saved_recv_key_timestamp;
         memcpy(state->recv_key, saved_recv_key, sizeof(state->recv_key));
         OPENSSL_cleanse(saved_recv_key, sizeof(saved_recv_key));
         OPENSSL_cleanse(output, payload_len > 0 ? payload_len : 1);
@@ -902,8 +885,7 @@ ipc_crypto_send_msg(struct ipc_crypto_state *state, int sockfd,
         state->send_buf_cap = frame_len;
     }
 
-    if (seal_internal(state, payload, payload_len,
-                state->send_buf, frame_len) < 0) {
+    if (seal_internal(state, payload, payload_len, state->send_buf) < 0) {
         /* Wipe any partial ciphertext written before the failure so it
          * does not linger in the cached buffer until the next send. */
         secure_memzero(state->send_buf, frame_len);

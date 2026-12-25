@@ -54,7 +54,6 @@ struct ipc_crypto_state {
     uint32_t send_generation;
     uint32_t recv_generation;
     time_t send_key_timestamp;   /* Time when send_key was last derived */
-    time_t recv_key_timestamp;   /* Time when recv_key was last derived */
     enum ipc_crypto_role role;
     EVP_CIPHER_CTX *seal_ctx;    /* Cached context for seal operations */
     EVP_CIPHER_CTX *open_ctx;    /* Cached context for open operations */
