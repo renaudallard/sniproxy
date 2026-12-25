@@ -455,6 +455,21 @@ accept_listener_arg(struct Listener *listener, const char *arg) {
             err("Invalid listener argument %s", arg);
             return -1;
         }
+
+        /* [::ffff:192.0.2.1] only gets IPv4, but FreeBSD cannot answer
+         * datagrams there and OpenBSD does not bind it: take it as such */
+        struct sockaddr_storage addr, plain;
+        socklen_t len = address_sa_len(listener->address);
+        memcpy(&addr, address_sa(listener->address), len);
+        len = sockaddr_unmap_ipv4(&addr, len, &plain);
+        struct Address *address = new_address_sa(
+                (const struct sockaddr *)&plain, len);
+        if (address == NULL) {
+            err("Unable to allocate memory for the listener address");
+            return -1;
+        }
+        free(listener->address);
+        listener->address = address;
     } else if (listener->address == NULL && is_numeric(arg)) {
         listener->address = new_address("[::]");
 
