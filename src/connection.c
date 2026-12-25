@@ -4545,7 +4545,6 @@ splice_cb(struct ev_loop *loop, struct ev_io *w, int revents __attribute__((unus
         int drain_fd = is_client ?
                 con->server.watcher.fd : con->client.watcher.fd;
 
-        (void)splice_progressed(con);
         ev_io_stop(loop, w);
         if (shutdown(drain_fd, SHUT_WR) < 0 && !IS_PEER_GONE_SOCKERR(errno))
             warn("shutdown(%s): %s", is_client ? "server" : "client",
