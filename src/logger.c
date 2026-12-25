@@ -637,6 +637,32 @@ log_file_forbidden_mode(void) {
     return forbidden;
 }
 
+/* Take away the permissions a log file must not have, as its owner or as
+ * root */
+static void
+log_file_restrict(int fd, mode_t mode, const char *filepath) {
+    if ((mode & log_file_forbidden_mode()) != 0 &&
+            fchmod(fd, (mode & 07777) & ~log_file_forbidden_mode()) < 0)
+        warn("Failed to restrict permissions on log file %s: %s",
+                filepath, strerror(errno));
+}
+
+/* A stream that writes line by line to fd, which is closed on failure */
+static FILE *
+log_file_stream(int fd) {
+    FILE *file = fdopen(fd, "a");
+
+    if (file == NULL) {
+        int saved_errno = errno;
+        close(fd);
+        errno = saved_errno;
+        return NULL;
+    }
+    setvbuf(file, NULL, _IOLBF, 0);
+
+    return file;
+}
+
 /* Open a log file defensively and verify the fd still refers to the on-disk path.
  * This limits TOCTOU exposure between open() and validation by rejecting
  * mismatched inode/device pairs or non-regular files. */
@@ -664,15 +690,9 @@ open_log_file_checked(const char *filepath) {
         return NULL;
     }
 
-    FILE *file = fdopen(fd, "a");
-    if (file == NULL) {
-        saved_errno = errno != 0 ? errno : EINVAL;
-        close(fd);
-        errno = saved_errno;
+    FILE *file = log_file_stream(fd);
+    if (file == NULL)
         return NULL;
-    }
-
-    setvbuf(file, NULL, _IOLBF, 0);
 
     /* The pledge no longer lets the logger take it away */
     if (logger_parent_pledged && log_files_write_only &&
@@ -864,12 +884,8 @@ logger_restrict_files(void) {
             int fd = fileno(sink->fd);
             struct stat st;
 
-            if (fd >= 0 && fstat(fd, &st) == 0 &&
-                    (st.st_mode & log_file_forbidden_mode()) != 0 &&
-                    fchmod(fd, (st.st_mode & 07777) &
-                        ~log_file_forbidden_mode()) < 0)
-                warn("Failed to restrict permissions on log file %s: %s",
-                        sink->filepath, strerror(errno));
+            if (fd >= 0 && fstat(fd, &st) == 0)
+                log_file_restrict(fd, st.st_mode, sink->filepath);
         }
         sink = SLIST_NEXT(sink, entries);
     }
@@ -1331,20 +1347,12 @@ obtain_file_sink(const char *filepath) {
         }
 
         /* As root, not before logger_check_file_owners() accepted it */
-        if ((st.st_mode & log_file_forbidden_mode()) != 0 &&
-                !logger_parent_pledged &&
-                (geteuid() != 0 || sink->trusted)) {
-            if (fchmod(fd, (st.st_mode & 07777) &
-                        ~log_file_forbidden_mode()) != 0) {
-                warn("Failed to restrict permissions on log file %s: %s",
-                        filepath, strerror(errno));
-            }
-        }
+        if (!logger_parent_pledged && (geteuid() != 0 || sink->trusted))
+            log_file_restrict(fd, st.st_mode, filepath);
 
-        FILE *file = fdopen(fd, "a");
+        FILE *file = log_file_stream(fd);
         if (file == NULL) {
             int saved_errno = errno;
-            close(fd);
             free((char *)sink->filepath);
             free(sink);
             errno = saved_errno;
@@ -1352,7 +1360,6 @@ obtain_file_sink(const char *filepath) {
             return NULL;
         }
 
-        setvbuf(file, NULL, _IOLBF, 0);
         sink->fd = file;
         sink->fd_owned = 1;
 
@@ -2121,17 +2128,7 @@ logger_child_open_file(const char *filepath, int dirfd,
 
     logger_child_restrict_mode(fd, st.st_mode);
 
-    FILE *file = fdopen(fd, "a");
-    if (file == NULL) {
-        int saved_errno = errno;
-        close(fd);
-        errno = saved_errno;
-        return NULL;
-    }
-
-    setvbuf(file, NULL, _IOLBF, 0);
-
-    return file;
+    return log_file_stream(fd);
 }
 
 static void
@@ -2209,55 +2206,29 @@ logger_child_handle_message(int sockfd, struct logger_ipc_header *header,
             sink->id = header->sink_id;
             sink->type = (int)header->arg0;
             sink->dirfd = -1;
+            SLIST_INSERT_HEAD(&child_sink_head, sink, entries);
 
-            if (payload != NULL) {
-                sink->filepath = strdup(payload);
-                if (sink->filepath == NULL) {
-                    if (received_fd >= 0)
-                        close(received_fd);
-                    free(sink);
-                    break;
-                }
+            if (payload != NULL &&
+                    (sink->filepath = strdup(payload)) == NULL) {
+                if (received_fd >= 0)
+                    close(received_fd);
+                child_sink_free(&child_sink_head, sink);
+                break;
             }
 
             if (sink->type == LOG_SINK_FILE) {
 #if defined(__FreeBSD__) && defined(HAVE_CAPSICUM)
-                if (capsicum_available() && sink->filepath != NULL)
+                if (capsicum_available())
                     logger_child_sink_init_dirfd(sink);
 #endif
-                if (received_fd >= 0) {
-                    sink->file = fdopen(received_fd, "a");
-                    if (sink->file == NULL) {
-                        close(received_fd);
-                        free(sink->filepath);
-                        free(sink->file_basename);
-                        if (sink->dirfd >= 0)
-                            close(sink->dirfd);
-                        free(sink);
-                        break;
-                    }
-                    setvbuf(sink->file, NULL, _IOLBF, 0);
-                } else if (sink->filepath != NULL) {
+                if (received_fd >= 0)
+                    sink->file = log_file_stream(received_fd);
+                else if (sink->filepath != NULL)
                     sink->file = logger_child_open_file(sink->filepath,
                             sink->dirfd, sink->file_basename);
-                    if (sink->file == NULL) {
-                        /* The main process has said so */
-                        free(sink->file_basename);
-                        if (sink->dirfd >= 0)
-                            close(sink->dirfd);
-                        free(sink->filepath);
-                        free(sink);
-                        break;
-                    }
-                }
-                if (sink->file == NULL) {
-                    free(sink->file_basename);
-                    if (sink->dirfd >= 0)
-                        close(sink->dirfd);
-                    free(sink->filepath);
-                    free(sink);
-                    break;
-                }
+                /* The main process has said so */
+                if (sink->file == NULL)
+                    child_sink_free(&child_sink_head, sink);
             } else if (sink->type == LOG_SINK_SYSLOG) {
                 if (received_fd >= 0)
                     close(received_fd);
@@ -2266,12 +2237,8 @@ logger_child_handle_message(int sockfd, struct logger_ipc_header *header,
                 /* Unknown sink type */
                 if (received_fd >= 0)
                     close(received_fd);
-                free(sink->filepath);
-                free(sink);
-                break;
+                child_sink_free(&child_sink_head, sink);
             }
-
-            SLIST_INSERT_HEAD(&child_sink_head, sink, entries);
             break;
         case LOGGER_CMD_LOG:
             sink = child_sink_lookup(&child_sink_head, header->sink_id);
@@ -2304,17 +2271,10 @@ logger_child_handle_message(int sockfd, struct logger_ipc_header *header,
                     struct stat st;
                     if (fstat(received_fd, &st) == 0)
                         logger_child_restrict_mode(received_fd, st.st_mode);
-                    file = fdopen(received_fd, "a");
-                    if (file == NULL) {
-                        close(received_fd);
-                        break;
-                    }
-                    setvbuf(file, NULL, _IOLBF, 0);
+                    file = log_file_stream(received_fd);
                 } else if (sink->filepath != NULL) {
                     file = logger_child_open_file(sink->filepath,
                             sink->dirfd, sink->file_basename);
-                    if (file == NULL)
-                        break;
                 }
                 /* Only swap if reopen actually produced a new file -
                  * otherwise we would close the working sink and leave
