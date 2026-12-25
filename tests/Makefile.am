@@ -38,6 +38,7 @@ TESTS += functional_test \
          proxy_accept_test \
          proxy_header_test \
          rate_limit_test \
+         relay_test \
          reload_test \
          reuseport_test \
          slow_client_test \
@@ -58,7 +59,7 @@ LOG_COMPILER = $(SHELL) $(srcdir)/check_output.sh
 # Perl integration tests and their harness modules are not built, so
 # automake does not distribute them automatically.
 EXTRA_DIST = check_output.sh \
-             functional_test \
+                 functional_test \
              hostname_test \
              wildcard_test \
              wildcard_loop_test \
@@ -74,6 +75,7 @@ EXTRA_DIST = check_output.sh \
              proxy_accept_test \
              proxy_header_test \
              rate_limit_test \
+             relay_test \
              reload_test \
              reuseport_test \
              slow_client_test \

@@ -1,0 +1,116 @@
+#!/usr/bin/env perl
+
+use strict;
+use warnings;
+use File::Basename;
+use lib dirname (__FILE__);
+use TestUtils qw(:DEFAULT proxy);
+use IO::Socket::INET;
+use Socket qw(SHUT_WR SOL_SOCKET SO_LINGER);
+
+sub random_bytes($) {
+    my $length = shift;
+
+    return pack('N*', map { int(rand(4294967296)) } 1 .. $length / 4);
+}
+
+# Random, so that a byte lost, changed or moved shows
+my $upload = "POST / HTTP/1.0\r\nHost: localhost\r\n\r\n" . random_bytes(1 << 20);
+my $download = random_bytes(1 << 20);
+
+# All the peer sends until its end of data, and whether it ended with a
+# reset
+sub read_all($) {
+    my $socket = shift;
+    my $data = '';
+    my $length;
+
+    do {
+        $length = $socket->sysread($data, 65536, length $data);
+    } while ($length);
+
+    return ($data, !defined $length);
+}
+
+# Answers only after the client's end of data, and only if all it sent
+# arrived. Any other request gets the start of an answer, then a reset.
+sub backend($) {
+    my $port = shift;
+    my $server = IO::Socket::INET->new(LocalAddr => '127.0.0.1',
+                                       LocalPort => $port,
+                                       Listen => 5,
+                                       ReuseAddr => 1)
+        or die "listen: $!";
+
+    while (my $client = $server->accept()) {
+        my ($request) = read_all($client);
+
+        if ($request eq $upload) {
+            print $client $download;
+        } elsif ($request ne '') {
+            print $client "HTTP/1.1 500 Internal Server Error\r\n\r\n";
+            $client->flush();
+            $client->setsockopt(SOL_SOCKET, SO_LINGER, pack('ii', 1, 0));
+        }
+        $client->close();
+    }
+}
+
+# Send a request and the end of data, return the answer
+sub relay($$) {
+    my $port = shift;
+    my $request = shift;
+    my $socket = IO::Socket::INET->new(PeerAddr => '127.0.0.1',
+                                       PeerPort => $port)
+        or die "couldn't connect $!";
+
+    local $SIG{ALRM} = sub { die "timed out waiting for the answer\n" };
+    alarm(20);
+    print $socket $request;
+    $socket->flush();
+    $socket->shutdown(SHUT_WR);
+    my @answer = read_all($socket);
+    alarm(0);
+
+    return @answer;
+}
+
+sub worker($) {
+    my $port = shift;
+
+    my ($answer, $reset) = relay($port, $upload);
+    die "1 MiB each way: got " . length($answer) . " bytes, " .
+            ($reset ? "a reset" : "not those sent") . "\n"
+        if $reset || $answer ne $download;
+
+    (undef, $reset) = relay($port, "GET / HTTP/1.0\r\nHost: localhost\r\n\r\n");
+    die "the backend's reset reached the client as a normal end\n"
+        unless $reset;
+
+    exit 0;
+}
+
+sub main {
+    my $proxy_port = $ENV{SNI_PROXY_PORT} || find_free_port();
+    my $httpd_port = $ENV{TEST_HTTPD_PORT} || find_free_port();
+
+    my $config = make_config($proxy_port, $httpd_port);
+    my $proxy_pid = start_child('server', \&proxy, $config, @ARGV);
+    my $backend_pid = start_child('server', \&backend, $httpd_port);
+
+    wait_for_port(port => $httpd_port);
+    wait_for_port(port => $proxy_port);
+
+    start_child('worker', \&worker, $proxy_port);
+    wait_for_type('worker');
+
+    kill 15, $proxy_pid;
+    kill 15, $backend_pid;
+    sleep 1;
+
+    unlink($config);
+
+    reap_children();
+}
+
+main();
