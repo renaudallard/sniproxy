@@ -1005,8 +1005,11 @@ address family.
   only lets sockets share a port when the same user created them, so
   sniproxy creates its listeners as the user it runs as, even when
   started as root: instances sharing a port must run as the same user.
+  An instance that starts or stops breaks DTLS sessions of the others,
+  whose clients have to handshake again.
 - **Hot reload**: SIGHUP updates routing tables in place; connections
-  that are already routed keep their backend.
+  that are already routed keep their backend. Only the DTLS sessions of a
+  listener that is removed, or whose address is changed, end.
 
 ## Troubleshooting
 

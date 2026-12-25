@@ -148,7 +148,8 @@ reload: one accepted before it and still sending its request is
 not checked against the new acl\&. A DTLS session opened before it keeps the
 .B source client
 setting it began with too, but is not accepted once the new acl refuses its
-client while it is still held\&. Changes to user, group and pidfile,
+client while it is still held, and it ends with its listener when the reload
+removes that one or changes its address\&. Changes to user, group and pidfile,
 and to tcp_fastopen, reuseport and ipv6_v6only for listeners that already
 exist, only take effect on restart; the reload logs a warning for each
 one it ignores\&. When
