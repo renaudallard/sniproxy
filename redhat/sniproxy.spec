@@ -10,6 +10,12 @@ Source0: %{name}-%{version}.tar.gz
 BuildRoot: %{_tmppath}/%{name}-%{version}-%{release}-root-%(%{__id_u} -n)
 
 BuildRequires: gcc, make, autoconf, automake, curl, libev-devel, pcre2-devel, gettext-devel, c-ares-devel, openssl-devel, libbsd-devel, libseccomp-devel, pkgconfig, systemd-rpm-macros
+# A minimal SUSE system has no daemon user; elsewhere it always exists, and
+# no package provides these names
+%if 0%{?suse_version}
+Requires(pre): user(daemon)
+Requires(pre): group(daemon)
+%endif
 
 %description
 Proxies incoming TLS, DTLS, HTTP, XMPP and Minecraft connections based on the
