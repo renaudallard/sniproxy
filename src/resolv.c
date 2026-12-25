@@ -3619,6 +3619,8 @@ resolver_child_dot_socket_attach(ares_socket_t fd, struct ResolverDotServer *ser
     if (SSL_set_min_proto_version(sock->ssl, min_version) != 1)
         goto error;
 
+    /* c-ares sends a query again from its own buffer, copied each time */
+    SSL_set_mode(sock->ssl, SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
     SSL_set_connect_state(sock->ssl);
     if (SSL_set_fd(sock->ssl, fd) != 1)
         goto error;
