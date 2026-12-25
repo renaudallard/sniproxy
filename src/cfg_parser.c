@@ -37,7 +37,7 @@
 
 static int parse_config_depth(void *, FILE *, const struct Keyword *, const char *, int);
 static const struct Keyword *find_keyword(const struct Keyword *, const char *);
-static void cleanup_keyword_context(const struct Keyword *, void *, void *);
+static void cleanup_keyword_context(const struct Keyword *, void *);
 static int finish_keyword(void *, const struct Keyword *, void *, int);
 
 /*
@@ -47,9 +47,8 @@ static int finish_keyword(void *, const struct Keyword *, void *, int);
  */
 static inline int
 keyword_missing_argument(const struct Keyword *keyword, int args) {
-    return keyword != NULL && keyword->keyword != NULL &&
-            keyword->parse_arg != NULL && keyword->block_grammar == NULL &&
-            args == 0;
+    return keyword != NULL && keyword->parse_arg != NULL &&
+            keyword->block_grammar == NULL && args == 0;
 }
 
 
@@ -67,8 +66,6 @@ parse_config_depth(void *context, FILE *cfg, const struct Keyword *grammar,
     void *sub_context = NULL;
     int keyword_args = 0;
     int result;
-    const char *active_context = (context_name && *context_name) ?
-            context_name : "global";
 
     if (depth > MAX_PARSE_DEPTH) {
         err("Configuration nesting too deep");
@@ -85,7 +82,7 @@ parse_config_depth(void *context, FILE *cfg, const struct Keyword *grammar,
                 else
                     err("Unterminated quote or escape at the end of the "
                             "configuration, or a NUL byte in it");
-                cleanup_keyword_context(keyword, context, sub_context);
+                cleanup_keyword_context(keyword, sub_context);
                 return -1;
             case TOKEN_WORD:
                 if (keyword && sub_context && keyword->parse_arg) {
@@ -95,7 +92,7 @@ parse_config_depth(void *context, FILE *cfg, const struct Keyword *grammar,
                     result = keyword->parse_arg(sub_context, buffer);
                     if (result <= 0) {
                         /* Free sub_context if it was newly created and parse_arg failed */
-                        cleanup_keyword_context(keyword, context, sub_context);
+                        cleanup_keyword_context(keyword, sub_context);
                         return result;
                     }
                     keyword_args++;
@@ -108,7 +105,7 @@ parse_config_depth(void *context, FILE *cfg, const struct Keyword *grammar,
                             /* previous keyword never finalized */
                             warn("%s without a block before %s is ignored",
                                     keyword->keyword, buffer);
-                            cleanup_keyword_context(keyword, context, sub_context);
+                            cleanup_keyword_context(keyword, sub_context);
                             keyword = NULL;
                             sub_context = NULL;
                         }
@@ -125,12 +122,12 @@ parse_config_depth(void *context, FILE *cfg, const struct Keyword *grammar,
                             sub_context = context;
                         }
 
-                        /* Special case for wildcard grammars i.e. tables */
+                        /* Special case for wildcard grammars i.e. tables and ACLs */
                         if (keyword->keyword == NULL && keyword->parse_arg) {
                             result = keyword->parse_arg(sub_context, buffer);
                             if (result <= 0) {
                                 /* Free sub_context if it was newly created and parse_arg failed */
-                                cleanup_keyword_context(keyword, context, sub_context);
+                                cleanup_keyword_context(keyword, sub_context);
                                 return result;
                             }
                             keyword_args++;
@@ -140,26 +137,23 @@ parse_config_depth(void *context, FILE *cfg, const struct Keyword *grammar,
                     }
 
                     err("Unknown keyword %s in %s context",
-                            buffer, active_context);
-                    cleanup_keyword_context(keyword, context, sub_context);
+                            buffer, context_name);
+                    cleanup_keyword_context(keyword, sub_context);
                     return -1;
                 }
                 break;
             case TOKEN_OBRACE:
                 if (keyword && sub_context && keyword->block_grammar) {
-                    const char *child_context =
-                            (keyword->keyword && *keyword->keyword) ?
-                            keyword->keyword : active_context;
                     result = parse_config_depth(sub_context, cfg,
                                           keyword->block_grammar,
-                                          child_context,
+                                          keyword->keyword,
                                           depth + 1);
                     if (result > 0 && keyword->finalize)
                         result = keyword->finalize(context, sub_context);
 
                     if (result <= 0) {
                         /* Free sub_context if it was newly created and not finalized */
-                        cleanup_keyword_context(keyword, context, sub_context);
+                        cleanup_keyword_context(keyword, sub_context);
                         return result;
                     }
 
@@ -167,8 +161,8 @@ parse_config_depth(void *context, FILE *cfg, const struct Keyword *grammar,
                     sub_context = NULL;
                 } else {
                     err("Block without a directive before it in %s context",
-                            active_context);
-                    cleanup_keyword_context(keyword, context, sub_context);
+                            context_name);
+                    cleanup_keyword_context(keyword, sub_context);
                     return -1;
                 }
                 break;
@@ -185,14 +179,14 @@ parse_config_depth(void *context, FILE *cfg, const struct Keyword *grammar,
             case TOKEN_CBRACE:
                 if (depth == 0) {
                     err("unexpected closing brace at top level");
-                    cleanup_keyword_context(keyword, context, sub_context);
+                    cleanup_keyword_context(keyword, sub_context);
                     return -1;
                 }
                 return finish_keyword(context, keyword, sub_context,
                         keyword_args);
             case TOKEN_END:
                 if (depth > 0) {
-                    cleanup_keyword_context(keyword, context, sub_context);
+                    cleanup_keyword_context(keyword, sub_context);
                     err("unexpected end of configuration (missing closing brace)");
                     return -1;
                 }
@@ -215,14 +209,14 @@ finish_keyword(void *context, const struct Keyword *keyword,
         void *sub_context, int keyword_args) {
     if (keyword_missing_argument(keyword, keyword_args)) {
         err("%s requires an argument", keyword->keyword);
-        cleanup_keyword_context(keyword, context, sub_context);
+        cleanup_keyword_context(keyword, sub_context);
         return -1;
     }
 
     if (keyword && sub_context && keyword->finalize) {
         int result = keyword->finalize(context, sub_context);
         if (result <= 0) {
-            cleanup_keyword_context(keyword, context, sub_context);
+            cleanup_keyword_context(keyword, sub_context);
             return result;
         }
     }
@@ -232,23 +226,20 @@ finish_keyword(void *context, const struct Keyword *keyword,
 
 static const struct Keyword *
 find_keyword(const struct Keyword *grammar, const char *word) {
-    if (word == NULL)
-        return NULL;
-
     for (; grammar->keyword; grammar++)
         if (strcmp(grammar->keyword, word) == 0)
             return grammar;
 
-    /* Special case for wildcard grammars i.e. tables */
-    if (grammar->keyword == NULL && grammar->create)
+    /* Special case for wildcard grammars i.e. tables and ACLs */
+    if (grammar->create)
         return grammar;
 
     return NULL;
 }
 
 static void
-cleanup_keyword_context(const struct Keyword *keyword, void *context, void *sub_context) {
-    if (keyword && keyword->create && sub_context && sub_context != context) {
+cleanup_keyword_context(const struct Keyword *keyword, void *sub_context) {
+    if (keyword && keyword->create && sub_context) {
         if (keyword->cleanup)
             keyword->cleanup(sub_context);
         else
