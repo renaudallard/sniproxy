@@ -1284,12 +1284,19 @@ reactivate_watchers_with_state(struct Connection *con, struct ev_loop *loop,
 }
 
 /* No buffer grows once the connections use more memory than the pressure
- * limit, above which idle buffers are shrunk, so that clients cannot make
+ * limit on top of their smallest buffers, so that clients cannot make
  * every connection hold its full limit: the server buffer while they stop
- * reading, the client buffer while they send a request slowly. */
+ * reading, the client buffer while they send a request slowly. What every
+ * connection needs does not count, or about 1600 of them would do. */
 static int
 buffer_memory_allows_growth(void) {
-    return connection_memory_in_use <= CONNECTION_MEMORY_PRESSURE_LIMIT;
+    size_t needed = connection_active_count * (sizeof(struct Connection) +
+            2 * sizeof(struct Buffer) + CLIENT_BUFFER_MIN_SIZE +
+            SERVER_BUFFER_MIN_SIZE);
+
+    return connection_memory_in_use <= needed ||
+            connection_memory_in_use - needed <=
+            CONNECTION_MEMORY_PRESSURE_LIMIT;
 }
 
 /* Above the pressure limit a client buffer still grows to this size for a
@@ -3361,7 +3368,7 @@ parse_client_request(struct Connection *con, struct ev_loop *loop) {
             if (!client_buffer_may_grow(con->client.buffer))
                 warn("Request from %s exceeded %zu byte buffer size, "
                         "which cannot grow further while connections use "
-                        "more than %u MiB",
+                        "more than %u MiB beyond their smallest buffers",
                         display_sockaddr(&con->client.addr,
                             con->client.addr_len,
                             client, sizeof(client)),
