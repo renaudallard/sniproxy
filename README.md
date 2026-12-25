@@ -955,12 +955,12 @@ as `relaxed`, with a warning when the configuration is read.
 
 For production, run a local validating resolver (Unbound, dnsmasq) and
 point sniproxy at it. That is what provides DNSSEC protection, and it
-also reduces spoofing exposure and upstream query volume. Over plain
-UDP to a remote nameserver, forged replies could not only poison
-lookups but also make them fail: recent c-ares versions drop their
-socket, and count a try against every query on it, when a malformed
-datagram comes from the nameserver's address and port, whatever its
-query ID.
+also reduces spoofing exposure and upstream query volume. With c-ares
+1.20 or later each query sent over UDP has a socket, and so a source
+port, of its own, which a forged reply has to guess as well as the
+query ID; older versions reuse one socket for all of them. A lookup
+then takes up to two descriptors of the resolver process, one for each
+address family.
 
 ## Performance
 

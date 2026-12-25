@@ -2037,6 +2037,14 @@ resolver_child_setup_dns(struct ev_loop *loop, char **nameservers,
                 "answers are not cached");
 #endif
 
+    /* When c-ares gets a UDP answer it cannot parse, it closes the socket
+     * and counts a try against every query on it. One query to a socket,
+     * or a client with a broken zone would fail everybody's lookups. */
+#ifdef ARES_OPT_UDP_MAX_QUERIES
+    options.udp_max_queries = 1;
+    optmask |= ARES_OPT_UDP_MAX_QUERIES;
+#endif
+
     if (search_domains != NULL && search_domains[0] != NULL) {
         int ndomains = 0;
         while (search_domains[ndomains] != NULL)
