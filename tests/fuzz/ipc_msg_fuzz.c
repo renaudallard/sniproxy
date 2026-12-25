@@ -17,14 +17,6 @@ ensure_crypto_init(void) {
     return 1;
 }
 
-static void
-drain_socket(int fd) {
-    /* Ensure socket fully drained to avoid blocking future fuzz iterations */
-    uint8_t buf[128];
-    while (read(fd, buf, sizeof(buf)) > 0)
-        ;
-}
-
 int
 LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (data == NULL || size == 0)
@@ -56,47 +48,40 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     }
 
     const size_t max_payload = 4096;
-    size_t send_len = size;
-    if (send_len > max_payload)
-        send_len = max_payload;
-
     uint8_t *plaintext = NULL;
     size_t plaintext_len = 0;
     int received_fd = -1;
 
-    if (ipc_crypto_send_msg(&sender, sv[0], data, send_len, -1) == 0) {
-        if (ipc_crypto_recv_msg(&receiver, sv[1], max_payload, &plaintext,
-                    &plaintext_len, &received_fd) == 0) {
-            if (plaintext != NULL && plaintext_len > 0)
-                memset(plaintext, 0, plaintext_len);
-        }
-        if (received_fd >= 0)
-            close(received_fd);
-        free(plaintext);
-        plaintext = NULL;
-        plaintext_len = 0;
-    } else {
-        drain_socket(sv[1]);
+    /* The first byte tells what follows: a message for the sender, or a
+     * frame as a hostile peer could write it, broken in any way */
+    int raw = data[0] & 1;
+    data++;
+    size--;
+
+    if (raw) {
+        uint32_t net_len = htonl((uint32_t)size);
+
+        if (write(sv[0], &net_len, sizeof(net_len)) !=
+                (ssize_t)sizeof(net_len) ||
+                write(sv[0], data, size) != (ssize_t)size)
+            abort();
+        /* The peer is gone after it, so that a short frame ends */
+        shutdown(sv[0], SHUT_WR);
+    } else if (ipc_crypto_send_msg(&sender, sv[0], data,
+                size < max_payload ? size : max_payload, -1) < 0) {
+        goto out;
     }
 
-    size_t remaining = size - send_len;
-    if (remaining > 0) {
-        const uint8_t *frame = data + send_len;
-        uint32_t net_len = htonl((uint32_t)remaining);
-        (void)write(sv[0], &net_len, sizeof(net_len));
-        if (remaining > 0)
-            (void)write(sv[0], frame, remaining);
+    int received = ipc_crypto_recv_msg(&receiver, sv[1], max_payload,
+            &plaintext, &plaintext_len, &received_fd);
+    /* Without the key nobody makes a frame that opens */
+    if (raw && received > 0)
+        abort();
+    if (received_fd >= 0)
+        close(received_fd);
+    free(plaintext);
 
-        received_fd = -1;
-        plaintext = NULL;
-        plaintext_len = 0;
-        ipc_crypto_recv_msg(&receiver, sv[1], max_payload, &plaintext,
-                &plaintext_len, &received_fd);
-        if (received_fd >= 0)
-            close(received_fd);
-        free(plaintext);
-    }
-
+out:
     close(sv[0]);
     close(sv[1]);
     ipc_crypto_state_clear(&sender);
