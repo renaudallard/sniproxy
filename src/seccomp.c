@@ -36,8 +36,6 @@
 #include <seccomp.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -375,7 +373,7 @@ allow_setsockopt(scmp_filter_ctx ctx, const int *options, size_t option_count,
         const int *refused, size_t refused_count) {
     static const int levels[] = { IPPROTO_IP, IPPROTO_IPV6, IPPROTO_TCP };
     int nr = seccomp_syscall_resolve_name("setsockopt");
-    int rc = 0;
+    int rc;
 
     /* Where libc sets options through socketcall(2), as on i386 and s390x,
      * the arguments are behind a pointer the filter cannot follow: the
@@ -491,8 +489,6 @@ allow_self_calls(scmp_filter_ctx ctx) {
     return 0;
 }
 
-/* open() and openat() for reading only. openat2() takes its flags in a
- * structure the filter cannot read, and no libc uses it for open(). */
 /*
  * fchmod(), which the main process and the logger use to take group and
  * world write permission from a log file, and the owner's read permission
@@ -521,6 +517,8 @@ allow_fchmod(scmp_filter_ctx ctx) {
     return rc;
 }
 
+/* open() and openat() for reading only. openat2() takes its flags in a
+ * structure the filter cannot read, and no libc uses it for open(). */
 static int
 allow_open_read(scmp_filter_ctx ctx) {
     const uint64_t mask = O_ACCMODE | O_CREAT | O_TRUNC;
@@ -703,9 +701,6 @@ static int
 add_rules(scmp_filter_ctx ctx, enum seccomp_process_type type) {
     int rc;
 
-    if ((rc = seccomp_attr_set(ctx, SCMP_FLTATR_CTL_NNP, 1)) < 0)
-        return rc;
-
     /* Apply filter to the whole thread group, not just the caller */
     if ((rc = seccomp_attr_set(ctx, SCMP_FLTATR_CTL_TSYNC, 1)) < 0)
         return rc;
@@ -801,8 +796,9 @@ add_rules(scmp_filter_ctx ctx, enum seccomp_process_type type) {
     return 0;
 }
 
-static int
-install_filter(enum seccomp_process_type type) {
+/* For the caller to use once seccomp_available() */
+int
+seccomp_install_filter(enum seccomp_process_type type) {
     scmp_filter_ctx ctx = seccomp_init(SCMP_ACT_KILL_PROCESS);
     int rc;
     int saved_errno;
@@ -830,16 +826,6 @@ install_filter(enum seccomp_process_type type) {
 void
 seccomp_set_write_only_files(int write_only) {
     write_only_files = write_only;
-}
-
-int
-seccomp_install_filter(enum seccomp_process_type type) {
-    if (!seccomp_available()) {
-        errno = ENOSYS;
-        return -1;
-    }
-
-    return install_filter(type);
 }
 
 #else /* !(__linux__ && HAVE_SECCOMP) */
