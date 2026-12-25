@@ -111,11 +111,11 @@ fuzzing, and active maintenance.
   handshake is parsed, user buffers shrink to 4 KiB and the idle timer
   checks the kernel byte counters, so one silent direction does not end
   a live connection.
-- **Bounded memory**: per-connection buffer caps, a global soft limit
-  that aggressively trims idle buffers, and a 4096-entry shrink queue stop
-  slow clients from pinning unbounded RAM. An HTTP/1 request is only
-  parsed again once a new line arrives, so a client trickling a large
-  request does not make every byte cost a pass over all of it.
+- **Bounded memory**: per-connection buffer caps and a global soft limit
+  that aggressively trims idle buffers stop slow clients from pinning
+  unbounded RAM. An HTTP/1 request is only parsed again once a new line
+  arrives, so a client trickling a large request does not make every byte
+  cost a pass over all of it.
 - **Continuous fuzzing**: dedicated harnesses for TLS, DTLS, HTTP/1,
   HTTP/2, XMPP, Minecraft, hostname, address, config, config tokenizer,
   table lookup, listener ACL, IPC crypto, IPC messages, IPC state and
@@ -1005,7 +1005,7 @@ address family.
   Once buffers take 64 MiB more than the smallest ones all connections
   need, about 40 KiB each, server buffers stop growing and client buffers
   grow to 64 KiB at most, so a larger request goes to the fallback or is
-  refused until the pressure is gone; the shrink candidate queue is itself bounded (4096 entries).
+  refused until the pressure is gone.
 - **TCP_NODELAY** on both sides to avoid Nagle coalescing delays.
 - **SO_SPLICE zero-copy on OpenBSD**: once the handshake is parsed the
   kernel splices client and server sockets directly; user-space buffers

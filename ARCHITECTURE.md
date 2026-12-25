@@ -276,9 +276,6 @@ Dynamic ring buffers for efficient data transfer with minimal copying.
   outgoing PROXY header when the request filled it. A full server buffer at its limit stops reads from the
   backend, and a request that outgrows the client buffer is handled as
   unparsable.
-- **Bounded shrink queues (0.9.6)**: Shrink candidate lists stay capped at 4096
-  entries and force-shrink the oldest 10% once full, preventing internal
-  bookkeeping from consuming unbounded RAM.
 
 ### Protocol
 
@@ -538,8 +535,6 @@ Once CONNECTED, the connection enters steady-state proxying:
   - Buffer max_size prevents unbounded growth
   - HTTP/2 dynamic table size caps (per-connection and global)
   - DNS query concurrency limits
-  - Shrink candidate queues capped at 4096 entries with forced trimming when
-    full (0.9.6)
   - A full buffer at its limit stops reads from that side rather than
     growing further (0.9.6)
 

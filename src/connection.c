@@ -122,10 +122,6 @@ static ev_tstamp buffer_pressure_last_run;
 static size_t client_buffer_max_size = CLIENT_BUFFER_MAX_SIZE;
 static size_t server_buffer_max_size = SERVER_BUFFER_MAX_SIZE;
 
-/* Limit shrink candidate queue to prevent unbounded memory growth */
-#define SHRINK_CANDIDATES_MAX_SIZE 4096
-static size_t shrink_candidates_count = 0;
-
 static inline int client_socket_open(const struct Connection *);
 static inline int server_socket_open(const struct Connection *);
 
@@ -2530,52 +2526,17 @@ static void
 shrink_candidate_insert(struct Connection *con) {
     struct Connection *iter;
 
-    /* Enforce maximum queue size to prevent unbounded memory growth
-     * Apply backpressure: when queue is full, force-shrink oldest entries */
-    if (shrink_candidates_count >= SHRINK_CANDIDATES_MAX_SIZE) {
-        static ev_tstamp last_warning = 0.0;
-        ev_tstamp now = ev_time();
-
-        /* Once per minute. A clock set back would silence the message for
-         * as long, so it counts as a minute gone by. */
-        if (now < last_warning || now - last_warning > 60.0) {
-            debug("More than %zu connections with idle buffers, trimming "
-                    "the oldest early", (size_t)SHRINK_CANDIDATES_MAX_SIZE);
-            last_warning = now;
-        }
-
-        /* Force-shrink the oldest 10% of entries to make room
-         * This provides backpressure while maintaining queue functionality */
-        size_t to_shrink = SHRINK_CANDIDATES_MAX_SIZE / 10;
-        if (to_shrink < 1)
-            to_shrink = 1;
-
-        struct Connection *oldest;
-        for (size_t i = 0; i < to_shrink && (oldest = TAILQ_FIRST(&shrink_candidates)) != NULL; i++) {
-            TAILQ_REMOVE(&shrink_candidates, oldest, shrink_entries);
-            oldest->shrink_candidate = 0;
-            if (shrink_candidates_count > 0)
-                shrink_candidates_count--;
-
-            /* Force shrink the buffers immediately */
-            buffer_maybe_shrink_idle(oldest->server.buffer, now, 0.0);
-            buffer_maybe_shrink_idle(oldest->client.buffer, now, 0.0);
-        }
-    }
-
     /* A connection comes back with a deadline one idle period away, later
      * than nearly all the others, so its place is looked for from the end */
     TAILQ_FOREACH_REVERSE(iter, &shrink_candidates, BufferIdleQueue,
             shrink_entries) {
         if (iter->shrink_deadline <= con->shrink_deadline) {
             TAILQ_INSERT_AFTER(&shrink_candidates, iter, con, shrink_entries);
-            shrink_candidates_count++;
             return;
         }
     }
 
     TAILQ_INSERT_HEAD(&shrink_candidates, con, shrink_entries);
-    shrink_candidates_count++;
 }
 
 static void
@@ -2585,8 +2546,6 @@ shrink_candidate_remove(struct Connection *con) {
 
     TAILQ_REMOVE(&shrink_candidates, con, shrink_entries);
     con->shrink_candidate = 0;
-    if (shrink_candidates_count > 0)
-        shrink_candidates_count--;
 }
 
 static void
@@ -2625,14 +2584,8 @@ shrink_candidate_update(struct Connection *con, struct ev_loop *loop, ev_tstamp 
         deadline = now + BUFFER_SHRINK_IDLE_SECONDS;
     con->shrink_deadline = deadline;
 
-    if (con->shrink_candidate) {
-        TAILQ_REMOVE(&shrink_candidates, con, shrink_entries);
-        if (shrink_candidates_count > 0)
-            shrink_candidates_count--;
-    } else {
-        con->shrink_candidate = 1;
-    }
-
+    shrink_candidate_remove(con);
+    con->shrink_candidate = 1;
     shrink_candidate_insert(con);
 }
 
@@ -2654,10 +2607,7 @@ shrink_idle_buffers(ev_tstamp now, int force) {
         if (!force && con->shrink_deadline > now)
             break;
 
-        TAILQ_REMOVE(&shrink_candidates, con, shrink_entries);
-        con->shrink_candidate = 0;
-        if (shrink_candidates_count > 0)
-            shrink_candidates_count--;
+        shrink_candidate_remove(con);
 
         if (force) {
             /* Force-shrink ignoring idle time.  Do NOT re-insert via
