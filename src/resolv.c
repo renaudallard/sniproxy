@@ -31,13 +31,11 @@
 #include <fcntl.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
-#include <netdb.h>
 #include <arpa/inet.h>
 #include <stdint.h>
 #include <limits.h>
 #include <sys/wait.h>
 #include <ev.h>
-#include <ctype.h>
 #include <time.h>
 #include <sys/time.h>
 #include <strings.h>
@@ -47,7 +45,6 @@
 #include <sys/uio.h>
 #include <sys/queue.h>
 #include <ares.h>
-#include <ares_dns.h>
 #ifdef HAVE_BSD_STDLIB_H
 #include <bsd/stdlib.h>
 #endif
