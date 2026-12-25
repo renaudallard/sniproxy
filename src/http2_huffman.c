@@ -87,15 +87,15 @@ build_huffman_tree(void) {
 int
 hpack_decode_huffman(const unsigned char *data, size_t len, char **out, size_t *out_len) {
     if (!build_huffman_tree())
-        return -1;
+        return -5;
 
     if (len > (SIZE_MAX - 1) / 2)
-        return -1;
+        return -5;
 
     size_t capacity = len * 2 + 1;
     char *buf = malloc(capacity);
     if (buf == NULL)
-        return -1;
+        return -4;
 
     size_t pos = 0;
     int16_t node = 0;
@@ -114,20 +114,20 @@ hpack_decode_huffman(const unsigned char *data, size_t len, char **out, size_t *
             int16_t next = huffman_tree[node].child[bit];
             if (next == 0) {
                 secure_free(buf, pos);
-                return -1;
+                return -5;
             }
             node = next;
             if (huffman_tree[node].value != -1) {
                 /* RFC 7541 Section 5.2: EOS in encoded data is an error */
                 if (huffman_tree[node].value == 256) {
                     secure_free(buf, pos);
-                    return -1;
+                    return -5;
                 }
                 /* Never true: no code is shorter than 5 bits, so len
                  * bytes decode to at most 1.6 times as many */
                 if (pos + 1 >= capacity) {
                     secure_free(buf, pos);
-                    return -1;
+                    return -5;
                 }
                 buf[pos++] = (char)huffman_tree[node].value;
                 node = 0;
@@ -140,13 +140,13 @@ hpack_decode_huffman(const unsigned char *data, size_t len, char **out, size_t *
      * consist of the most significant bits of the EOS code (all 1s) */
     if (padding_bits > 7) {
         secure_free(buf, pos);
-        return -1;
+        return -5;
     }
     if (padding_bits > 0) {
         uint32_t mask = (1u << padding_bits) - 1u;
         if ((bit_buffer & mask) != mask) {
             secure_free(buf, pos);
-            return -1;
+            return -5;
         }
     }
 

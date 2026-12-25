@@ -30,7 +30,6 @@
 #include <strings.h> /* strncasecmp() */
 #include <ctype.h> /* isblank(), isdigit() */
 #include "http.h"
-#include "tls.h"
 #include "protocol.h"
 #include "hostname_sanitize.h"
 #include "http2.h"
@@ -99,11 +98,9 @@ parse_http_header(const char* data, size_t data_len, char **hostname) {
 
     if (data_len > 0) {
         size_t cmp_len = data_len < preface_len ? data_len : preface_len;
-        if (cmp_len > 0 && memcmp(data, http2_preface, cmp_len) == 0) {
-            int h2_result = parse_http2_header((const unsigned char *)data, data_len, hostname);
-            if (data_len >= preface_len || h2_result != -4)
-                return h2_result;
-        }
+        if (memcmp(data, http2_preface, cmp_len) == 0)
+            return parse_http2_header((const unsigned char *)data, data_len,
+                    hostname);
     }
 
     /* Servers skip the empty lines a client may send ahead of the request
@@ -243,7 +240,7 @@ http_host_name(char *buffer, size_t hostname_len) {
     }
 
     if (!sanitize_hostname(buffer, &hostname_len, SERVER_NAME_LEN - 1))
-        return TLS_ERR_INVALID_CLIENT_HELLO;
+        return -5;
 
     if (hostname_len > 0 && buffer[0] != '[' && strchr(buffer, ':') != NULL)
         return -5;
@@ -342,7 +339,7 @@ get_header(const char *header, size_t header_len, const char *data, size_t data_
         /* Limit number of headers to prevent CPU exhaustion attacks */
         if (header_count >= http_max_headers) {
             free(found_value);
-            return TLS_ERR_INVALID_CLIENT_HELLO;
+            return -5;
         }
         header_count++;
 
@@ -362,13 +359,13 @@ get_header(const char *header, size_t header_len, const char *data, size_t data_
 
             if (value_len == 0 || value_len >= SERVER_NAME_LEN) {
                 free(found_value);
-                return TLS_ERR_INVALID_CLIENT_HELLO;
+                return -5;
             }
 
             if (found) {
                 /* Multiple host headers are not permitted */
                 free(found_value);
-                return TLS_ERR_INVALID_CLIENT_HELLO;
+                return -5;
             }
 
             found_value = malloc(value_len + 1);

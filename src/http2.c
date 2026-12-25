@@ -354,7 +354,7 @@ parse_http2_header(const unsigned char *data, size_t data_len, char **hostname) 
 
     size_t cmp_len = data_len < preface_len ? data_len : preface_len;
     if (memcmp(data, preface, cmp_len) != 0)
-        return -4;
+        return -5;
 
     if (data_len < preface_len)
         return -1;
@@ -379,7 +379,7 @@ parse_frames(const unsigned char *data, size_t data_len, char **hostname) {
             break;
 
         if (++frame_count > http2_max_frames_per_connection) {
-            result = -4;
+            result = -5;
             goto done;
         }
 
@@ -395,7 +395,7 @@ parse_frames(const unsigned char *data, size_t data_len, char **hostname) {
         pos += 9;
 
         if (length > http2_max_frame_size) {
-            result = -4;
+            result = -5;
             goto done;
         }
 
@@ -413,19 +413,19 @@ parse_frames(const unsigned char *data, size_t data_len, char **hostname) {
 
                 if (flags & 0x08) {
                     if (length == 0) {
-                        result = -4;
+                        result = -5;
                         goto done;
                     }
                     pad_length = payload[idx++];
                     if (pad_length > length - idx) {
-                        result = -4;
+                        result = -5;
                         goto done;
                     }
                 }
 
                 if (flags & 0x20) {
                     if (length - idx < 5) {
-                        result = -4;
+                        result = -5;
                         goto done;
                     }
                     idx += 5;
@@ -436,13 +436,13 @@ parse_frames(const unsigned char *data, size_t data_len, char **hostname) {
 
                 size_t fragment_len = length - idx;
                 if (pad_length > fragment_len) {
-                    result = -4;
+                    result = -5;
                     goto done;
                 }
                 fragment_len -= pad_length;
 
                 if (block.stream_id != 0 && block.stream_id != stream_id) {
-                    result = -4;
+                    result = -5;
                     goto done;
                 }
                 block.stream_id = stream_id;
@@ -464,11 +464,11 @@ parse_frames(const unsigned char *data, size_t data_len, char **hostname) {
             }
             case 0x9: { /* CONTINUATION */
                 if (block.stream_id == 0 || block.stream_id != stream_id) {
-                    result = -4;
+                    result = -5;
                     goto done;
                 }
                 if (++block.continuation_count > http2_max_continuation_frames) {
-                    result = -4;
+                    result = -5;
                     goto done;
                 }
                 if (length > 0) {
@@ -488,7 +488,7 @@ parse_frames(const unsigned char *data, size_t data_len, char **hostname) {
             case 0x4: /* SETTINGS */
                 if (!(flags & 0x1)) {
                     if (length % 6 != 0) {
-                        result = -4;
+                        result = -5;
                         goto done;
                     }
                     /* SETTINGS_HEADER_TABLE_SIZE in the client's
@@ -567,7 +567,7 @@ decode_header_block(struct hpack_decoder *decoder,
     size_t header_count = 0;
     size_t table_size_updates = 0;
     /* What a field cut short returns */
-    const int cut_short = partial ? 0 : -4;
+    const int cut_short = partial ? 0 : -5;
     int rc;
 
     while (pos < len) {
@@ -578,7 +578,7 @@ decode_header_block(struct hpack_decoder *decoder,
          * at the start of a header block */
         if ((byte & 0xE0) != 0x20) {
             if (++header_count > http2_max_headers)
-                return -4;
+                return -5;
         }
 
         if (byte & 0x80) { /* Indexed header field */
@@ -586,15 +586,16 @@ decode_header_block(struct hpack_decoder *decoder,
             size_t consumed;
             rc = decode_integer(data + pos, len - pos, 7, &index, &consumed);
             if (rc < 0)
-                return rc == HPACK_TRUNCATED ? cut_short : -4;
+                return rc == HPACK_TRUNCATED ? cut_short : rc;
 
             const char *name = NULL, *value = NULL;
             size_t name_len = 0, value_len = 0;
             if (!hpack_get_indexed(decoder, index, &name, &name_len, &value, &value_len))
-                return -4;
+                return -5;
 
-            if (append_hostname_if_needed(hosts, name, name_len, value, value_len) < 0)
-                return -4;
+            rc = append_hostname_if_needed(hosts, name, name_len, value, value_len);
+            if (rc < 0)
+                return rc;
 
             pos += consumed;
             continue;
@@ -602,14 +603,14 @@ decode_header_block(struct hpack_decoder *decoder,
 
         if ((byte & 0xE0) == 0x20) { /* Dynamic table size update */
             if (header_count > 0 || ++table_size_updates > 2)
-                return -4;
+                return -5;
             size_t new_size;
             size_t consumed;
             rc = decode_integer(data + pos, len - pos, 5, &new_size, &consumed);
             if (rc < 0)
-                return rc == HPACK_TRUNCATED ? cut_short : -4;
+                return rc == HPACK_TRUNCATED ? cut_short : rc;
             if (!hpack_set_dynamic_size(decoder, new_size))
-                return -4;
+                return -5;
             pos += consumed;
             continue;
         }
@@ -620,7 +621,7 @@ decode_header_block(struct hpack_decoder *decoder,
         size_t consumed;
         rc = decode_integer(data + pos, len - pos, prefix, &name_index, &consumed);
         if (rc < 0)
-            return rc == HPACK_TRUNCATED ? cut_short : -4;
+            return rc == HPACK_TRUNCATED ? cut_short : rc;
         pos += consumed;
 
         char *name = NULL;
@@ -629,7 +630,7 @@ decode_header_block(struct hpack_decoder *decoder,
             size_t str_consumed;
             rc = hpack_decode_string(data + pos, len - pos, &str_consumed, &name, &name_len);
             if (rc < 0)
-                return rc == HPACK_TRUNCATED ? cut_short : -4;
+                return rc == HPACK_TRUNCATED ? cut_short : rc;
             if (name_len > decoded_budget) {
                 secure_free(name, name_len + 1);
                 return 0;
@@ -640,9 +641,9 @@ decode_header_block(struct hpack_decoder *decoder,
             const char *existing_name;
             size_t existing_len;
             if (!hpack_get_name(decoder, name_index, &existing_name, &existing_len))
-                return -4;
+                return -5;
             if (existing_len > SIZE_MAX - 1)
-                return -4;
+                return -5;
             if (existing_len > decoded_budget)
                 return 0;
 
@@ -661,7 +662,7 @@ decode_header_block(struct hpack_decoder *decoder,
         rc = hpack_decode_string(data + pos, len - pos, &str_consumed, &value, &value_len);
         if (rc < 0) {
             secure_free(name, name_len + 1);
-            return rc == HPACK_TRUNCATED ? cut_short : -4;
+            return rc == HPACK_TRUNCATED ? cut_short : rc;
         }
         if (value_len > decoded_budget) {
             secure_free(name, name_len + 1);
@@ -671,13 +672,15 @@ decode_header_block(struct hpack_decoder *decoder,
         pos += str_consumed;
         decoded_budget -= value_len;
 
-        if (append_hostname_if_needed(hosts, name, name_len, value, value_len) < 0) {
+        rc = append_hostname_if_needed(hosts, name, name_len, value, value_len);
+        if (rc < 0) {
             secure_free(name, name_len + 1);
             secure_free(value, value_len + 1);
-            return -4;
+            return rc;
         }
 
         if (add_to_table) {
+            /* This only fails for want of memory */
             if (!hpack_add_entry(decoder, name, name_len, value, value_len)) {
                 secure_free(name, name_len + 1);
                 secure_free(value, value_len + 1);
@@ -729,15 +732,15 @@ append_hostname_if_needed(struct host_accumulator *hosts,
         return 0;
 
     if (value_len >= SERVER_NAME_LEN)
-        return -4;
+        return -5;
 
     /* The value is handled as a C string below: a NUL would hide what
      * follows it from the checks, as in "a.com:443\0other.host". */
     if (memchr(value, '\0', value_len) != NULL)
-        return -4;
+        return -5;
 
     if (value_len > SIZE_MAX - 1)
-        return -4;
+        return -5;
 
     char *buffer = malloc(value_len + 1);
     if (buffer == NULL)
@@ -780,12 +783,12 @@ append_hostname_if_needed(struct host_accumulator *hosts,
 
     if (!sanitize_hostname(buffer, &len, SERVER_NAME_LEN - 1)) {
         free(buffer);
-        return -4;
+        return -5;
     }
 
     if (len > 0 && buffer[0] != '[' && memchr(buffer, ':', len) != NULL) {
         free(buffer);
-        return -4;
+        return -5;
     }
 
     if (hosts->primary == NULL) {
@@ -796,7 +799,7 @@ append_hostname_if_needed(struct host_accumulator *hosts,
 
     if (len != hosts->primary_len || memcmp(buffer, hosts->primary, len) != 0) {
         free(buffer);
-        return -4;
+        return -5;
     }
 
     free(buffer);
@@ -972,13 +975,13 @@ hpack_get_name(const struct hpack_decoder *decoder, size_t index,
 
 /*
  * Returns 0, HPACK_TRUNCATED when the data ends before the integer does,
- * or -1 when the integer does not fit a size_t.
+ * or -5 when the integer does not fit a size_t.
  */
 static int
 decode_integer(const unsigned char *data, size_t data_len, unsigned int prefix,
         size_t *value, size_t *consumed) {
     if (prefix >= 8)
-        return -1;
+        return -5;
     if (data_len == 0)
         return HPACK_TRUNCATED;
 
@@ -996,12 +999,12 @@ decode_integer(const unsigned char *data, size_t data_len, unsigned int prefix,
             size_t chunk = (size_t)(byte & 0x7F);
 
             if (shift >= shift_limit)
-                return -1;
+                return -5;
             if (chunk > (SIZE_MAX >> shift))
-                return -1;
+                return -5;
             size_t addend = chunk << shift;
             if (result > SIZE_MAX - addend)
-                return -1;
+                return -5;
 
             result += addend;
 
@@ -1022,7 +1025,7 @@ decode_integer(const unsigned char *data, size_t data_len, unsigned int prefix,
 
 /*
  * Returns 0, HPACK_TRUNCATED when the data ends before the string does,
- * or -1 when the string cannot be decoded.
+ * -4 when memory has run out, or -5 when the string is invalid.
  */
 static int
 hpack_decode_string(const unsigned char *data, size_t data_len, size_t *consumed,
@@ -1038,18 +1041,19 @@ hpack_decode_string(const unsigned char *data, size_t data_len, size_t *consumed
         return rc;
 
     if (length > SIZE_MAX - 1)
-        return -1;
+        return -5;
 
     if (length > data_len - used)
         return HPACK_TRUNCATED;
 
     if (huffman) {
-        if (hpack_decode_huffman(data + used, length, out, out_len) < 0)
-            return -1;
+        rc = hpack_decode_huffman(data + used, length, out, out_len);
+        if (rc < 0)
+            return rc;
     } else {
         char *buf = malloc(length + 1);
         if (buf == NULL)
-            return -1;
+            return -4;
         memcpy(buf, data + used, length);
         buf[length] = '\0';
         *out = buf;

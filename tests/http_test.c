@@ -493,14 +493,14 @@ int main(void) {
         hostname = NULL;
         result = http_protocol->parse_packet((const char *)large,
                 large_len, &hostname);
-        assert(result == -4);
+        assert(result == -5);
         assert(hostname == NULL);
 
         large_len = build_large_http2_request(large, 10, 1, 1, 0);
         hostname = NULL;
         result = http_protocol->parse_packet((const char *)large,
                 large_len, &hostname);
-        assert(result == -4);
+        assert(result == -5);
         assert(hostname == NULL);
     }
     free(hostname);
