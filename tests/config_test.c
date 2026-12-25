@@ -41,8 +41,7 @@
 static char *generated_log_path;
 
 /* Honor TMPDIR if the caller exported one; default to /tmp so that
- * `make check` works without extra setup.  Both files are unlinked in
- * cleanup_test_config(). */
+ * `make check` works without extra setup. */
 static const char *
 config_test_tmpdir(void) {
     const char *t = getenv("TMPDIR");
@@ -108,27 +107,37 @@ generate_test_config(void) {
     return strdup(template);
 }
 
-/* A directive on the last line of a file without a trailing newline
- * must not be silently dropped. */
-static int
-test_missing_trailing_newline(void) {
+/* Parse a configuration given as text; NULL when it is refused */
+static struct Config *
+load_test_config(const char *text) {
     char template[256];
     if (snprintf(template, sizeof(template),
                 "%s/sniproxy-config-testXXXXXX",
                 config_test_tmpdir()) >= (int)sizeof(template))
-        return 1;
+        return NULL;
     int fd = mkstemp(template);
     if (fd < 0)
-        return 1;
+        return NULL;
 
     FILE *fp = fdopen(fd, "w");
     if (fp == NULL) {
         close(fd);
         unlink(template);
-        return 1;
+        return NULL;
     }
+    fputs(text, fp);
+    fclose(fp);
 
-    fprintf(fp,
+    struct Config *config = init_config(template, EV_DEFAULT, 1);
+    unlink(template);
+    return config;
+}
+
+/* A directive on the last line of a file without a trailing newline
+ * must not be silently dropped. */
+static int
+test_missing_trailing_newline(void) {
+    struct Config *config = load_test_config(
             "table {\n"
             "    localhost 127.0.0.1 8081\n"
             "}\n"
@@ -136,11 +145,6 @@ test_missing_trailing_newline(void) {
             "    proto http\n"
             "}\n"
             "listen 127.0.0.1 8082");
-
-    fclose(fp);
-
-    struct Config *config = init_config(template, EV_DEFAULT, 1);
-    unlink(template);
     if (config == NULL) {
         fprintf(stderr, "Failed to parse config without trailing newline\n");
         return 1;
@@ -166,23 +170,7 @@ test_missing_trailing_newline(void) {
  * rejected at config load, not only by init_listener() at startup. */
 static int
 test_undefined_table_rejected(void) {
-    char template[256];
-    if (snprintf(template, sizeof(template),
-                "%s/sniproxy-config-testXXXXXX",
-                config_test_tmpdir()) >= (int)sizeof(template))
-        return 1;
-    int fd = mkstemp(template);
-    if (fd < 0)
-        return 1;
-
-    FILE *fp = fdopen(fd, "w");
-    if (fp == NULL) {
-        close(fd);
-        unlink(template);
-        return 1;
-    }
-
-    fprintf(fp,
+    struct Config *config = load_test_config(
             "listen 127.0.0.1 8080 {\n"
             "    proto http\n"
             "    table missing\n"
@@ -190,11 +178,6 @@ test_undefined_table_rejected(void) {
             "table hosts {\n"
             "    localhost 127.0.0.1 8081\n"
             "}\n");
-
-    fclose(fp);
-
-    struct Config *config = init_config(template, EV_DEFAULT, 1);
-    unlink(template);
     if (config != NULL) {
         fprintf(stderr, "Config with undefined table reference was accepted\n");
         free_config(config, EV_DEFAULT);
@@ -208,23 +191,7 @@ test_undefined_table_rejected(void) {
  * rejected at config load. */
 static int
 test_duplicate_table_rejected(void) {
-    char template[256];
-    if (snprintf(template, sizeof(template),
-                "%s/sniproxy-config-testXXXXXX",
-                config_test_tmpdir()) >= (int)sizeof(template))
-        return 1;
-    int fd = mkstemp(template);
-    if (fd < 0)
-        return 1;
-
-    FILE *fp = fdopen(fd, "w");
-    if (fp == NULL) {
-        close(fd);
-        unlink(template);
-        return 1;
-    }
-
-    fprintf(fp,
+    struct Config *config = load_test_config(
             "listen 127.0.0.1 8080 {\n"
             "    proto http\n"
             "    table hosts\n"
@@ -235,11 +202,6 @@ test_duplicate_table_rejected(void) {
             "table hosts {\n"
             "    localhost 127.0.0.1 8082\n"
             "}\n");
-
-    fclose(fp);
-
-    struct Config *config = init_config(template, EV_DEFAULT, 1);
-    unlink(template);
     if (config != NULL) {
         fprintf(stderr, "Config with duplicate table names was accepted\n");
         free_config(config, EV_DEFAULT);
@@ -247,32 +209,6 @@ test_duplicate_table_rejected(void) {
     }
 
     return 0;
-}
-
-/* Parse a configuration given as text; NULL when it is refused */
-static struct Config *
-load_test_config(const char *text) {
-    char template[256];
-    if (snprintf(template, sizeof(template),
-                "%s/sniproxy-config-testXXXXXX",
-                config_test_tmpdir()) >= (int)sizeof(template))
-        return NULL;
-    int fd = mkstemp(template);
-    if (fd < 0)
-        return NULL;
-
-    FILE *fp = fdopen(fd, "w");
-    if (fp == NULL) {
-        close(fd);
-        unlink(template);
-        return NULL;
-    }
-    fputs(text, fp);
-    fclose(fp);
-
-    struct Config *config = init_config(template, EV_DEFAULT, 1);
-    unlink(template);
-    return config;
 }
 
 static int
