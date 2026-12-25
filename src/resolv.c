@@ -980,10 +980,8 @@ resolv_query(const char *hostname, int mode, uint32_t affinity_seed,
         pthread_mutex_lock(&resolver_queries_lock);
         resolver_remove_pending(new_pending);
         pthread_mutex_unlock(&resolver_queries_lock);
-        if (needs_restart) {
-            if (resolver_restart(0) < 0)
-                err("resolver restart failed");
-        }
+        if (needs_restart)
+            resolver_restart(0);
         if (client_cb != NULL)
             client_cb(NULL, client_cb_data);
         if (client_free_cb != NULL)
@@ -1098,8 +1096,7 @@ resolver_overdue_cb(struct ev_loop *loop, struct ev_timer *w,
     if (silent) {
         err("resolver child said nothing for %.0f seconds; replacing it",
                 RESOLVER_ANSWER_TIMEOUT);
-        if (resolver_restart(0) < 0)
-            err("resolver restart failed");
+        resolver_restart(0);
     }
 }
 
@@ -1216,8 +1213,7 @@ resolver_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
             pthread_mutex_unlock(&resolver_restart_lock);
             if (!restarting &&
                     (saved_errno == ECONNRESET || saved_errno == ENOTCONN || saved_errno == EPIPE)) {
-                if (resolver_restart(0) < 0)
-                    err("resolver restart failed");
+                resolver_restart(0);
             }
             break;
         }
@@ -1234,8 +1230,7 @@ resolver_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
             int restarting = resolver_restart_in_progress;
             pthread_mutex_unlock(&resolver_restart_lock);
             if (!restarting) {
-                if (resolver_restart(0) < 0)
-                    err("resolver restart failed");
+                resolver_restart(0);
             }
             break;
         }
@@ -1254,8 +1249,7 @@ resolver_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
             err("resolver child sent more than %d frames in a second that "
                     "answer nothing; replacing it",
                     RESOLVER_USELESS_FRAMES_PER_SECOND);
-            if (resolver_restart(0) < 0)
-                err("resolver restart failed");
+            resolver_restart(0);
             return;
         }
     }
@@ -1598,8 +1592,8 @@ resolver_send_unsent(void) {
     resolver_free_pending_list(unwanted, 0);
     resolver_free_pending_list(failed, 1);
 
-    if (rc == -2 && resolver_restart(0) < 0)
-        err("resolver restart failed");
+    if (rc == -2)
+        resolver_restart(0);
 }
 
 
@@ -3718,6 +3712,18 @@ error:
 
 /* What made a TLS call fail with errcode: the OpenSSL error, or for a
  * socket error, which leaves none, the errno it set, if any */
+/* How to call the server of a DoT connection in the log */
+static const char *
+resolver_child_dot_name(const struct ResolverChildDotSocket *sock, char *buf,
+        size_t len) {
+    const struct ResolverDotServer *server = sock->server;
+
+    if (server->sni_hostname != NULL)
+        return server->sni_hostname;
+
+    return display_sockaddr(&server->addr[0], server->addr_len[0], buf, len);
+}
+
 static const char *
 resolver_child_dot_error(int errcode, int saved_errno, char *buf, size_t len) {
     unsigned long ssl_err = ERR_get_error();
@@ -3782,18 +3788,20 @@ resolver_child_dot_ensure_handshake(struct ResolverChildDotSocket *sock) {
         return -1;
     }
 
-    if (errcode == SSL_ERROR_SSL) {
+    char name[ADDRESS_BUFFER_SIZE];
+
+    /* A server given with /insecure may have any certificate */
+    if (errcode == SSL_ERROR_SSL && sock->server->verify_certificate) {
         long verify_err = SSL_get_verify_result(sock->ssl);
-        if (verify_err != X509_V_OK) {
-            const char *hostname = (sock->server != NULL && sock->server->sni_hostname != NULL) ?
-                    sock->server->sni_hostname : "(ip)";
+        if (verify_err != X509_V_OK)
             warn("resolver child: DoT certificate verification failed for %s: %s",
-                    hostname, X509_verify_cert_error_string(verify_err));
-        }
+                    resolver_child_dot_name(sock, name, sizeof(name)),
+                    X509_verify_cert_error_string(verify_err));
     }
 
     char buf[256];
-    err("resolver child: DoT handshake failed: %s",
+    err("resolver child: DoT handshake with %s failed: %s",
+            resolver_child_dot_name(sock, name, sizeof(name)),
             resolver_child_dot_error(errcode, saved_errno, buf, sizeof(buf)));
     sock->failed = 1;
     errno = ECONNABORTED;
@@ -3814,8 +3822,11 @@ resolver_child_dot_drop_silent(void) {
             sock = sock->next;
             continue;
         }
-        warn("resolver child: no answer on a DoT connection for %.0f "
-                "seconds, closing it", RESOLVER_DOT_SILENT_TIMEOUT);
+        char name[ADDRESS_BUFFER_SIZE];
+        warn("resolver child: no answer from DoT server %s for %.0f "
+                "seconds, closing the connection",
+                resolver_child_dot_name(sock, name, sizeof(name)),
+                RESOLVER_DOT_SILENT_TIMEOUT);
         sock->failed = 1;
         resolver_child_ares_process(sock->fd, ARES_SOCKET_BAD);
         /* c-ares closed it, and maybe others: start again */
@@ -3976,7 +3987,9 @@ resolver_child_dot_arecvfrom(ares_socket_t fd, void *buffer, size_t len, int fla
     }
 
     char buf[256];
-    err("resolver child: DoT read failed: %s",
+    char name[ADDRESS_BUFFER_SIZE];
+    err("resolver child: DoT read from %s failed: %s",
+            resolver_child_dot_name(sock, name, sizeof(name)),
             resolver_child_dot_error(errcode, saved_errno, buf, sizeof(buf)));
     sock->failed = 1;
     errno = ECONNABORTED;
@@ -4051,7 +4064,9 @@ resolver_child_dot_asendv(ares_socket_t fd, const struct iovec *iov, int iovcnt,
     }
 
     char errbuf[256];
-    err("resolver child: DoT write failed: %s",
+    char name[ADDRESS_BUFFER_SIZE];
+    err("resolver child: DoT write to %s failed: %s",
+            resolver_child_dot_name(sock, name, sizeof(name)),
             resolver_child_dot_error(errcode, saved_errno, errbuf, sizeof(errbuf)));
     sock->failed = 1;
     errno = ECONNABORTED;
@@ -4311,8 +4326,9 @@ resolver_child_handle_addrinfo(struct ResolverChildQuery *query, int status, str
              * the addresses of one cannot crowd out those of the other,
              * which ipv4_first and ipv6_first rely on. */
             if (family_count + responses_added >= RESOLVER_MAX_DNS_RESPONSES) {
-                err("resolver child: DNS response limit (%zu per address family) reached, ignoring additional addresses",
-                    (size_t)RESOLVER_MAX_DNS_RESPONSES);
+                err("resolver child: more than %zu addresses of a family for %s, ignoring the others",
+                    (size_t)RESOLVER_MAX_DNS_RESPONSES,
+                    query->hostname != NULL ? query->hostname : "a name");
                 break;
             }
 
@@ -4335,7 +4351,9 @@ resolver_child_handle_addrinfo(struct ResolverChildQuery *query, int status, str
             responses_added++;
         }
     } else if (status != ARES_ENOTFOUND && status != ARES_ENODATA && status != ARES_EDESTRUCTION) {
-        info("resolver child: %s", ares_strerror(status));
+        info("resolver child: lookup of %s failed: %s",
+                query->hostname != NULL ? query->hostname : "a name",
+                ares_strerror(status));
     }
 
     if (result != NULL)
