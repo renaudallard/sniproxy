@@ -163,6 +163,9 @@ static int server_connecting(const struct Connection *);
 static int backend_connect_pending(const struct Connection *);
 static int server_eof_pending(const struct Connection *);
 static int backend_answered(const struct Connection *);
+#ifdef __linux__
+static double data_moved_ago(int);
+#endif
 static void read_server_rest(struct Connection *, struct ev_loop *);
 static void server_failed(struct Connection *, struct ev_loop *);
 static void push_abort_message(struct Connection *);
@@ -2540,6 +2543,27 @@ connections_peak_count(void) {
     return connection_peak_count;
 }
 
+#ifdef __linux__
+/*
+ * Seconds since the kernel last sent data to the peer of a TCP socket and
+ * heard from it. Linux only reports a socket writable once a third of its
+ * send queue is free. That queue grows to megabytes for a fast peer: when
+ * it becomes slow, nothing is written for minutes while it takes them.
+ */
+static double
+data_moved_ago(int fd) {
+    struct tcp_info info;
+    socklen_t len = sizeof(info);
+
+    /* Not a TCP socket, or not connected yet */
+    if (getsockopt(fd, IPPROTO_TCP, TCP_INFO, &info, &len) < 0 ||
+            info.tcpi_state == TCP_SYN_SENT)
+        return 1e9;
+
+    return MAX(info.tcpi_last_data_sent, info.tcpi_last_ack_recv) / 1000.0;
+}
+#endif
+
 static void
 connection_idle_cb(struct ev_loop *loop, struct ev_timer *w, int revents __attribute__((unused))) {
     struct Connection *con = w->data;
@@ -2565,6 +2589,20 @@ connection_idle_cb(struct ev_loop *loop, struct ev_timer *w, int revents __attri
         ev_timer_start(loop, &con->idle_timer);
         return;
     }
+
+#ifdef __linux__
+    double ago = con->idle_timeout;
+
+    if (client_socket_open(con))
+        ago = MIN(ago, data_moved_ago(con->client.watcher.fd));
+    if (server_socket_open(con))
+        ago = MIN(ago, data_moved_ago(con->server.watcher.fd));
+    if (ago < con->idle_timeout) {
+        ev_timer_set(&con->idle_timer, con->idle_timeout - ago, 0.0);
+        ev_timer_start(loop, &con->idle_timer);
+        return;
+    }
+#endif
 
     /* A backend whose connection never completed, such as one dropping
      * the packets, gets the client the protocol's abort message, as one
