@@ -2240,7 +2240,7 @@ logger_child_unveil(void) {
     SLIST_FOREACH(sink, &child_sink_head, entries) {
         if (sink->filepath == NULL)
             continue;
-        if (unveil(sink->filepath, "rwc") == -1) {
+        if (unveil(sink->filepath, "wc") == -1) {
             fprintf(stderr, "logger: unveil %s failed: %s\n",
                     sink->filepath, strerror(errno));
             logger_child_exit(EXIT_FAILURE);
@@ -2604,7 +2604,7 @@ logger_child_handle_message(int sockfd, struct logger_ipc_header *header,
              * directly as the unprivileged target user (the geteuid()==0
              * block is skipped there). */
             if (!logger_child_reduced_pledge) {
-                if (pledge("stdio rpath wpath cpath unix recvfd",
+                if (pledge("stdio wpath cpath recvfd",
                             NULL) == -1) {
                     fprintf(stderr,
                             "logger: pledge tighten failed: %s\n",
@@ -2724,10 +2724,10 @@ logger_child_main(int sockfd) {
      * runs unprivileged within the main process's unveil view, so it
      * keeps what writing its files needs, without fattr, and skips its
      * own unveil and the tighter pledge. */
-    if (pledge("stdio rpath wpath cpath fattr id unix recvfd unveil",
+    if (pledge("stdio wpath cpath fattr id recvfd unveil",
             NULL) == -1) {
         if (errno != EPERM ||
-                pledge("stdio rpath wpath cpath unix recvfd", NULL) == -1) {
+                pledge("stdio wpath cpath recvfd", NULL) == -1) {
             fprintf(stderr, "logger: pledge failed: %s\n", strerror(errno));
             logger_child_exit(EXIT_FAILURE);
         }
