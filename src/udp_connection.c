@@ -111,7 +111,6 @@ struct udp_resolv_cb_data {
     /* The query's slot under the DNS limits, released with the query by
      * udp_free_resolv_cb_data() once the lookup ends, as it may outlive
      * the session. */
-    int dns_slot;
     struct DnsClientUsageEntry *dns_client_usage;
 };
 
@@ -160,9 +159,6 @@ static int udp_backend_find(const struct sockaddr_storage *, socklen_t);
 
 void
 udp_init_sessions(void) {
-    memset(session_table, 0, sizeof(session_table));
-    session_count = 0;
-    TAILQ_INIT(&validating_sessions);
     arc4random_buf(&udp_hash_key, sizeof(udp_hash_key));
 }
 
@@ -175,9 +171,7 @@ udp_free_sessions(struct ev_loop *loop) {
             udp_session_destroy(s, loop);
             s = next;
         }
-        session_table[i] = NULL;
     }
-    session_count = 0;
 }
 
 /* Re-add every live session to the per-IP connection counts. Used after
@@ -209,8 +203,7 @@ static int
 udp_session_same_hello(const struct UDPSession *session, const char *buf,
         size_t len) {
     uint8_t random[DTLS_RANDOM_LEN];
-    int set = session->listener->protocol == dtls_protocol &&
-        dtls_client_hello_random(buf, len, random);
+    int set = dtls_client_hello_random(buf, len, random);
 
     if (set != session->hello_random_set)
         return 0;
@@ -339,8 +332,7 @@ udp_recv_one(struct ev_loop *loop, struct Listener *listener, int fd) {
      * its session dropped once parsed: it opens none, so that a client
      * that goes on sending such records does not use up the session
      * allowance of its address, which other clients behind it share. */
-    if (listener->protocol == dtls_protocol &&
-            dtls_is_late_record(buf, (size_t)n)) {
+    if (dtls_is_late_record(buf, (size_t)n)) {
         char client[INET6_ADDRSTRLEN + 8];
         debug("UDP: no session for %s, which sent a DTLS record other "
                 "than an epoch 0 handshake",
@@ -377,8 +369,8 @@ udp_recv_one(struct ev_loop *loop, struct Listener *listener, int fd) {
         return 1;
     session->local_addr = local_addr;
     session->local_addr_len = local_addr_len;
-    session->hello_random_set = listener->protocol == dtls_protocol &&
-        dtls_client_hello_random(buf, (size_t)n, session->hello_random);
+    session->hello_random_set = dtls_client_hello_random(buf, (size_t)n,
+            session->hello_random);
 
     /* Session starts in UDP_VALIDATING state. The datagram is not forwarded
      * yet; we wait for a second one from the same (IP, port), which DTLS
@@ -691,9 +683,6 @@ udp_session_charge_per_ip(struct UDPSession *session) {
 
 static void
 udp_session_destroy(struct UDPSession *session, struct ev_loop *loop) {
-    if (session == NULL)
-        return;
-
     /* Remove from hash table */
     uint32_t bucket = session->addr_hash & (UDP_SESSION_BUCKETS - 1);
     struct UDPSession **pp = &session_table[bucket];
@@ -721,10 +710,8 @@ udp_session_destroy(struct UDPSession *session, struct ev_loop *loop) {
         connections_udp_session_count_decrement(&session->client_addr);
 
     /* Cancel pending DNS query */
-    if (session->query_handle != NULL) {
+    if (session->query_handle != NULL)
         resolv_cancel(session->query_handle);
-        session->query_handle = NULL;
-    }
 
     /* Stop watchers */
     ev_timer_stop(loop, &session->idle_timer);
@@ -803,13 +790,10 @@ udp_parse_and_resolve(struct UDPSession *session, const char *data,
         return;
     }
 
+    /* Without a hostname the fallback is used */
     if (result > 0) {
         session->hostname = hostname;
         session->hostname_len = (size_t)result;
-    } else {
-        /* No hostname found, will use fallback */
-        session->hostname = NULL;
-        session->hostname_len = 0;
     }
 
     struct LookupResult lookup = listener_lookup_server_address(
@@ -875,13 +859,6 @@ udp_parse_and_resolve(struct UDPSession *session, const char *data,
             free((void *)lookup.address);
 
         const char *hn = address_hostname(cb_data->address);
-        if (hn == NULL || hn[0] == '\0') {
-            err("UDP: empty hostname from address lookup");
-            free(cb_data->address);
-            free(cb_data);
-            udp_session_destroy(session, loop);
-            return;
-        }
 
         int resolv_mode = RESOLV_MODE_DEFAULT;
         if (session->transparent) {
@@ -917,9 +894,7 @@ udp_parse_and_resolve(struct UDPSession *session, const char *data,
             udp_session_destroy(session, loop);
             return;
         }
-        cb_data->dns_slot = 1;
 
-        session->state = UDP_RESOLVING;
         struct ResolvQuery *qh = (lookup.wildcard ?
                 resolv_query_as_is : resolv_query)(hn, resolv_mode, 0,
                 udp_resolv_cb, udp_free_resolv_cb_data, cb_data);
@@ -992,10 +967,8 @@ udp_resolv_cb(struct Address *result, void *data) {
 static void
 udp_free_resolv_cb_data(void *data) {
     struct udp_resolv_cb_data *cb_data = (struct udp_resolv_cb_data *)data;
-    if (cb_data == NULL)
-        return;
-    if (cb_data->dns_slot)
-        connections_dns_query_release_entry(cb_data->dns_client_usage, 1);
+
+    connections_dns_query_release_entry(cb_data->dns_client_usage, 1);
     free(cb_data->address);
     free(cb_data);
 }
@@ -1219,7 +1192,7 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
     ev_io_start(loop, &session->server_watcher);
 
     /* Forward the pending datagram */
-    if (session->pending_dgram != NULL && session->pending_dgram_len > 0) {
+    if (session->pending_dgram != NULL) {
         if (send(fd, session->pending_dgram, session->pending_dgram_len,
                 0) < 0) {
             if (errno != EAGAIN && errno != EWOULDBLOCK)
@@ -1227,7 +1200,6 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
         }
         free(session->pending_dgram);
         session->pending_dgram = NULL;
-        session->pending_dgram_len = 0;
     }
 
     char client[INET6_ADDRSTRLEN + 8];
@@ -1250,9 +1222,6 @@ udp_session_idle_cb(struct ev_loop *loop,
 
 void
 udp_print_sessions(FILE *file) {
-    if (file == NULL)
-        return;
-
     fprintf(file, "\nUDP sessions: %zu active\n", session_count);
 
     for (size_t i = 0; i < UDP_SESSION_BUCKETS; i++) {
