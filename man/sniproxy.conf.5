@@ -249,7 +249,11 @@ requests with an excessive number of headers. Values must be between
 1 and 4096. HTTP/2 requests have a fixed limit of 100 headers that this
 directive does not change. On an HTTP/2 connection only the first
 request is searched for the host; if it carries neither :authority nor
-host, the connection is handled as a request without a hostname.
+host, the connection is handled as a request without a hostname. A
+cleartext HTTP/2 client that waits for the server's SETTINGS before its
+first request, as most gRPC clients do, cannot be routed: sniproxy sends
+none, and closes the connection after 5 seconds. Over TLS such clients
+work, through a tls listener.
 
 .SS IDLE_TIMEOUT
 
@@ -765,7 +769,8 @@ request cannot be parsed, no table entry matches the hostname, or the
 hostname is an IP literal or all digits in its last label where the
 matching entry's target is '*'. It is
 not used when the address of a matching table entry fails to resolve;
-that connection is closed instead, as is a ClientHello refused by the
+that connection is closed instead, as is one without a complete request
+after 5 seconds, a ClientHello refused by the
 TLS version policy or one that attempts a renegotiation, and a DTLS
 session whose ClientHello attempts one is dropped. A datagram that is a
 DTLS record other than an epoch 0 handshake opens no session, and does
