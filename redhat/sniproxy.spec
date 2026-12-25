@@ -176,7 +176,7 @@ fi
 - Config: refuse relative unix paths, unix nameservers and a directive
   missing its argument at the end of the file. See NEWS for the full list.
 
-* Sun Mar 02 2026 Renaud Allard <renaud@allard.it> 0.9.23-1
+* Mon Mar 02 2026 Renaud Allard <renaud@allard.it> 0.9.23-1
 - Security: Normalize IPv4-mapped IPv6 addresses in rate limiter so the
   same client gets one bucket regardless of address family.
 - Security: Log warning when SNIPROXY_DISABLE_SECCOMP environment variable
@@ -188,7 +188,7 @@ fi
 - Reliability: Warn when user or group directive changes on config reload
   since privilege drop is irreversible.
 
-* Sat Mar 01 2026 Renaud Allard <renaud@allard.it> 0.9.22-1
+* Sun Mar 01 2026 Renaud Allard <renaud@allard.it> 0.9.22-1
 - Resolver: Fix deadlock on send failure, fix timer rescheduling, and use
   _exit() for seccomp failure in child.
 - Binder: Reject invalid sockaddr with short length.

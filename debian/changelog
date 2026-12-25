@@ -348,14 +348,14 @@ sniproxy (0.12.0) unstable; urgency=medium
     detection, link libm for isfinite() on FreeBSD.
   * Add FreeBSD package build to release workflow.
 
- -- Renaud Allard <renaud@allard.it>  Thu, 20 Mar 2026 12:00:00 +0100
+ -- Renaud Allard <renaud@allard.it>  Fri, 20 Mar 2026 12:00:00 +0100
 
 sniproxy (0.11.1) unstable; urgency=medium
 
   * Fix IPV6_V6ONLY not effective when binding privileged ports via
     binder child process.
 
- -- Renaud Allard <renaud@allard.it>  Mon, 17 Mar 2026 12:00:00 +0100
+ -- Renaud Allard <renaud@allard.it>  Tue, 17 Mar 2026 12:00:00 +0100
 
 sniproxy (0.11.0) unstable; urgency=medium
 
@@ -369,7 +369,7 @@ sniproxy (0.11.0) unstable; urgency=medium
   * Add compiler hardening flags and bounds checks.
   * Multiple bug fixes and hardening improvements.
 
- -- Renaud Allard <renaud@allard.it>  Sun, 16 Mar 2026 16:00:00 +0100
+ -- Renaud Allard <renaud@allard.it>  Mon, 16 Mar 2026 16:00:00 +0100
 
 sniproxy (0.10.0) unstable; urgency=medium
 
@@ -397,7 +397,7 @@ sniproxy (0.10.0) unstable; urgency=medium
   * Replace assert() with proper runtime error handling.
   * Clean up unused functions, dead code, and redundant includes.
 
- -- Renaud Allard <renaud@allard.it>  Fri, 14 Mar 2026 00:00:00 +0000
+ -- Renaud Allard <renaud@allard.it>  Sat, 14 Mar 2026 00:00:00 +0000
 
 sniproxy (0.9.27) unstable; urgency=medium
 
@@ -432,7 +432,7 @@ sniproxy (0.9.27) unstable; urgency=medium
   * Fix heap over-read in buffer_coalesce on malloc failure.
   * Tighten OpenBSD pledge promises after privilege drop.
 
- -- Renaud Allard <renaud@allard.it>  Mon, 10 Mar 2026 00:00:00 +0000
+ -- Renaud Allard <renaud@allard.it>  Tue, 10 Mar 2026 00:00:00 +0000
 
 sniproxy (0.9.26) unstable; urgency=medium
 
@@ -475,7 +475,7 @@ sniproxy (0.9.24) unstable; urgency=medium
     for SIGHUP reload after privilege drop.
   * Improved config permission error messages.
 
- -- Renaud Allard <renaud@allard.it>  Tue, 04 Mar 2026 00:00:00 +0000
+ -- Renaud Allard <renaud@allard.it>  Wed, 04 Mar 2026 00:00:00 +0000
 
 sniproxy (0.9.23) unstable; urgency=medium
 
@@ -485,7 +485,7 @@ sniproxy (0.9.23) unstable; urgency=medium
   * Reliability: Register new listener addresses with binder on reload.
   * Reliability: Warn on user/group change during config reload.
 
- -- Renaud Allard <renaud@allard.it>  Sun, 02 Mar 2026 00:00:00 +0000
+ -- Renaud Allard <renaud@allard.it>  Mon, 02 Mar 2026 00:00:00 +0000
 
 sniproxy (0.9.22) unstable; urgency=medium
 
@@ -501,7 +501,7 @@ sniproxy (0.9.22) unstable; urgency=medium
     internal node/leaf confusion).
   * Testing: Fix dead round-trip in ipc_crypto fuzz harness.
 
- -- Renaud Allard <renaud@allard.it>  Sat, 01 Mar 2026 00:00:00 +0000
+ -- Renaud Allard <renaud@allard.it>  Sun, 01 Mar 2026 00:00:00 +0000
 
 sniproxy (0.9.21) unstable; urgency=medium
 
@@ -517,7 +517,7 @@ sniproxy (0.9.21) unstable; urgency=medium
   * HTTP/2: Fix incomplete frame status when no frames parsed yet.
   * Shutdown: Remove pidfile on clean exit.
 
- -- Renaud Allard <renaud@allard.it>  Fri, 28 Feb 2026 00:00:00 +0000
+ -- Renaud Allard <renaud@allard.it>  Sat, 28 Feb 2026 00:00:00 +0000
 
 sniproxy (0.9.20) unstable; urgency=medium
 
@@ -530,7 +530,7 @@ sniproxy (0.9.20) unstable; urgency=medium
   * Reliability: Suppress expected EPROTO warnings when unsplicing connections
     that were already terminated by the peer.
 
- -- Renaud Allard <renaud@allard.it>  Tue, 25 Feb 2026 00:00:00 +0000
+ -- Renaud Allard <renaud@allard.it>  Wed, 25 Feb 2026 00:00:00 +0000
 
 sniproxy (0.9.19) unstable; urgency=medium
 
@@ -784,7 +784,7 @@ sniproxy (0.9.0) unstable; urgency=medium
   * Performance: Protocol parser optimizations (TLS, HTTP, HTTP/2)
   * Performance: PROXY v1 header composition optimization
 
- -- Renaud Allard <renaud@allard.it>  Fri, 08 Nov 2025 00:00:00 +0000
+ -- Renaud Allard <renaud@allard.it>  Sat, 08 Nov 2025 00:00:00 +0000
 
 sniproxy (0.8.6) unstable; urgency=medium
 
