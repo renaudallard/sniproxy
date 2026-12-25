@@ -173,6 +173,11 @@ struct ResolverDotServer {
     uint16_t lookup_port;
 };
 
+/* ares_dns_parse() came with c-ares 1.22 */
+#if ARES_VERSION >= 0x011600
+#define RESOLVER_DOT_CHECK_ANSWERS
+#endif
+
 struct ResolverChildDotSocket {
     ares_socket_t fd;
     struct ResolverDotServer *server;
@@ -183,8 +188,17 @@ struct ResolverChildDotSocket {
     int handshake_events;
     int failed;
     ev_tstamp waiting;      /* since when nothing came back, or 0 */
+#ifdef RESOLVER_DOT_CHECK_ANSWERS
+    uint8_t *in;            /* read, and not yet passed to c-ares */
+    size_t in_len;
+    size_t in_checked;      /* of which whole answers found good */
+#endif
     struct ResolverChildDotSocket *next;
 };
+#ifdef RESOLVER_DOT_CHECK_ANSWERS
+/* The start of an answer, and what one more TLS record can add to it */
+#define RESOLVER_DOT_IN_SIZE (2 + 65535 + 16384)
+#endif
 /* A DNS-over-TLS connection that waits this long is given up */
 #define RESOLVER_DOT_SILENT_TIMEOUT 5.0
 
@@ -3569,6 +3583,9 @@ resolver_child_dot_socket_detach(ares_socket_t fd) {
             *iter = cur->next;
             if (cur->ssl != NULL)
                 SSL_free(cur->ssl);
+#ifdef RESOLVER_DOT_CHECK_ANSWERS
+            free(cur->in);
+#endif
             free(cur);
             break;
         }
@@ -3604,6 +3621,10 @@ resolver_child_dot_socket_attach(ares_socket_t fd, struct ResolverDotServer *ser
     sock->handshake_events = EV_READ | EV_WRITE;
     sock->failed = 0;
     sock->waiting = resolver_clock();
+#ifdef RESOLVER_DOT_CHECK_ANSWERS
+    sock->in_len = 0;
+    sock->in_checked = 0;
+#endif
 
     sock->ssl = SSL_new(child_dot_ssl_ctx);
     if (sock->ssl == NULL) {
@@ -3811,6 +3832,47 @@ resolver_child_dot_aconnect(ares_socket_t fd, const struct sockaddr *address, ar
     return connect(fd, address, addrlen);
 }
 
+#ifdef RESOLVER_DOT_CHECK_ANSWERS
+/* For an answer it cannot parse c-ares closes the connection, which all the
+ * lookups under way share, and counts a try against each of them. Leave
+ * such an answer out, so that only its own lookup times out, and copy as
+ * much of the good ones to buffer as fits. */
+static size_t
+resolver_child_dot_pass_answers(struct ResolverChildDotSocket *sock,
+        void *buffer, size_t len) {
+    while (sock->in_len - sock->in_checked >= 2) {
+        uint8_t *msg = sock->in + sock->in_checked;
+        size_t msg_len = 2 + ((size_t)msg[0] << 8 | msg[1]);
+        ares_dns_record_t *record = NULL;
+
+        if (sock->in_len - sock->in_checked < msg_len)
+            break;
+        if (ares_dns_parse(msg + 2, msg_len - 2, 0, &record) == ARES_SUCCESS) {
+            sock->in_checked += msg_len;
+        } else {
+            info("resolver child: DoT answer that cannot be parsed ignored");
+            sock->in_len -= msg_len;
+            memmove(msg, msg + msg_len, sock->in_len - sock->in_checked);
+        }
+        ares_dns_record_destroy(record);
+    }
+
+    if (len > sock->in_checked)
+        len = sock->in_checked;
+    if (len == 0)
+        return 0;
+    memcpy(buffer, sock->in, len);
+    sock->in_checked -= len;
+    sock->in_len -= len;
+    memmove(sock->in, sock->in + len, sock->in_len);
+    /* The socket itself would not tell of what is left here */
+    if (sock->in_checked > 0)
+        ev_feed_fd_event(child_loop, sock->fd, EV_READ);
+
+    return len;
+}
+#endif
+
 static ares_ssize_t
 resolver_child_dot_arecvfrom(ares_socket_t fd, void *buffer, size_t len, int flags,
         struct sockaddr *addr, ares_socklen_t *addrlen, void *user_data __attribute__((unused))) {
@@ -3828,15 +3890,39 @@ resolver_child_dot_arecvfrom(ares_socket_t fd, void *buffer, size_t len, int fla
             return -1;
     }
 
-    if (len > INT_MAX)
-        len = INT_MAX;
+#ifdef RESOLVER_DOT_CHECK_ANSWERS
+    if (sock->in == NULL &&
+            (sock->in = malloc(RESOLVER_DOT_IN_SIZE)) == NULL) {
+        errno = ENOMEM;
+        return -1;
+    }
+    size_t passed = resolver_child_dot_pass_answers(sock, buffer, len);
+    if (passed > 0)
+        return (ares_ssize_t)passed;
+    /* At most the start of one answer is left, so a whole record fits */
+    uint8_t *to = sock->in + sock->in_len;
+    size_t room = RESOLVER_DOT_IN_SIZE - sock->in_len;
+#else
+    uint8_t *to = buffer;
+    size_t room = len;
+#endif
     ERR_clear_error();
     errno = 0;
-    int ret = SSL_read(sock->ssl, buffer, (int)len);
+    int ret = SSL_read(sock->ssl, to, room > INT_MAX ? INT_MAX : (int)room);
     int saved_errno = errno;
     if (ret > 0) {
         sock->waiting = 0.0;
+#ifdef RESOLVER_DOT_CHECK_ANSWERS
+        sock->in_len += (size_t)ret;
+        passed = resolver_child_dot_pass_answers(sock, buffer, len);
+        if (passed == 0) {
+            errno = EWOULDBLOCK;
+            return -1;
+        }
+        return (ares_ssize_t)passed;
+#else
         return ret;
+#endif
     }
 
     int errcode = SSL_get_error(sock->ssl, ret);
