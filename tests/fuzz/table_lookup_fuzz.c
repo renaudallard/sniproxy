@@ -81,6 +81,7 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     finalize_backend(table, &backend);
 
     if (table != NULL) {
+        init_table(table);
         for (int i = 0; i < 4; i++) {
             size_t offset = (size > 0) ? (data[i % size] % size) : 0;
             size_t len = size - offset;
