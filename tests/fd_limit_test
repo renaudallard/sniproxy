@@ -1,14 +1,14 @@
 #!/usr/bin/env perl
 
 # sniproxy is started with a deliberately tiny descriptor limit so the
-# workers below drive it out of file descriptors. Running out is the
-# condition under test, not a failure of it: the proxy is expected to
-# log the exhaustion, stop accepting on that listener for a couple of
-# seconds, and carry on afterwards. Connections it cannot service while
-# that happens are closed by design, so an individual request failing is
-# expected and the workers do not treat it as fatal. What the test
-# checks is that the limit was actually reached and that the proxy still
-# serves a request once the pressure is off.
+# connections held open below drive it out of file descriptors. Running
+# out is the condition under test, not a failure of it: the proxy is
+# expected to log the exhaustion, stop accepting on that listener for a
+# couple of seconds, and carry on afterwards. Connections it cannot
+# service while that happens are closed by design, so an individual
+# request failing is expected and the workers do not treat it as fatal.
+# What the test checks is that the limit was actually reached and that
+# the proxy still serves a request once the pressure is off.
 
 use strict;
 use warnings;
@@ -132,6 +132,15 @@ sub main {
     wait_for_port(port => $local_httpd || $httpd_port);
     wait_for_port(port => $proxy_port);
 
+    # More than the proxy has descriptors for: on a fast machine the
+    # workers alone may never run it out
+    my @held = map { IO::Socket::INET->new(PeerAddr => '127.0.0.1',
+                                           PeerPort => $proxy_port,
+                                           Proto => "tcp",
+                                           Type => SOCK_STREAM) } 1 .. 16;
+    sleep 1;
+    close($_) for grep { defined } @held;
+
     for (my $i = 0; $i < $workers; $i++) {
         start_child('worker', \&worker, 'localhost', '', $proxy_port, $iterations);
     }
@@ -176,7 +185,7 @@ sub main {
 
     if (!$hit_limit) {
         print STDERR "proxy never ran out of descriptors, so nothing was " .
-                "tested; raise WORKERS or lower the -n argument\n";
+                "tested; lower the -n argument\n";
         exit 1;
     }
 
