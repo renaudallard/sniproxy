@@ -278,8 +278,10 @@ allow_syscall(scmp_filter_ctx ctx, const char *name) {
 static int
 allow_syscalls(scmp_filter_ctx ctx, const char *const *names) {
     for (size_t i = 0; names[i] != NULL; i++) {
-        if (allow_syscall(ctx, names[i]) < 0)
-            return -1;
+        int rc = allow_syscall(ctx, names[i]);
+
+        if (rc < 0)
+            return rc;
     }
 
     return 0;
@@ -704,91 +706,83 @@ seccomp_available(void) {
     return !env_is_set("SNIPROXY_DISABLE_SECCOMP") && seccomp_api_get() > 0;
 }
 
+/* The rules of a kind of process. Returns a negative errno on failure, as
+ * libseccomp does. */
 static int
-install_filter(enum seccomp_process_type type) {
-    scmp_filter_ctx ctx = seccomp_init(SCMP_ACT_KILL_PROCESS);
-    if (ctx == NULL)
-        return -1;
+add_rules(scmp_filter_ctx ctx, enum seccomp_process_type type) {
+    int rc;
 
-    if (seccomp_attr_set(ctx, SCMP_FLTATR_CTL_NNP, 1) < 0) {
-        seccomp_release(ctx);
-        return -1;
-    }
+    if ((rc = seccomp_attr_set(ctx, SCMP_FLTATR_CTL_NNP, 1)) < 0)
+        return rc;
 
     /* Apply filter to the whole thread group, not just the caller */
-    if (seccomp_attr_set(ctx, SCMP_FLTATR_CTL_TSYNC, 1) < 0) {
-        seccomp_release(ctx);
-        return -1;
-    }
+    if ((rc = seccomp_attr_set(ctx, SCMP_FLTATR_CTL_TSYNC, 1)) < 0)
+        return rc;
 
     /* Common syscalls for all processes */
-    if (allow_syscalls(ctx, common_syscalls) < 0 ||
-        allow_syscalls(ctx, event_syscalls) < 0 ||
-        allow_ioctl(ctx) < 0 ||
+    if ((rc = allow_syscalls(ctx, common_syscalls)) < 0 ||
+        (rc = allow_syscalls(ctx, event_syscalls)) < 0 ||
+        (rc = allow_ioctl(ctx)) < 0 ||
         (type != SECCOMP_PROCESS_BINDER &&
-         allow_syscalls(ctx, read_syscalls) < 0)) {
-        seccomp_release(ctx);
-        return -1;
+         (rc = allow_syscalls(ctx, read_syscalls)) < 0)) {
+        return rc;
     }
 
     /* Process-specific rules */
     switch (type) {
         case SECCOMP_PROCESS_MAIN:
-            if (allow_sockets(ctx, SOCKETS_UNIX | SOCKETS_NO_NETLINK |
-                    SOCKETS_INET) < 0 ||
-                allow_syscalls(ctx, network_syscalls) < 0 ||
-                allow_syscalls(ctx, listen_syscalls) < 0 ||
-                allow_syscalls(ctx, self_syscalls) < 0 ||
-                allow_syscalls(ctx, open_syscalls) < 0 ||
-                allow_syscalls(ctx, path_read_syscalls) < 0 ||
-                allow_syscalls(ctx, fs_read_syscalls) < 0 ||
-                allow_syscalls(ctx, fs_write_syscalls) < 0 ||
-                allow_fchmod(ctx) < 0 ||
-                allow_syscalls(ctx, main_fs_write_syscalls) < 0 ||
-                allow_syscalls(ctx, fs_misc_syscalls) < 0 ||
-                allow_syscalls(ctx, descriptor_syscalls) < 0 ||
-                allow_syscalls(ctx, dir_read_syscalls) < 0 ||
-                allow_syscalls(ctx, process_syscalls) < 0 ||
-                allow_clone(ctx) < 0 ||
-                allow_main_setsockopt(ctx) < 0 ||
-                allow_syscalls(ctx, jit_syscalls) < 0) {
-                seccomp_release(ctx);
-                return -1;
+            if ((rc = allow_sockets(ctx, SOCKETS_UNIX | SOCKETS_NO_NETLINK |
+                    SOCKETS_INET)) < 0 ||
+                (rc = allow_syscalls(ctx, network_syscalls)) < 0 ||
+                (rc = allow_syscalls(ctx, listen_syscalls)) < 0 ||
+                (rc = allow_syscalls(ctx, self_syscalls)) < 0 ||
+                (rc = allow_syscalls(ctx, open_syscalls)) < 0 ||
+                (rc = allow_syscalls(ctx, path_read_syscalls)) < 0 ||
+                (rc = allow_syscalls(ctx, fs_read_syscalls)) < 0 ||
+                (rc = allow_syscalls(ctx, fs_write_syscalls)) < 0 ||
+                (rc = allow_fchmod(ctx)) < 0 ||
+                (rc = allow_syscalls(ctx, main_fs_write_syscalls)) < 0 ||
+                (rc = allow_syscalls(ctx, fs_misc_syscalls)) < 0 ||
+                (rc = allow_syscalls(ctx, descriptor_syscalls)) < 0 ||
+                (rc = allow_syscalls(ctx, dir_read_syscalls)) < 0 ||
+                (rc = allow_syscalls(ctx, process_syscalls)) < 0 ||
+                (rc = allow_clone(ctx)) < 0 ||
+                (rc = allow_main_setsockopt(ctx)) < 0 ||
+                (rc = allow_syscalls(ctx, jit_syscalls)) < 0) {
+                return rc;
             }
             break;
 
         case SECCOMP_PROCESS_LOGGER:
-            if (allow_self_calls(ctx) < 0 ||
-                allow_sockets(ctx, SOCKETS_UNIX) < 0 ||
-                allow_syscalls(ctx, logger_network_syscalls) < 0 ||
-                allow_syscalls(ctx, open_syscalls) < 0 ||
-                allow_syscalls(ctx, path_read_syscalls) < 0 ||
-                allow_syscalls(ctx, fs_read_syscalls) < 0 ||
-                allow_syscalls(ctx, fs_write_syscalls) < 0 ||
-                allow_fchmod(ctx) < 0 ||
-                allow_syscalls(ctx, fs_misc_syscalls) < 0 ||
-                allow_syscalls(ctx, descriptor_syscalls) < 0 ||
-                allow_syscalls(ctx, dir_read_syscalls) < 0 ||
-                allow_syscalls(ctx, privilege_syscalls) < 0) {
-                seccomp_release(ctx);
-                return -1;
+            if ((rc = allow_self_calls(ctx)) < 0 ||
+                (rc = allow_sockets(ctx, SOCKETS_UNIX)) < 0 ||
+                (rc = allow_syscalls(ctx, logger_network_syscalls)) < 0 ||
+                (rc = allow_syscalls(ctx, open_syscalls)) < 0 ||
+                (rc = allow_syscalls(ctx, path_read_syscalls)) < 0 ||
+                (rc = allow_syscalls(ctx, fs_read_syscalls)) < 0 ||
+                (rc = allow_syscalls(ctx, fs_write_syscalls)) < 0 ||
+                (rc = allow_fchmod(ctx)) < 0 ||
+                (rc = allow_syscalls(ctx, fs_misc_syscalls)) < 0 ||
+                (rc = allow_syscalls(ctx, descriptor_syscalls)) < 0 ||
+                (rc = allow_syscalls(ctx, dir_read_syscalls)) < 0 ||
+                (rc = allow_syscalls(ctx, privilege_syscalls)) < 0) {
+                return rc;
             }
             break;
 
         case SECCOMP_PROCESS_RESOLVER:
-            if (allow_self_calls(ctx) < 0 ||
-                allow_sockets(ctx, SOCKETS_UNIX | SOCKETS_NO_NETLINK |
-                    SOCKETS_INET) < 0 ||
-                allow_syscalls(ctx, network_syscalls) < 0 ||
-                allow_resolver_setsockopt(ctx) < 0 ||
-                allow_open_read(ctx) < 0 ||
-                allow_syscalls(ctx, path_read_syscalls) < 0 ||
-                allow_syscalls(ctx, fs_read_syscalls) < 0 ||
-                allow_syscalls(ctx, fs_misc_syscalls) < 0 ||
-                allow_syscalls(ctx, descriptor_syscalls) < 0 ||
-                allow_syscalls(ctx, dir_read_syscalls) < 0) {
-                seccomp_release(ctx);
-                return -1;
+            if ((rc = allow_self_calls(ctx)) < 0 ||
+                (rc = allow_sockets(ctx, SOCKETS_UNIX | SOCKETS_NO_NETLINK |
+                    SOCKETS_INET)) < 0 ||
+                (rc = allow_syscalls(ctx, network_syscalls)) < 0 ||
+                (rc = allow_resolver_setsockopt(ctx)) < 0 ||
+                (rc = allow_open_read(ctx)) < 0 ||
+                (rc = allow_syscalls(ctx, path_read_syscalls)) < 0 ||
+                (rc = allow_syscalls(ctx, fs_read_syscalls)) < 0 ||
+                (rc = allow_syscalls(ctx, fs_misc_syscalls)) < 0 ||
+                (rc = allow_syscalls(ctx, descriptor_syscalls)) < 0 ||
+                (rc = allow_syscalls(ctx, dir_read_syscalls)) < 0) {
+                return rc;
             }
             break;
 
@@ -800,26 +794,42 @@ install_filter(enum seccomp_process_type type) {
              * checks where a directory lies, reads symbolic links. Without
              * them the first err() or unix bind would be killed by
              * SCMP_ACT_KILL_PROCESS. */
-            if (allow_self_calls(ctx) < 0 ||
-                allow_sockets(ctx, SOCKETS_UNIX_STREAM | SOCKETS_INET) < 0 ||
-                allow_syscalls(ctx, binder_network_syscalls) < 0 ||
-                allow_binder_receive(ctx) < 0 ||
-                allow_binder_files(ctx) < 0 ||
-                allow_binder_descriptors(ctx) < 0 ||
-                allow_syscalls(ctx, path_read_syscalls) < 0 ||
-                allow_syscalls(ctx, fs_misc_syscalls) < 0) {
-                seccomp_release(ctx);
-                return -1;
+            if ((rc = allow_self_calls(ctx)) < 0 ||
+                (rc = allow_sockets(ctx, SOCKETS_UNIX_STREAM | SOCKETS_INET)) < 0 ||
+                (rc = allow_syscalls(ctx, binder_network_syscalls)) < 0 ||
+                (rc = allow_binder_receive(ctx)) < 0 ||
+                (rc = allow_binder_files(ctx)) < 0 ||
+                (rc = allow_binder_descriptors(ctx)) < 0 ||
+                (rc = allow_syscalls(ctx, path_read_syscalls)) < 0 ||
+                (rc = allow_syscalls(ctx, fs_misc_syscalls)) < 0) {
+                return rc;
             }
             break;
     }
 
-    if (seccomp_load(ctx) < 0) {
-        seccomp_release(ctx);
+    return 0;
+}
+
+static int
+install_filter(enum seccomp_process_type type) {
+    scmp_filter_ctx ctx = seccomp_init(SCMP_ACT_KILL_PROCESS);
+    int rc;
+    int saved_errno;
+
+    if (ctx == NULL)
+        return -1;
+
+    rc = add_rules(ctx, type);
+    if (rc == 0)
+        rc = seccomp_load(ctx);
+    /* That stands for a system call that failed, and set errno */
+    saved_errno = rc == -ECANCELED ? errno : -rc;
+    seccomp_release(ctx);
+    if (rc < 0) {
+        errno = saved_errno;
         return -1;
     }
 
-    seccomp_release(ctx);
     return 0;
 }
 
