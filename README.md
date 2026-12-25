@@ -283,7 +283,9 @@ workflow: x86_64 `.deb` packages for Debian stable and oldstable and
 for two Ubuntu releases, x86_64 `.rpm` packages for Fedora, the two
 latest Rocky Linux releases, openSUSE Leap and SUSE Linux Enterprise
 15, an x86_64 `.apk` for Alpine, a FreeBSD amd64 tarball and a macOS
-arm64 tarball.
+arm64 tarball. The packages are not signed: `apk` installs a downloaded one
+with `--allow-untrusted`, `zypper` with `--allow-unsigned-rpm`, and on
+Fedora use `dnf`, as `rpm` refuses it.
 
 The `.deb`, `.rpm` and `.apk` packages install a default
 `/etc/sniproxy.conf` (mode 0640, group `daemon`), the `/var/log/sniproxy`
