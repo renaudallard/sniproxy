@@ -635,6 +635,8 @@ table secure_hosts {
     # records for the name. The hash is seeded per process, so the
     # mapping changes on restart and differs between reuseport workers.
     # TCP only. Without it, and for DTLS, a record is picked at random.
+    # A name with both A and AAAA records also needs a resolver mode:
+    # in the default one the first family to answer is used.
     backend_affinity on
     .*\\.cdn\\.example\\.com$ *:443
 }

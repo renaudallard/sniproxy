@@ -1020,7 +1020,9 @@ on the client's IP address. When a DNS lookup for a
 wildcard or hostname backend returns multiple A/AAAA records, the
 record is chosen by hashing the client IP so the same client reaches
 the same backend. This is useful for session persistence with DNS
-round-robin backends. The hash is seeded randomly when sniproxy starts,
+round-robin backends. For a name with both A and AAAA records set a
+resolver \fBmode\fR as well: in the default one the first family to
+answer is used, which can differ from one lookup to the next. The hash is seeded randomly when sniproxy starts,
 so the mapping changes on restart and differs between instances sharing
 a port with reuseport. DTLS sessions do not use it. The default is off:
 each connection then gets one of the records picked at random.
