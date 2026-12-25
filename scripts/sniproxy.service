@@ -12,7 +12,9 @@ Type=simple
 Environment="SNIPROXY_CONFIG=/etc/sniproxy.conf" "SNIPROXY_OPTS=-g"
 EnvironmentFile=-/etc/default/sniproxy
 ExecStart=/usr/sbin/sniproxy -f -c ${SNIPROXY_CONFIG} $SNIPROXY_OPTS
-ExecReload=/bin/kill -HUP $MAINPID
+# The process has changed to another user, which a kill confined by
+# CapabilityBoundingSet may not signal
+ExecReload=+/bin/kill -HUP $MAINPID
 Restart=on-failure
 # Stop the main process only: it stops its helper processes itself, once
 # the logger has written what it was sent.
