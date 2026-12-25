@@ -502,30 +502,26 @@ accept_listener_ipv6_v6only(struct Listener *listener, const char *ipv6_v6only) 
 
 int
 accept_listener_fallback_address(struct Listener *listener, const char *fallback) {
-    if (strcasecmp("proxy_protocol", fallback) == 0 ||
-            strcasecmp("proxy", fallback) == 0) {
-        if (listener->fallback_address == NULL) {
-            err("fallback address must be specified before proxy_protocol");
-            return 0;
-        }
-        if (listener->fallback_use_proxy_header != PROXY_PROTOCOL_NONE) {
-            err("Unexpected fallback argument: %s", fallback);
-            return 0;
-        }
-        listener->fallback_use_proxy_header = PROXY_PROTOCOL_V1;
-        return 1;
-    }
+    enum proxy_protocol_mode mode = PROXY_PROTOCOL_NONE;
 
-    if (strcasecmp("proxy_protocol_v2", fallback) == 0) {
+    if (strcasecmp("proxy_protocol", fallback) == 0 ||
+            strcasecmp("proxy", fallback) == 0)
+        mode = PROXY_PROTOCOL_V1;
+    else if (strcasecmp("proxy_protocol_v2", fallback) == 0)
+        mode = PROXY_PROTOCOL_V2;
+
+    if (mode != PROXY_PROTOCOL_NONE) {
         if (listener->fallback_address == NULL) {
-            err("fallback address must be specified before proxy_protocol_v2");
+            err("fallback address must be specified before %s",
+                    mode == PROXY_PROTOCOL_V1 ?
+                    "proxy_protocol" : "proxy_protocol_v2");
             return 0;
         }
         if (listener->fallback_use_proxy_header != PROXY_PROTOCOL_NONE) {
             err("Unexpected fallback argument: %s", fallback);
             return 0;
         }
-        listener->fallback_use_proxy_header = PROXY_PROTOCOL_V2;
+        listener->fallback_use_proxy_header = mode;
         return 1;
     }
 
@@ -798,17 +794,6 @@ init_listener(struct Listener *listener, const struct Table_head *tables,
         }
     }
 
-    /* set SO_KEEPALIVE on TCP sockets so abandoned client connections
-     * do not linger behind forever */
-    if (!is_dgram) {
-        result = setsockopt(sockfd, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on));
-        if (result < 0) {
-            err("setsockopt SO_KEEPALIVE failed: %s", strerror(errno));
-            rc = result;
-            goto error;
-        }
-    }
-
     /* The parser refuses reuseport and ipv6_v6only without the options */
 #ifdef SO_REUSEPORT
     if (listener->reuseport == 1) {
@@ -882,16 +867,6 @@ init_listener(struct Listener *listener, const struct Table_head *tables,
             goto error;
         }
 
-        /* Re-apply socket options lost when the binder provided a new socket */
-        if (!is_dgram) {
-            result = setsockopt(sockfd, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on));
-            if (result < 0) {
-                err("setsockopt SO_KEEPALIVE failed on binder socket: %s", strerror(errno));
-                rc = result;
-                goto error;
-            }
-        }
-
         /* IPV6_V6ONLY and SO_REUSEPORT are passed to the binder and set
          * before bind(): Linux rejects IPV6_V6ONLY after bind, and
          * SO_REUSEPORT applied after bind would not allow further
@@ -905,6 +880,15 @@ init_listener(struct Listener *listener, const struct Table_head *tables,
     }
 
     if (!is_dgram) {
+        /* Accepted sockets inherit SO_KEEPALIVE, so that abandoned client
+         * connections do not linger forever */
+        result = setsockopt(sockfd, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on));
+        if (result < 0) {
+            err("setsockopt SO_KEEPALIVE failed: %s", strerror(errno));
+            rc = result;
+            goto error;
+        }
+
         result = listen(sockfd, SOMAXCONN);
         if (result < 0) {
             err("listen failed: %s", strerror(errno));
@@ -984,12 +968,13 @@ warn_refused_name(const struct Listener *listener, const char *reason,
 struct LookupResult
 listener_lookup_server_address(const struct Listener *listener,
         const char *name, size_t name_len) {
-    if (name == NULL || name_len == 0) {
-        return (struct LookupResult){
-            .address = listener->fallback_address,
-            .use_proxy_header = listener->fallback_use_proxy_header,
-        };
-    }
+    const struct LookupResult fallback = {
+        .address = listener->fallback_address,
+        .use_proxy_header = listener->fallback_use_proxy_header,
+    };
+
+    if (name == NULL || name_len == 0)
+        return fallback;
 
     struct LookupResult table_result =
         table_lookup_server_address(listener->table, name, name_len);
@@ -998,20 +983,14 @@ listener_lookup_server_address(const struct Listener *listener,
         return table_result;
     } else if (table_result.address == NULL) {
         /* No match in table, use fallback address if present */
-        return (struct LookupResult){
-            .address = listener->fallback_address,
-            .use_proxy_header = listener->fallback_use_proxy_header
-        };
+        return fallback;
     } else if (address_is_wildcard(table_result.address)) {
         /* Wildcard table entry, create a new address from hostname */
         struct Address *new_addr = new_address(name);
         if (new_addr == NULL) {
             warn_refused_name(listener, "Invalid hostname", name, name_len);
 
-            return (struct LookupResult){
-                .address = listener->fallback_address,
-                .use_proxy_header = listener->fallback_use_proxy_header
-            };
+            return fallback;
         } else if (address_is_sockaddr(new_addr) ||
                 hostname_last_label_numeric(name, name_len)) {
             warn_refused_name(listener,
@@ -1019,10 +998,7 @@ listener_lookup_server_address(const struct Listener *listener,
                     name, name_len);
             free(new_addr);
 
-            return (struct LookupResult){
-                .address = listener->fallback_address,
-                .use_proxy_header = listener->fallback_use_proxy_header
-            };
+            return fallback;
         }
 
         /* We created a valid new_addr, use the port from wildcard address if
@@ -1049,10 +1025,7 @@ listener_lookup_server_address(const struct Listener *listener,
                     name,
                     strerror(errno));
 
-            return (struct LookupResult){
-                .address = listener->fallback_address,
-                .use_proxy_header = listener->fallback_use_proxy_header
-            };
+            return fallback;
         }
 
         address_set_port(new_addr, address_port(listener->address));
