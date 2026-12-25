@@ -3409,6 +3409,12 @@ resolver_child_handle_dot_server(const char *target, char **converted) {
         return -1;
     }
 
+    /* A final dot is no part of the name in a certificate or in SNI */
+    size_t sni_len = server.sni_hostname != NULL ?
+            strlen(server.sni_hostname) : 0;
+    if (sni_len > 1 && server.sni_hostname[sni_len - 1] == '.')
+        server.sni_hostname[sni_len - 1] = '\0';
+
     child_dot_servers[child_dot_server_count] = server;
     child_dot_server_count++;
 
