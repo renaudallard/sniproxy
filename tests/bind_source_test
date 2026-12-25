@@ -103,7 +103,7 @@ sub main {
             }) unless $local_httpd;
 
     # Wait for proxy to load and parse config
-    wait_for_port(port => $httpd_port);
+    wait_for_port(port => $local_httpd || $httpd_port);
     wait_for_port(port => $proxy_port);
 
     for (my $i = 0; $i < $workers; $i++) {

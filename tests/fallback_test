@@ -112,7 +112,7 @@ sub main {
         });
 
     # Wait for proxy to load and parse config
-    wait_for_port(port => $httpd_port);
+    wait_for_port(port => $local_httpd || $httpd_port);
     wait_for_port(port => $proxy_port);
     wait_for_port(port => $fallback_port);
 
