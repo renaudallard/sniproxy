@@ -1852,91 +1852,62 @@ accept_logger_priority(struct LoggerBuilder *lb, const char *priority) {
     return -1;
 }
 
-static int
-end_error_logger_stanza(struct Config *config, struct LoggerBuilder *lb) {
+/* The logger of a block, or NULL after an error */
+static struct Logger *
+end_logger_stanza(struct LoggerBuilder *lb) {
     struct Logger *logger = NULL;
 
+    if (lb->filename != NULL && lb->syslog_facility == NULL)
+        logger = new_file_logger(lb->filename);
+    else if (lb->syslog_facility != NULL && lb->filename == NULL)
+        logger = new_syslog_logger(lb->syslog_facility);
+    else
+        err(lb->filename != NULL ?
+                "Logger can not be both file logger and syslog logger" :
+                "Logger must specify either filename or syslog facility");
+
+    if (logger == NULL)
+        return NULL;
+
+    set_logger_priority(logger, lb->priority);
+    cleanup_logger_builder(lb);
+    return logger_ref_get(logger);
+}
+
+static int
+end_error_logger_stanza(struct Config *config, struct LoggerBuilder *lb) {
     if (config->error_log != NULL) {
         err("Duplicate error_log block");
         return -1;
     }
 
-    if (lb->filename != NULL && lb->syslog_facility == NULL)
-        logger = new_file_logger(lb->filename);
-    else if (lb->syslog_facility != NULL && lb->filename == NULL)
-        logger = new_syslog_logger(lb->syslog_facility);
-    else
-        err(lb->filename != NULL ?
-                "Logger can not be both file logger and syslog logger" :
-                "Logger must specify either filename or syslog facility");
-
-    if (logger == NULL)
-        return -1;
-
-    set_logger_priority(logger, lb->priority);
     /* Stage the logger in the config; it becomes the default error
      * logger only once the whole file has parsed and validated, so a
      * failed reload does not switch the running error log. */
-    config->error_log = logger_ref_get(logger);
-
-    cleanup_logger_builder(lb);
-    return 1;
+    config->error_log = end_logger_stanza(lb);
+    return config->error_log != NULL ? 1 : -1;
 }
 
 static int
 end_global_access_logger_stanza(struct Config *config, struct LoggerBuilder *lb) {
-    struct Logger *logger = NULL;
-
     if (config->access_log != NULL) {
         err("Duplicate access_log block");
         return -1;
     }
 
-    if (lb->filename != NULL && lb->syslog_facility == NULL)
-        logger = new_file_logger(lb->filename);
-    else if (lb->syslog_facility != NULL && lb->filename == NULL)
-        logger = new_syslog_logger(lb->syslog_facility);
-    else
-        err(lb->filename != NULL ?
-                "Logger can not be both file logger and syslog logger" :
-                "Logger must specify either filename or syslog facility");
-
-    if (logger == NULL)
-        return -1;
-
-    set_logger_priority(logger, lb->priority);
-    config->access_log = logger_ref_get(logger);
-
-    cleanup_logger_builder(lb);
-    return 1;
+    config->access_log = end_logger_stanza(lb);
+    return config->access_log != NULL ? 1 : -1;
 }
 
 static int
 end_listener_access_logger_stanza(struct Listener *listener, struct LoggerBuilder *lb) {
-    struct Logger *logger = NULL;
-
     if (listener->access_log != NULL) {
         err("Duplicate access_log in listener");
         return -1;
     }
 
-    if (lb->filename != NULL && lb->syslog_facility == NULL)
-        logger = new_file_logger(lb->filename);
-    else if (lb->syslog_facility != NULL && lb->filename == NULL)
-        logger = new_syslog_logger(lb->syslog_facility);
-    else
-        err(lb->filename != NULL ?
-                "Logger can not be both file logger and syslog logger" :
-                "Logger must specify either filename or syslog facility");
-
-    if (logger == NULL)
-        return -1;
-
-    set_logger_priority(logger, lb->priority);
-    listener->access_log = logger_ref_get(logger);
-
-    cleanup_logger_builder(lb);
-    return 1;
+    listener->access_log = end_logger_stanza(lb);
+    return listener->access_log != NULL ? 1 : -1;
 }
 
 static struct ResolverConfig *
