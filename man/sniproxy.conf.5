@@ -259,7 +259,9 @@ idle_timeout 3600
 Close a TCP connection after this many seconds without data moving in
 either direction. The default is 60. Values are whole seconds from 0 to
 86400, and 0 disables the timeout, so that a connection stays open until
-the client or the backend closes it. Raise it for protocols that keep a
+the client or the backend closes it. A client that stopped reading before
+its answer was complete is reset, so that it can tell the answer was cut
+short. Raise it for protocols that keep a
 connection quiet for long periods, such as WebSockets without pings or
 IMAP IDLE. With 0, every idle connection keeps two descriptors until its
 peers close it; \fBmax_connections\fR, and \fBper_ip_max_connections\fR
