@@ -176,35 +176,10 @@ buffer_set_max_size(struct Buffer *buf, size_t max_size) {
 }
 
 
-int
-buffer_maybe_shrink(struct Buffer *buf) {
-    size_t current_size = buffer_size(buf);
-
-    if (current_size <= buf->min_size)
-        return 0;
-
-    if (buf->len > current_size / 4)
-        return 0;
-
-    /* Keep at least a 2x growth slack to avoid resize thrashing. */
-    size_t desired = buf->len ? buf->len << 1 : 1;
-
-    if (desired < buf->min_size)
-        desired = buf->min_size;
-
-    size_t new_size = next_power_of_two(desired);
-
-    if (new_size == 0 || new_size >= current_size)
-        return 0;
-
-    return buffer_resize(buf, new_size) < 0 ? -1 : 0;
-}
-
+/* Bring an empty buffer back to its smallest size once it was idle for
+ * idle_age */
 int
 buffer_maybe_shrink_idle(struct Buffer *buf, ev_tstamp now, ev_tstamp idle_age) {
-    if (buf == NULL)
-        return 0;
-
     if (buf->len != 0)
         return 0;
 
@@ -222,7 +197,10 @@ buffer_maybe_shrink_idle(struct Buffer *buf, ev_tstamp now, ev_tstamp idle_age) 
     if (now - last_activity < idle_age)
         return 0;
 
-    return buffer_maybe_shrink(buf);
+    if (buffer_size(buf) <= buf->min_size)
+        return 0;
+
+    return buffer_resize(buf, buf->min_size) < 0 ? -1 : 0;
 }
 
 /* Zero the data the buffer holds and empty it. Only those bytes are

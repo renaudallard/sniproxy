@@ -55,7 +55,6 @@ ssize_t buffer_send(struct Buffer *, int, int, struct ev_loop *);
 ssize_t buffer_resize(struct Buffer *, size_t);
 int buffer_reserve(struct Buffer *, size_t);
 void buffer_set_max_size(struct Buffer *, size_t);
-int buffer_maybe_shrink(struct Buffer *);
 int buffer_maybe_shrink_idle(struct Buffer *, ev_tstamp now, ev_tstamp idle_age);
 size_t buffer_peek(const struct Buffer *, void *, size_t);
 size_t buffer_coalesce(struct Buffer *, const void **);

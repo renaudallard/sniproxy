@@ -272,7 +272,7 @@ static void test_buffer_reserve_overflow(void) {
     free_buffer(buffer);
 }
 
-static void test_buffer_maybe_shrink(void) {
+static void test_buffer_maybe_shrink_idle(void) {
     struct Buffer *buffer = new_buffer(16, test_loop);
     char payload[128] = {0};
 
@@ -284,7 +284,12 @@ static void test_buffer_maybe_shrink(void) {
     assert(buffer_pop(buffer, NULL, sizeof(payload)) == sizeof(payload));
     assert(buffer_len(buffer) == 0);
 
-    assert(buffer_maybe_shrink(buffer) == 0);
+    /* Not before it was idle for long enough */
+    ev_tstamp now = buffer->last_recv;
+    assert(buffer_maybe_shrink_idle(buffer, now + 1.0, 2.0) == 0);
+    assert(buffer_size(buffer) >= sizeof(payload));
+
+    assert(buffer_maybe_shrink_idle(buffer, now + 2.0, 2.0) == 0);
     assert(buffer_size(buffer) == 16);
 
     free_buffer(buffer);
@@ -484,7 +489,7 @@ int main(void) {
 
     test_buffer_reserve_overflow();
 
-    test_buffer_maybe_shrink();
+    test_buffer_maybe_shrink_idle();
 
     test_buffer_prepend();
 
