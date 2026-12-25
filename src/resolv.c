@@ -325,10 +325,11 @@ static int resolver_restart_timer_active = 0;
 /* A query no client waits for any more is kept until the child answers
  * it, so that it still counts against the DNS limits. One whose answer
  * never comes, because the child could not deliver it, is given up this
- * long after it was sent, well past any c-ares timeout: new clients would
- * join it, and keep their DNS limits taken, for as long as the hostname is
- * asked for. With the checks this often, its waiting clients get their
- * error before the 60 second idle timeout of their connections. */
+ * long after it was sent, past the time c-ares takes to give up on three
+ * dead servers: new clients would join it, and keep their DNS limits
+ * taken, for as long as the hostname is asked for. With the checks this
+ * often, its waiting clients get their error before the 60 second idle
+ * timeout of their connections. */
 #define RESOLVER_ANSWER_TIMEOUT 50.0
 #define RESOLVER_ABANDONED_CHECK 5.0
 /* An abandoned query never sent, or answered on its first address family
@@ -2036,6 +2037,20 @@ resolver_child_setup_dns(struct ev_loop *loop, char **nameservers,
         warn("resolver: cache_ttl needs c-ares 1.23 or later, "
                 "answers are not cached");
 #endif
+
+    /* The defaults differ between c-ares versions: a lookup could run for
+     * 75 seconds, longer than RESOLVER_ANSWER_TIMEOUT, with old ones, and
+     * for less than two with new ones once the name server was fast. With
+     * these, up to three dead servers are given up in under 45 seconds. */
+    options.timeout = 2000;
+#ifdef ARES_OPT_MAXTIMEOUTMS
+    options.tries = 5;
+    options.maxtimeout = 3000;
+    optmask |= ARES_OPT_MAXTIMEOUTMS;
+#else
+    options.tries = 3;
+#endif
+    optmask |= ARES_OPT_TIMEOUTMS | ARES_OPT_TRIES;
 
     /* When c-ares gets a UDP answer it cannot parse, it closes the socket
      * and counts a try against every query on it. One query to a socket,

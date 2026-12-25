@@ -520,6 +520,12 @@ records arrive, and use AAAA records only when there is no A record.
 ipv6_first: query for both A and AAAA records, answer as soon as AAAA
 records arrive, and use A records only when there is no AAAA record.
 
+A query is sent up to five times to each server, waiting at most 2 seconds
+for the first answer and 3 for the later ones, or up to three times,
+waiting 2, 4 and 8 seconds, when built with c-ares older than 1.22. The
+\fBtimeout\fR and \fBattempts\fR options of \fBresolv.conf\fR(5) are
+not used.
+
 CNAME records are followed. When several records of the chosen family
 are returned, one of them is picked at random, or by the client address
 with \fBbackend_affinity\fR.
