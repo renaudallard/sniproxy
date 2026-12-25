@@ -57,9 +57,6 @@
 #include "binder.h"
 #include <fcntl.h>
 #include <unistd.h>
-#if defined(__FreeBSD__) && defined(HAVE_CAPSICUM)
-#include <libgen.h>
-#endif
 
 
 struct LoggerBuilder {
@@ -725,9 +722,6 @@ init_config(const char *filename, struct ev_loop *loop, int fatal_on_perm_error)
 
     fclose(file);
 
-    /* Reset global ACL policy state - only needed during parsing */
-    global_acl_policy = GLOBAL_ACL_POLICY_UNSET;
-
     /* An empty file, or a pipe read to its end before, parses without
      * error; applied by a reload it would close every listener */
     if (config != NULL && SLIST_EMPTY(&config->listeners)) {
@@ -840,9 +834,7 @@ free_config(struct Config *config, struct ev_loop *loop) {
     free(config->pidfile);
 
     free_string_vector(config->resolver.nameservers);
-    config->resolver.nameservers = NULL;
     free_string_vector(config->resolver.search);
-    config->resolver.search = NULL;
 
     logger_ref_put(config->access_log);
     logger_ref_put(config->error_log);
@@ -994,9 +986,6 @@ reload_config(struct Config *config, struct ev_loop *loop) {
 
 static int
 parse_size_value(const char *value, size_t min, size_t max, size_t *out) {
-    if (value == NULL || out == NULL)
-        return -1;
-
     if (strchr(value, '-') != NULL)
         return -1;
 
@@ -1084,9 +1073,6 @@ accept_http_max_headers(struct Config *config, const char *value) {
     char *endptr = NULL;
     unsigned long parsed;
 
-    if (value == NULL)
-        return -1;
-
     errno = 0;
     parsed = strtoul(value, &endptr, 10);
     if (errno != 0 || endptr == value || *endptr != '\0') {
@@ -1106,9 +1092,6 @@ accept_http_max_headers(struct Config *config, const char *value) {
 
 static int
 accept_tcp_fastopen(struct Config *config, const char *value) {
-    if (value == NULL)
-        return 0;
-
     int enabled = parse_boolean(value);
     if (enabled < 0) {
         err("Invalid tcp_fastopen value '%s' (expected yes or no)", value);
@@ -1144,9 +1127,6 @@ static void
 free_listener_acl_builder(struct ListenerACLBuilder *builder) {
     struct ListenerACLRule *rule;
 
-    if (builder == NULL)
-        return;
-
     while ((rule = SLIST_FIRST(&builder->rules)) != NULL) {
         SLIST_REMOVE_HEAD(&builder->rules, entries);
         free(rule);
@@ -1168,9 +1148,6 @@ new_listener_acl_rule_from_cidr(const char *value) {
     char *prefix = NULL;
     char *endptr = NULL;
     long prefix_len;
-
-    if (value == NULL)
-        return NULL;
 
     tmp = strdup(value);
     if (tmp == NULL) {
@@ -1260,8 +1237,6 @@ new_listener_acl_value(void) {
 static void
 cleanup_listener_acl_value(void *value_ptr) {
     struct ListenerACLRuleValue *value = (struct ListenerACLRuleValue *)value_ptr;
-    if (value == NULL)
-        return;
 
     free(value->value);
     free(value);
@@ -1269,9 +1244,6 @@ cleanup_listener_acl_value(void *value_ptr) {
 
 static int
 accept_listener_acl_value(struct ListenerACLRuleValue *entry, const char *value) {
-    if (entry == NULL || value == NULL)
-        return 0;
-
     if (entry->value != NULL) {
         err("Unexpected extra token in ACL entry: %s", value);
         return 0;
@@ -1288,17 +1260,12 @@ accept_listener_acl_value(struct ListenerACLRuleValue *entry, const char *value)
 
 static int
 end_listener_acl_value(struct ListenerACLBuilder *builder, struct ListenerACLRuleValue *entry) {
-    int result = 0;
-
-    if (builder == NULL || entry == NULL)
-        return 0;
-
     if (entry->value == NULL) {
         err("ACL entry must specify an address or network");
         return 0;
     }
 
-    result = accept_listener_acl_cidr(builder, entry->value);
+    int result = accept_listener_acl_cidr(builder, entry->value);
 
     if (result > 0) {
         free(entry->value);
@@ -1310,9 +1277,6 @@ end_listener_acl_value(struct ListenerACLBuilder *builder, struct ListenerACLRul
 
 static int
 accept_listener_acl_policy(struct ListenerACLBuilder *builder, const char *policy) {
-    if (builder == NULL || policy == NULL)
-        return 0;
-
     if (strcasecmp(policy, "allow_except") == 0) {
         if (global_acl_policy == GLOBAL_ACL_POLICY_DENY) {
             err("acl allow_except and deny_except stanzas are mutually exclusive");
@@ -1339,9 +1303,6 @@ static int
 accept_listener_acl_cidr(struct ListenerACLBuilder *builder, const char *value) {
     struct ListenerACLRule *rule;
 
-    if (builder == NULL || value == NULL)
-        return 0;
-
     rule = new_listener_acl_rule_from_cidr(value);
     if (rule == NULL)
         return 0;
@@ -1352,9 +1313,6 @@ accept_listener_acl_cidr(struct ListenerACLBuilder *builder, const char *value) 
 
 static int
 end_listener_acl_stanza(struct Listener *listener, struct ListenerACLBuilder *builder) {
-    if (listener == NULL || builder == NULL)
-        return 0;
-
     if (listener->acl_mode != LISTENER_ACL_MODE_DISABLED ||
             !SLIST_EMPTY(&listener->acl_rules)) {
         err("Duplicate ACL definition for listener");
@@ -1383,9 +1341,6 @@ end_listener_acl_stanza(struct Listener *listener, struct ListenerACLBuilder *bu
 
 static int
 accept_backend_acl_policy(struct ListenerACLBuilder *builder, const char *policy) {
-    if (builder == NULL || policy == NULL)
-        return 0;
-
     if (strcasecmp(policy, "allow_except") == 0) {
         builder->mode = LISTENER_ACL_MODE_ALLOW_EXCEPT;
     } else if (strcasecmp(policy, "deny_except") == 0) {
@@ -1400,9 +1355,6 @@ accept_backend_acl_policy(struct ListenerACLBuilder *builder, const char *policy
 
 static int
 end_backend_acl_stanza(struct Config *config, struct ListenerACLBuilder *builder) {
-    if (config == NULL || builder == NULL)
-        return 0;
-
     if (config->backend_acl_mode != LISTENER_ACL_MODE_DISABLED ||
             !SLIST_EMPTY(&config->backend_acl_rules)) {
         err("Duplicate backend_acl definition");
@@ -1421,16 +1373,12 @@ enum path_canon_result {
     PATH_CANON_OK = 0,
     PATH_CANON_NOT_ABSOLUTE,
     PATH_CANON_PARENT_REFERENCE,
-    PATH_CANON_TOO_LONG,
-    PATH_CANON_INVALID
+    PATH_CANON_TOO_LONG
 };
 
 static enum path_canon_result
 canonicalize_absolute_path(const char *path, char *normalized,
         size_t normalized_len) {
-    if (path == NULL || normalized == NULL || normalized_len == 0)
-        return PATH_CANON_INVALID;
-
     if (*path != '/')
         return PATH_CANON_NOT_ABSOLUTE;
 
@@ -1441,13 +1389,6 @@ canonicalize_absolute_path(const char *path, char *normalized,
     while (*p == '/')
         p++;
 
-    if (*p == '\0') {
-        if (out >= normalized_len)
-            return PATH_CANON_TOO_LONG;
-        normalized[out] = '\0';
-        return PATH_CANON_OK;
-    }
-
     while (*p != '\0') {
         const char *component = p;
         while (*p != '/' && *p != '\0')
@@ -1456,9 +1397,6 @@ canonicalize_absolute_path(const char *path, char *normalized,
 
         while (*p == '/')
             p++;
-
-        if (len == 0)
-            continue;
 
         if (len == 1 && component[0] == '.')
             continue;
@@ -1490,11 +1428,6 @@ canonicalize_absolute_path(const char *path, char *normalized,
 static int
 validate_config_path(const char *setting, const char *path,
         char **normalized_out) {
-    if (path == NULL || setting == NULL) {
-        err("Invalid %s path", setting != NULL ? setting : "(unknown)");
-        return 0;
-    }
-
     char normalized[PATH_MAX];
     enum path_canon_result result = canonicalize_absolute_path(path, normalized,
             sizeof(normalized));
@@ -1511,19 +1444,12 @@ validate_config_path(const char *setting, const char *path,
         case PATH_CANON_TOO_LONG:
             err("%s path is too long after normalization: %s", setting, path);
             return 0;
-        case PATH_CANON_INVALID:
-        default:
-            err("Invalid %s path", setting);
-            return 0;
     }
 
-    if (normalized_out != NULL) {
-        char *copy = strdup(normalized);
-        if (copy == NULL) {
-            err("%s: strdup", __func__);
-            return 0;
-        }
-        *normalized_out = copy;
+    *normalized_out = strdup(normalized);
+    if (*normalized_out == NULL) {
+        err("%s: strdup", __func__);
+        return 0;
     }
 
     return 1;
@@ -1578,7 +1504,7 @@ accept_per_ip_connection_rate(struct Config *config, const char *value) {
     char *endptr = NULL;
     double rate = strtod(value, &endptr);
 
-    if (endptr == value || (endptr != NULL && *endptr != '\0')) {
+    if (endptr == value || *endptr != '\0') {
         err("Unable to parse per_ip_connection_rate '%s'", value);
         return 0;
     }
@@ -1598,9 +1524,6 @@ accept_per_ip_connection_rate(struct Config *config, const char *value) {
 
 static int
 accept_per_ip_max_connections(struct Config *config, const char *value) {
-    if (value == NULL)
-        return 0;
-
     if (strchr(value, '-') != NULL) {
         err("Invalid per_ip_max_connections '%s'", value);
         return 0;
@@ -1609,7 +1532,7 @@ accept_per_ip_max_connections(struct Config *config, const char *value) {
     errno = 0;
     char *end = NULL;
     unsigned long long limit = strtoull(value, &end, 10);
-    if (errno != 0 || end == value || (end != NULL && *end != '\0')) {
+    if (errno != 0 || end == value || *end != '\0') {
         err("Unable to parse per_ip_max_connections '%s'", value);
         return 0;
     }
@@ -1626,9 +1549,6 @@ accept_per_ip_max_connections(struct Config *config, const char *value) {
 
 static int
 accept_idle_timeout(struct Config *config, const char *value) {
-    if (value == NULL)
-        return 0;
-
     if (strchr(value, '-') != NULL) {
         err("Invalid idle_timeout '%s'", value);
         return 0;
@@ -1637,7 +1557,7 @@ accept_idle_timeout(struct Config *config, const char *value) {
     errno = 0;
     char *end = NULL;
     unsigned long seconds = strtoul(value, &end, 10);
-    if (errno != 0 || end == value || (end != NULL && *end != '\0')) {
+    if (errno != 0 || end == value || *end != '\0') {
         err("Unable to parse idle_timeout '%s'", value);
         return 0;
     }
@@ -1654,9 +1574,6 @@ accept_idle_timeout(struct Config *config, const char *value) {
 
 static int
 accept_per_ip_ipv6_prefix(struct Config *config, const char *value) {
-    if (value == NULL)
-        return 0;
-
     if (strchr(value, '-') != NULL) {
         err("Invalid per_ip_ipv6_prefix '%s'", value);
         return 0;
@@ -1665,7 +1582,7 @@ accept_per_ip_ipv6_prefix(struct Config *config, const char *value) {
     errno = 0;
     char *end = NULL;
     unsigned long prefix = strtoul(value, &end, 10);
-    if (errno != 0 || end == value || (end != NULL && *end != '\0')) {
+    if (errno != 0 || end == value || *end != '\0') {
         err("Unable to parse per_ip_ipv6_prefix '%s'", value);
         return 0;
     }
@@ -1681,9 +1598,6 @@ accept_per_ip_ipv6_prefix(struct Config *config, const char *value) {
 
 static int
 accept_max_connections(struct Config *config, const char *value) {
-    if (value == NULL)
-        return 0;
-
     if (strchr(value, '-') != NULL) {
         err("Invalid max_connections '%s'", value);
         return 0;
@@ -1692,7 +1606,7 @@ accept_max_connections(struct Config *config, const char *value) {
     errno = 0;
     char *end = NULL;
     unsigned long long limit = strtoull(value, &end, 10);
-    if (errno != 0 || end == value || (end != NULL && *end != '\0')) {
+    if (errno != 0 || end == value || *end != '\0') {
         err("Unable to parse max_connections '%s'", value);
         return 0;
     }
@@ -1712,7 +1626,7 @@ accept_io_collect_interval(struct Config *config, const char *value) {
     char *endptr = NULL;
     double interval = strtod(value, &endptr);
 
-    if (endptr == value || (endptr != NULL && *endptr != '\0')) {
+    if (endptr == value || *endptr != '\0') {
         err("Unable to parse io_collect_interval '%s'", value);
         return 0;
     }
@@ -1740,7 +1654,7 @@ accept_timeout_collect_interval(struct Config *config, const char *value) {
     char *endptr = NULL;
     double interval = strtod(value, &endptr);
 
-    if (endptr == value || (endptr != NULL && *endptr != '\0')) {
+    if (endptr == value || *endptr != '\0') {
         err("Unable to parse timeout_collect_interval '%s'", value);
         return 0;
     }
@@ -1846,8 +1760,6 @@ new_logger_builder(void) {
         return NULL;
     }
 
-    lb->filename = NULL;
-    lb->syslog_facility = NULL;
     lb->priority = LOG_NOTICE;
 
     return lb;
@@ -1856,8 +1768,6 @@ new_logger_builder(void) {
 static void
 cleanup_logger_builder(void *lb_ptr) {
     struct LoggerBuilder *lb = (struct LoggerBuilder *)lb_ptr;
-    if (lb == NULL)
-        return;
 
     free((char *)lb->filename);
     free((char *)lb->syslog_facility);
@@ -1866,9 +1776,6 @@ cleanup_logger_builder(void *lb_ptr) {
 
 static int
 accept_logger_filename(struct LoggerBuilder *lb, const char *filename) {
-    if (lb == NULL)
-        return 0;
-
     /* Also catches a listener's access_log given a filename both as its
      * argument and in its block */
     if (lb->filename != NULL) {
@@ -1887,9 +1794,6 @@ accept_logger_filename(struct LoggerBuilder *lb, const char *filename) {
 
 static int
 accept_logger_syslog_facility(struct LoggerBuilder *lb, const char *facility) {
-    if (lb == NULL)
-        return 0;
-
     if (lb->syslog_facility != NULL) {
         err("Duplicate syslog facility '%s'", facility);
         return 0;
@@ -1913,9 +1817,6 @@ accept_logger_syslog_facility(struct LoggerBuilder *lb, const char *facility) {
 
 static int
 accept_logger_priority(struct LoggerBuilder *lb, const char *priority) {
-    if (lb == NULL)
-        return 0;
-
     const struct {
         const char *name;
         int priority;
@@ -1930,7 +1831,7 @@ accept_logger_priority(struct LoggerBuilder *lb, const char *priority) {
         { "debug",      LOG_DEBUG },
     };
 
-    if (priority == NULL || *priority == '\0') {
+    if (*priority == '\0') {
         err("Empty log priority");
         return -1;
     }
@@ -1955,11 +1856,10 @@ static int
 end_error_logger_stanza(struct Config *config, struct LoggerBuilder *lb) {
     struct Logger *logger = NULL;
 
-    if (config->seen_error_log) {
+    if (config->error_log != NULL) {
         err("Duplicate error_log block");
         return -1;
     }
-    config->seen_error_log = 1;
 
     if (lb->filename != NULL && lb->syslog_facility == NULL)
         logger = new_file_logger(lb->filename);
@@ -1977,7 +1877,6 @@ end_error_logger_stanza(struct Config *config, struct LoggerBuilder *lb) {
     /* Stage the logger in the config; it becomes the default error
      * logger only once the whole file has parsed and validated, so a
      * failed reload does not switch the running error log. */
-    logger_ref_put(config->error_log);
     config->error_log = logger_ref_get(logger);
 
     cleanup_logger_builder(lb);
@@ -1988,11 +1887,10 @@ static int
 end_global_access_logger_stanza(struct Config *config, struct LoggerBuilder *lb) {
     struct Logger *logger = NULL;
 
-    if (config->seen_access_log) {
+    if (config->access_log != NULL) {
         err("Duplicate access_log block");
         return -1;
     }
-    config->seen_access_log = 1;
 
     if (lb->filename != NULL && lb->syslog_facility == NULL)
         logger = new_file_logger(lb->filename);
@@ -2007,7 +1905,6 @@ end_global_access_logger_stanza(struct Config *config, struct LoggerBuilder *lb)
         return -1;
 
     set_logger_priority(logger, lb->priority);
-    logger_ref_put(config->access_log);
     config->access_log = logger_ref_get(logger);
 
     cleanup_logger_builder(lb);
@@ -2036,7 +1933,6 @@ end_listener_access_logger_stanza(struct Listener *listener, struct LoggerBuilde
         return -1;
 
     set_logger_priority(logger, lb->priority);
-    logger_ref_put(listener->access_log);
     listener->access_log = logger_ref_get(logger);
 
     cleanup_logger_builder(lb);
@@ -2048,9 +1944,6 @@ new_resolver_config(void) {
     struct ResolverConfig *resolver = calloc(1, sizeof(struct ResolverConfig));
 
     if (resolver != NULL) {
-        resolver->nameservers = NULL;
-        resolver->search = NULL;
-        resolver->mode = 0;
         resolver->max_concurrent_queries = DEFAULT_DNS_QUERY_CONCURRENCY;
         resolver->max_queries_per_client = DEFAULT_DNS_QUERIES_PER_CLIENT;
         resolver->dnssec_validation_mode = DEFAULT_DNSSEC_VALIDATION_MODE;
@@ -2062,8 +1955,6 @@ new_resolver_config(void) {
 static void
 cleanup_resolver_config(void *resolver_ptr) {
     struct ResolverConfig *resolver = (struct ResolverConfig *)resolver_ptr;
-    if (resolver == NULL)
-        return;
 
     free_string_vector(resolver->nameservers);
     free_string_vector(resolver->search);
@@ -2104,10 +1995,8 @@ append_to_string_vector(char ***vector_ptr, const char *string) {
 
 static void
 free_string_vector(char **vector) {
-    for (int i = 0; vector != NULL && vector[i] != NULL; i++) {
+    for (int i = 0; vector != NULL && vector[i] != NULL; i++)
         free(vector[i]);
-        vector[i] = NULL;
-    }
 
     free(vector);
 }
@@ -2236,8 +2125,7 @@ accept_resolver_nameserver(struct ResolverConfig *resolver, const char *nameserv
                 struct Address *sni_address = new_address(sni_buf);
                 if (sni_address == NULL || !address_is_hostname(sni_address)) {
                     free(dot_target_copy);
-                    if (sni_address != NULL)
-                        free(sni_address);
+                    free(sni_address);
                     err("resolver nameserver '%s' has an invalid TLS hostname '%s'", nameserver, sni_buf);
                     return -1;
                 }
@@ -2298,7 +2186,7 @@ accept_resolver_nameserver(struct ResolverConfig *resolver, const char *nameserv
 
 static int
 accept_resolver_search(struct ResolverConfig *resolver, const char *search) {
-    if (search == NULL || *search == '\0') {
+    if (*search == '\0') {
         err("Empty resolver search domain");
         return -1;
     }
@@ -2307,7 +2195,7 @@ accept_resolver_search(struct ResolverConfig *resolver, const char *search) {
 
 static int
 accept_resolver_mode(struct ResolverConfig *resolver, const char *mode) {
-    if (mode == NULL || *mode == '\0') {
+    if (*mode == '\0') {
         err("Empty resolver mode");
         return -1;
     }
@@ -2324,7 +2212,7 @@ accept_resolver_mode(struct ResolverConfig *resolver, const char *mode) {
 
 static int
 accept_resolver_dnssec_validation(struct ResolverConfig *resolver, const char *value) {
-    if (value == NULL || *value == '\0')
+    if (*value == '\0')
         return -1;
 
     if (strcasecmp(value, "off") == 0 || strcasecmp(value, "no") == 0 ||
@@ -2448,11 +2336,6 @@ end_resolver_stanza(struct Config *config, struct ResolverConfig *resolver) {
         warn("resolver: mixing dot:// and cleartext nameservers allows "
                 "fallback to unauthenticated DNS; list only dot:// entries "
                 "to require DNS-over-TLS");
-
-    free_string_vector(config->resolver.nameservers);
-    config->resolver.nameservers = NULL;
-    free_string_vector(config->resolver.search);
-    config->resolver.search = NULL;
 
     config->resolver = *resolver;
     free(resolver);
