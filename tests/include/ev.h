@@ -81,6 +81,18 @@ ev_loop_new(unsigned int flags) {
     return calloc(1, sizeof(struct ev_loop));
 }
 
+static inline ev_tstamp
+ev_time(void) {
+    return 0.0;
+}
+
+static inline void
+ev_feed_fd_event(struct ev_loop *loop, int fd, int revents) {
+    (void)loop;
+    (void)fd;
+    (void)revents;
+}
+
 static inline void
 ev_loop_destroy(struct ev_loop *loop) {
     if (loop == NULL || loop == EV_DEFAULT)
