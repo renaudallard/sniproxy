@@ -53,7 +53,6 @@ void closefrom(int);
 static inline int
 set_cloexec(int fd)
 {
-#ifdef FD_CLOEXEC
     int flags = fcntl(fd, F_GETFD);
     if (flags == -1)
         return -1;
@@ -62,10 +61,6 @@ set_cloexec(int fd)
         return fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
 
     return 0;
-#else
-    (void)fd;
-    return 0;
-#endif
 }
 
 /* Keep other processes of the user, a compromised helper included, from
@@ -336,9 +331,9 @@ helper_report_status(pid_t pid, int status)
  * Reap a helper process that has been told to exit, giving it up to a
  * second, then kill it: one that is stuck, or stopped, which SIGKILL ends
  * too, must not hold up the main process. One in a write to a file system
- * that hangs outlives even that, for which it gets another second. A helper that cannot be
- * killed, a binder still running as root seen from the unprivileged main
- * process, is left to init rather than waited for.
+ * that hangs outlives even that, for which it gets another second. A helper
+ * that cannot be killed, a binder still running as root seen from the
+ * unprivileged main process, is left to init rather than waited for.
  */
 static inline void
 helper_wait_exit(pid_t pid)
