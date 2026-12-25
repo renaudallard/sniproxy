@@ -56,11 +56,13 @@ rm -rf $RPM_BUILD_ROOT
 %post
 if [ -x /usr/bin/systemctl ]; then
     /usr/bin/systemctl daemon-reload >/dev/null 2>&1 || :
+    # On an upgrade the new program takes over
+    [ $1 -gt 1 ] && /usr/bin/systemctl try-restart sniproxy.service >/dev/null 2>&1 || :
 fi
 
 %preun
 if [ $1 -eq 0 ] && [ -x /usr/bin/systemctl ]; then
-    /usr/bin/systemctl --no-reload --quiet stop sniproxy.service 2>/dev/null || :
+    /usr/bin/systemctl --no-reload --quiet disable --now sniproxy.service >/dev/null 2>&1 || :
 fi
 
 %postun
