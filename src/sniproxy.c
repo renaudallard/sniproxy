@@ -38,22 +38,16 @@
 #include <sys/time.h>
 #include <sys/resource.h>
 #include <signal.h>
-#include <sys/wait.h>
 #ifdef __linux__
 #include <sys/prctl.h>
 #endif
 #include <errno.h>
 #include <stddef.h>
-#ifdef HAVE_BSD_STDLIB_H
-#include <bsd/stdlib.h>
-#endif
 #ifdef HAVE_BSD_UNISTD_H
 #include <bsd/unistd.h>
 #endif
 #include <sys/un.h>
-#ifdef __OpenBSD__
 #include <limits.h>
-#endif
 #include <ev.h>
 #include <openssl/err.h>
 #include "binder.h"
@@ -85,7 +79,6 @@ static int config_has_unix_listener(const struct Config *);
 static int config_uses_transparent_proxy(const struct Config *);
 static void perror_exit(const char *);
 static void signal_cb(struct ev_loop *, struct ev_signal *, int revents);
-static void sigchld_cb(struct ev_loop *, struct ev_signal *, int revents);
 static void child_cb(struct ev_loop *, struct ev_child *, int revents);
 static void early_signal_cb(int);
 static void rename_main_process(void);
@@ -118,7 +111,6 @@ static struct ev_signal sighup_watcher;
 static struct ev_signal sigusr1_watcher;
 static struct ev_signal sigint_watcher;
 static struct ev_signal sigterm_watcher;
-static struct ev_signal sigchld_watcher;
 static struct ev_child child_watcher;
 /* A reload or dump requested before the event loop took the signals */
 static volatile sig_atomic_t early_sighup = 0;
@@ -240,11 +232,6 @@ static void
 openbsd_unveil_dump_dir(uid_t uid, gid_t gid) {
     char dirs[2][PATH_MAX];
     struct stat st;
-
-    /* drop_perms() refuses a start without root as another user: make
-     * nothing for it */
-    if (geteuid() != 0 && geteuid() != uid)
-        return;
 
     (void)strlcpy(dirs[0], "/var/run/sniproxy", sizeof(dirs[0]));
     (void)snprintf(dirs[1], sizeof(dirs[1]), "/tmp/sniproxy-%lu",
@@ -407,7 +394,7 @@ main(int argc, char **argv) {
                     errno = 0;
                     char *endptr = NULL;
                     unsigned long value = strtoul(optarg, &endptr, 10);
-                    if (errno != 0 || endptr == optarg || (endptr != NULL && *endptr != '\0')) {
+                    if (errno != 0 || endptr == optarg || *endptr != '\0') {
                         err("Invalid file descriptor limit '%s'", optarg);
                         return EXIT_FAILURE;
                     }
@@ -629,10 +616,6 @@ main(int argc, char **argv) {
 
     apply_mainloop_settings(loop, config);
 
-#ifdef DEBUG
-    warn("SECURITY WARNING: sniproxy built with DEBUG; stack traces and memory addresses may be logged. Not for production use.");
-#endif
-
 #ifdef __OpenBSD__
     {
         struct openbsd_unveil_data data = {
@@ -669,7 +652,6 @@ main(int argc, char **argv) {
         while (listener != NULL) {
             openbsd_unveil_address(listener->address, "rwc", 1);
             openbsd_unveil_address(listener->fallback_address, "rw", 0);
-            openbsd_unveil_address(listener->source_address, "rwc", 0);
             listener = SLIST_NEXT(listener, entries);
         }
 
@@ -791,12 +773,10 @@ main(int argc, char **argv) {
     ev_signal_init(&sigusr1_watcher, signal_cb, SIGUSR1);
     ev_signal_init(&sigint_watcher, signal_cb, SIGINT);
     ev_signal_init(&sigterm_watcher, signal_cb, SIGTERM);
-    ev_signal_init(&sigchld_watcher, sigchld_cb, SIGCHLD);
     ev_signal_start(loop, &sighup_watcher);
     ev_signal_start(loop, &sigusr1_watcher);
     ev_signal_start(loop, &sigint_watcher);
     ev_signal_start(loop, &sigterm_watcher);
-    ev_signal_start(loop, &sigchld_watcher);
     /* On the default loop libev reaps the children itself, and only hands
      * their status to child watchers */
     ev_child_init(&child_watcher, child_cb, 0, 0);
@@ -862,8 +842,7 @@ main(int argc, char **argv) {
     free_connections(loop);
     resolv_shutdown(loop);
 
-    if (config->pidfile != NULL)
-        pidfile_cleanup();
+    pidfile_cleanup();
 
     free_config(config, loop);
 
@@ -943,8 +922,6 @@ daemonize(void) {
     umask(077);
 
     ev_default_fork();
-
-    return;
 }
 
 /* Set the file descriptor limit to that of -n, or as near as allowed.
@@ -1177,18 +1154,12 @@ usage(void) {
 
 static void
 apply_mainloop_settings(struct ev_loop *loop, const struct Config *cfg) {
-    if (loop == NULL || cfg == NULL)
-        return;
-
     ev_set_io_collect_interval(loop, cfg->io_collect_interval);
     ev_set_timeout_collect_interval(loop, cfg->timeout_collect_interval);
 }
 
 static size_t
 effective_max_connections(const struct Config *cfg) {
-    if (cfg == NULL)
-        return 0;
-
     if (cfg->max_connections > 0)
         return cfg->max_connections;
 
@@ -1214,9 +1185,6 @@ parse_min_tls_version(const char *value, uint8_t *major, uint8_t *minor) {
     char *endptr = NULL;
     long parsed_major;
     long parsed_minor;
-
-    if (value == NULL || major == NULL || minor == NULL)
-        return 0;
 
     errno = 0;
     parsed_major = strtol(value, &endptr, 10);
@@ -1361,19 +1329,6 @@ signal_cb(struct ev_loop *loop, struct ev_signal *w, int revents) {
                 ev_unloop(loop, EVUNLOOP_ALL);
         }
     }
-}
-
-static void
-sigchld_cb(struct ev_loop *loop __attribute__((unused)),
-        struct ev_signal *w __attribute__((unused)),
-        int revents __attribute__((unused))) {
-    /* Reap zombie children promptly.  Subsystem-specific waitpid() calls
-     * in logger, resolver, and binder already handle ECHILD gracefully. */
-    pid_t pid;
-    int status;
-
-    while ((pid = waitpid(-1, &status, WNOHANG)) > 0)
-        helper_report_status(pid, status);
 }
 
 static void
