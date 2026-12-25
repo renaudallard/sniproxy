@@ -160,8 +160,13 @@ parse_config_depth(void *context, FILE *cfg, const struct Keyword *grammar,
                     keyword = NULL;
                     sub_context = NULL;
                 } else {
-                    err("Block without a directive before it in %s context",
-                            context_name);
+                    if (keyword == NULL)
+                        err("Block without a directive before it in %s "
+                                "context", context_name);
+                    else
+                        err("%s in %s context takes no block",
+                                keyword->keyword != NULL ? keyword->keyword :
+                                "An entry", context_name);
                     cleanup_keyword_context(keyword, sub_context);
                     return -1;
                 }
