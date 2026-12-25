@@ -1183,7 +1183,7 @@ connection_pass_eof(struct Connection *con, struct ev_loop *loop) {
 static int
 client_lingers(struct Connection *con, struct ev_loop *loop) {
     if (con->protocol != http_protocol || con->client_eof ||
-            con->server.buffer->rx_bytes > 0)
+            con->server_eof || con->server.buffer->rx_bytes > 0)
         return 0;
 
     buffer_pop(con->client.buffer, NULL, buffer_len(con->client.buffer));
