@@ -2262,44 +2262,6 @@ connections_set_backend_acl(int mode, struct ListenerACLRule_head *rules) {
     }
 }
 
-static int
-backend_acl_rule_match_v4(const struct ListenerACLRule *rule,
-        const struct in_addr *addr) {
-    if (rule->prefix_len == 0)
-        return 1;
-
-    uint32_t mask = rule->prefix_len == 32 ?
-        UINT32_MAX : (~0u << (32 - rule->prefix_len));
-    uint32_t addr_val = ntohl(addr->s_addr);
-    uint32_t net_val = ntohl(rule->network.in.s_addr);
-
-    return (addr_val & mask) == (net_val & mask);
-}
-
-static int
-backend_acl_rule_match_v6(const struct ListenerACLRule *rule,
-        const struct in6_addr *addr) {
-    if (rule->prefix_len == 0)
-        return 1;
-
-    unsigned full_bytes = rule->prefix_len / 8;
-    unsigned remaining_bits = rule->prefix_len % 8;
-
-    if (full_bytes > 0) {
-        if (memcmp(addr->s6_addr, rule->network.in6.s6_addr, full_bytes) != 0)
-            return 0;
-    }
-
-    if (remaining_bits > 0 && full_bytes < sizeof(rule->network.in6.s6_addr)) {
-        uint8_t mask = (uint8_t)(0xFF << (8 - remaining_bits));
-        if ((addr->s6_addr[full_bytes] & mask) !=
-                (rule->network.in6.s6_addr[full_bytes] & mask))
-            return 0;
-    }
-
-    return 1;
-}
-
 /* The unspecified address, which connect() takes to mean the local host */
 static int
 sockaddr_is_unspecified(const struct sockaddr_storage *addr) {
@@ -2415,49 +2377,7 @@ backend_acl_allows(const struct sockaddr_storage *addr) {
     if (sockaddr_is_unspecified(addr))
         return 0;
 
-    const struct ListenerACLRule *rule;
-    int matched = 0;
-
-    if (addr->ss_family == AF_INET) {
-        const struct sockaddr_in *sin = (const struct sockaddr_in *)addr;
-        SLIST_FOREACH(rule, &backend_acl_rules, entries) {
-            if (rule->family == AF_INET &&
-                    backend_acl_rule_match_v4(rule, &sin->sin_addr)) {
-                matched = 1;
-                break;
-            }
-        }
-    } else if (addr->ss_family == AF_INET6) {
-        const struct sockaddr_in6 *sin6 = (const struct sockaddr_in6 *)addr;
-        if (IN6_IS_ADDR_V4MAPPED(&sin6->sin6_addr)) {
-            struct in_addr v4;
-            memcpy(&v4.s_addr, &sin6->sin6_addr.s6_addr[12],
-                    sizeof(v4.s_addr));
-            SLIST_FOREACH(rule, &backend_acl_rules, entries) {
-                if (rule->family == AF_INET &&
-                        backend_acl_rule_match_v4(rule, &v4)) {
-                    matched = 1;
-                    break;
-                }
-            }
-        } else {
-            SLIST_FOREACH(rule, &backend_acl_rules, entries) {
-                if (rule->family == AF_INET6 &&
-                        backend_acl_rule_match_v6(rule, &sin6->sin6_addr)) {
-                    matched = 1;
-                    break;
-                }
-            }
-        }
-    }
-
-    if (backend_acl_mode == LISTENER_ACL_MODE_ALLOW_EXCEPT)
-        return matched ? 0 : 1;
-
-    if (backend_acl_mode == LISTENER_ACL_MODE_DENY_EXCEPT)
-        return matched ? 1 : 0;
-
-    return 1;
+    return acl_rules_allow(backend_acl_mode, &backend_acl_rules, addr);
 }
 
 void

@@ -107,5 +107,7 @@ void listener_ref_put(struct Listener *);
 struct Listener *listener_ref_get(struct Listener *);
 void cleanup_listener(void *);
 int listener_acl_allows(const struct Listener *, const struct sockaddr_storage *);
+int acl_rules_allow(enum ListenerACLMode, const struct ListenerACLRule_head *,
+        const struct sockaddr_storage *);
 
 #endif

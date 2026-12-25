@@ -79,7 +79,7 @@ static void listener_acl_clear(struct Listener *);
 static int listener_tcp_fastopen;
 static uid_t listener_socket_uid = (uid_t)-1;
 static void listener_acl_move(struct Listener *, struct Listener *);
-static int listener_acl_contains(const struct Listener *, const struct sockaddr_storage *);
+static int acl_rules_contain(const struct ListenerACLRule_head *, const struct sockaddr_storage *);
 static int listener_acl_rule_match_v4(const struct ListenerACLRule *, const struct in_addr *);
 static int listener_acl_rule_match_v6(const struct ListenerACLRule *, const struct in6_addr *);
 static const char *listener_acl_rule_to_string(const struct ListenerACLRule *, char *, size_t);
@@ -123,9 +123,6 @@ listener_acl_move(struct Listener *dst, struct Listener *src) {
 
 static int
 listener_acl_rule_match_v4(const struct ListenerACLRule *rule, const struct in_addr *addr) {
-    if (rule == NULL || addr == NULL)
-        return 0;
-
     if (rule->prefix_len == 0)
         return 1;
 
@@ -138,9 +135,6 @@ listener_acl_rule_match_v4(const struct ListenerACLRule *rule, const struct in_a
 
 static int
 listener_acl_rule_match_v6(const struct ListenerACLRule *rule, const struct in6_addr *addr) {
-    if (rule == NULL || addr == NULL)
-        return 0;
-
     if (rule->prefix_len == 0)
         return 1;
 
@@ -163,15 +157,12 @@ listener_acl_rule_match_v6(const struct ListenerACLRule *rule, const struct in6_
 }
 
 static int
-listener_acl_contains(const struct Listener *listener, const struct sockaddr_storage *addr) {
+acl_rules_contain(const struct ListenerACLRule_head *rules, const struct sockaddr_storage *addr) {
     const struct ListenerACLRule *rule;
-
-    if (listener == NULL || addr == NULL)
-        return 0;
 
     if (addr->ss_family == AF_INET) {
         const struct sockaddr_in *sin = (const struct sockaddr_in *)addr;
-        SLIST_FOREACH(rule, &listener->acl_rules, entries) {
+        SLIST_FOREACH(rule, rules, entries) {
             if (rule->family == AF_INET &&
                     listener_acl_rule_match_v4(rule, &sin->sin_addr))
                 return 1;
@@ -181,13 +172,13 @@ listener_acl_contains(const struct Listener *listener, const struct sockaddr_sto
         if (IN6_IS_ADDR_V4MAPPED(&sin6->sin6_addr)) {
             struct in_addr v4;
             memcpy(&v4.s_addr, &sin6->sin6_addr.s6_addr[12], sizeof(v4.s_addr));
-            SLIST_FOREACH(rule, &listener->acl_rules, entries) {
+            SLIST_FOREACH(rule, rules, entries) {
                 if (rule->family == AF_INET &&
                         listener_acl_rule_match_v4(rule, &v4))
                     return 1;
             }
         } else {
-            SLIST_FOREACH(rule, &listener->acl_rules, entries) {
+            SLIST_FOREACH(rule, rules, entries) {
                 if (rule->family == AF_INET6 &&
                         listener_acl_rule_match_v6(rule, &sin6->sin6_addr))
                     return 1;
@@ -1196,21 +1187,21 @@ listener_lookup_server_address(const struct Listener *listener,
 int
 listener_acl_allows(const struct Listener *listener,
         const struct sockaddr_storage *addr) {
-    if (listener == NULL)
-        return 0;
+    return acl_rules_allow(listener->acl_mode, &listener->acl_rules, addr);
+}
 
-    if (listener->acl_mode == LISTENER_ACL_MODE_DISABLED)
+/* Whether the rules of a listener's acl or of backend_acl let addr through.
+ * An IPv4-mapped address is matched against the IPv4 rules. */
+int
+acl_rules_allow(enum ListenerACLMode mode,
+        const struct ListenerACLRule_head *rules,
+        const struct sockaddr_storage *addr) {
+    if (mode == LISTENER_ACL_MODE_DISABLED)
         return 1;
 
-    int matched = listener_acl_contains(listener, addr);
+    int matched = acl_rules_contain(rules, addr);
 
-    if (listener->acl_mode == LISTENER_ACL_MODE_ALLOW_EXCEPT)
-        return matched ? 0 : 1;
-
-    if (listener->acl_mode == LISTENER_ACL_MODE_DENY_EXCEPT)
-        return matched ? 1 : 0;
-
-    return 1;
+    return mode == LISTENER_ACL_MODE_DENY_EXCEPT ? matched : !matched;
 }
 
 void
