@@ -647,17 +647,11 @@ binder_main(int sockfd) {
     setproctitle("sniproxy-binder");
 #endif
 
-    /* A binder restarted after the privilege drop must not inherit the
-     * CAP_NET_RAW the main process may keep for "source client". Only
-     * that one goes: started without root but with file capabilities,
-     * the binder still needs CAP_NET_BIND_SERVICE. A binder started as
-     * root on Linux becomes the user sniproxy runs as and keeps only the
-     * capabilities binding needs; elsewhere it needs root to bind. */
-    int caps_rc = getuid() != 0 && geteuid() != 0 ?
-            caps_drop_net_raw() :
-            caps_binder_drop_root(binder_run_uid, binder_run_gid,
-                    binder_unix_listeners);
-    if (caps_rc < 0) {
+    /* The binder keeps only the capabilities binding needs, whether it
+     * was given them or started as root. On Linux root then becomes the
+     * user sniproxy runs as; elsewhere it needs root to bind. */
+    if (caps_limit_binder(binder_run_uid, binder_run_gid,
+                binder_unix_listeners) < 0) {
         err("binder: dropping privileges failed: %s", strerror(errno));
         binder_child_exit(EXIT_FAILURE);
     }

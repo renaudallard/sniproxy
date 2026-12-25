@@ -837,8 +837,8 @@ afterthought.
   options, and the datagrams it sends a firewall mark or any priority in
   the control messages of sendmsg(), which a filter cannot read. The
   binder keeps CAP_NET_BIND_SERVICE, and CAP_DAC_OVERRIDE with a Unix
-  socket listener under `/run` or `/var/run`; the logger and resolver
-  keep none.
+  socket listener under `/run` or `/var/run`, however sniproxy came by
+  them; the logger and resolver keep none.
 - **OpenBSD sandboxing**: every process runs under pledge(2), and the
   main loop and the logger narrow their promises again once startup is
   done. unveil(2) limits the main loop, and the binder and resolver it

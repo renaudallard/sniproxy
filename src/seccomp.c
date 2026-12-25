@@ -916,14 +916,15 @@ caps_drop_all(void) {
     return caps_set(NULL, 0);
 }
 
-/* What a binder started as root uses of it: binding privileged ports,
- * and, with keep_dac_override, unix sockets in a directory under /run
- * that another user may own. It switches to the user sniproxy runs as,
- * so that services trusting a peer by its uid, such as the system
- * manager's control socket, no longer take it for root. Without
+/* What the binder uses of the capabilities it holds: binding privileged
+ * ports, and, with keep_dac_override, unix sockets in a directory under
+ * /run that another user may own. Started as root it switches to the user
+ * sniproxy runs as, so that services trusting a peer by its uid, such as
+ * the system manager's control socket, no longer take it for root. Without
  * keep_dac_override it cannot read the files root owns either. */
 int
-caps_binder_drop_root(uid_t uid, gid_t gid, int keep_dac_override) {
+caps_limit_binder(uid_t uid, gid_t gid, int keep_dac_override) {
+    int is_root = getuid() == 0 || geteuid() == 0;
     static const int wanted[] = { CAP_NET_BIND_SERVICE, CAP_DAC_OVERRIDE };
     size_t wanted_count = keep_dac_override ? 2 : 1;
     struct __user_cap_header_struct hdr;
@@ -931,10 +932,11 @@ caps_binder_drop_root(uid_t uid, gid_t gid, int keep_dac_override) {
     int keep[sizeof(wanted) / sizeof(wanted[0])];
     size_t count = 0;
 
-    if (prctl(PR_SET_KEEPCAPS, 1, 0, 0, 0) < 0 ||
-            setgroups(1, &gid) < 0 || setgid(gid) < 0 || setuid(uid) < 0)
+    if (is_root && (prctl(PR_SET_KEEPCAPS, 1, 0, 0, 0) < 0 ||
+            setgroups(1, &gid) < 0 || setgid(gid) < 0 || setuid(uid) < 0))
         return -1;
-    if (getuid() == 0 || geteuid() == 0 || getgid() == 0 || getegid() == 0) {
+    if (is_root && (getuid() == 0 || geteuid() == 0 || getgid() == 0 ||
+            getegid() == 0)) {
         errno = EPERM;
         return -1;
     }
@@ -952,24 +954,7 @@ caps_binder_drop_root(uid_t uid, gid_t gid, int keep_dac_override) {
 
     if (caps_set(keep, count) < 0)
         return -1;
-    return prctl(PR_SET_KEEPCAPS, 0, 0, 0, 0);
-}
-
-int
-caps_drop_net_raw(void) {
-    struct __user_cap_header_struct hdr;
-    struct __user_cap_data_struct data[_LINUX_CAPABILITY_U32S_3];
-    int i = CAP_TO_INDEX(CAP_NET_RAW);
-
-    memset(&hdr, 0, sizeof(hdr));
-    memset(data, 0, sizeof(data));
-    hdr.version = _LINUX_CAPABILITY_VERSION_3;
-    if (syscall(SYS_capget, &hdr, data) < 0)
-        return -1;
-    data[i].effective &= ~CAP_TO_MASK(CAP_NET_RAW);
-    data[i].permitted &= ~CAP_TO_MASK(CAP_NET_RAW);
-    data[i].inheritable &= ~CAP_TO_MASK(CAP_NET_RAW);
-    return (int)syscall(SYS_capset, &hdr, data);
+    return is_root ? prctl(PR_SET_KEEPCAPS, 0, 0, 0, 0) : 0;
 }
 
 #else /* !(__linux__ && HAVE_LINUX_CAPABILITY_H) */
@@ -999,15 +984,10 @@ caps_drop_all(void) {
 }
 
 int
-caps_binder_drop_root(uid_t uid, gid_t gid, int keep_dac_override) {
+caps_limit_binder(uid_t uid, gid_t gid, int keep_dac_override) {
     (void)uid;
     (void)gid;
     (void)keep_dac_override;
-    return 0;
-}
-
-int
-caps_drop_net_raw(void) {
     return 0;
 }
 
