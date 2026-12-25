@@ -124,10 +124,8 @@ new_address(const char *hostname_or_ip) {
                 >= sizeof(s.un.sun_path))
                 return NULL;
 
-            return apply_port_if_needed(new_address_sa(&s.a,
-                        offsetof(struct sockaddr_un, sun_path) +
-                        strlen(s.un.sun_path) + 1),
-                    has_port, parsed_port);
+            return new_address_sa(&s.a, offsetof(struct sockaddr_un, sun_path) +
+                    strlen(s.un.sun_path) + 1);
         }
 
         /* Trailing port, at most one */
@@ -362,9 +360,6 @@ address_port(const struct Address *addr) {
             const struct sockaddr *sa = address_sa(addr);
             socklen_t sa_len = address_sa_len(addr);
 
-            if (sa == NULL)
-                return 0;
-
             switch (sa->sa_family) {
                 case AF_INET:
                     if (sa_len < sizeof(struct sockaddr_in))
@@ -376,9 +371,6 @@ address_port(const struct Address *addr) {
                         return 0;
                     return ntohs(((struct sockaddr_in6 *)addr->data)
                             ->sin6_port);
-                case AF_UNIX:
-                case AF_UNSPEC:
-                    return 0;
                 default:
                     return 0;
             }
@@ -401,9 +393,6 @@ address_set_port(struct Address *addr, uint16_t port) {
             struct sockaddr *sa = (struct sockaddr *)address_sa(addr);
             socklen_t sa_len = address_sa_len(addr);
 
-            if (sa == NULL)
-                break;
-
             switch (sa->sa_family) {
                 case AF_INET:
                     if (sa_len < sizeof(struct sockaddr_in))
@@ -416,10 +405,6 @@ address_set_port(struct Address *addr, uint16_t port) {
                         break;
                     (((struct sockaddr_in6 *)sa) ->sin6_port) =
                         htons(port);
-                    break;
-                case AF_UNIX:
-                case AF_UNSPEC:
-                    /* no op */
                     break;
                 default:
                     break;
@@ -586,13 +571,11 @@ display_sockaddr(const void *sa_ptr, socklen_t sa_len, char *buffer, size_t buff
             if (pos >= buffer_len)
                 return buffer;
 
-            if (available == 0) {
-                buffer[pos] = '\0';
+            if (available == 0)
                 break;
-            }
 
             const unsigned char *name = (const unsigned char *)sun->sun_path;
-            if (sun->sun_path[0] == '\0' && available > 0) {
+            if (sun->sun_path[0] == '\0') {
                 if (pos + 1 >= buffer_len) {
                     buffer[buffer_len - 1] = '\0';
                     break;
@@ -656,14 +639,8 @@ is_numeric(const char *s) {
 
 static int
 valid_hostname(const char *hostname) {
-    if (hostname == NULL)
-        return 0;
-
     size_t hostname_len = strlen(hostname);
     if (hostname_len < 1 || hostname_len > 255)
-        return 0;
-
-    if (hostname[0] == '.')
         return 0;
 
     const char *hostname_end = hostname + hostname_len;

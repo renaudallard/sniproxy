@@ -151,9 +151,7 @@ parse_boolean(const char *value) {
 }
 
 #if !defined(HAVE_REALLOCARRAY) && !defined(HAVE_BSD_STDLIB_H)
-#include <stdlib.h>
 #include <errno.h>
-#include <stdint.h>
 static inline void *
 sniproxy_reallocarray(void *ptr, size_t nmemb, size_t size)
 {
