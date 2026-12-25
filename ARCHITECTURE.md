@@ -233,8 +233,8 @@ as the kernel does not.
   operational visibility
 
 **Client and Server sub-structures:**
-- `addr`, `local_addr`: Socket addresses
-- `addr_len`, `local_addr_len`: Address lengths
+- `addr`, and `local_addr` of the client: Socket addresses
+- `addr_len`, and `local_addr_len` of the client: Address lengths
 - `watcher`: libev I/O watcher
 - `buffer`: Dynamic ring buffer for data
 
@@ -363,9 +363,8 @@ Asynchronous DNS resolver for backend addresses specified as hostnames.
   requests and results between the main process and the resolver process
   moved from linear counters to xorshift32 and now to arc4random(), unique
   among queries in flight; the IDs in the DNS packets themselves come from
-  c-ares. The lookup's callback data records whether it holds a slot of
-  the DNS query limits (`dns_slot`), so a slot is released exactly once,
-  when the lookup ends.
+  c-ares. A slot of the DNS query limits belongs to the lookup's callback
+  data, so it is released exactly once, when the lookup ends.
 - **Robustness (0.9.0 -> 0.9.6)**: Async-signal-safe signal handlers and
   overflow guards remain, and resolver restart/shutdown now uses dedicated
   release helpers to prevent counter drift or use-after-free bugs during

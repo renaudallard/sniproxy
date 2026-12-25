@@ -69,7 +69,13 @@ struct Connection {
         socklen_t addr_len, local_addr_len;
         struct ev_io watcher;
         struct Buffer *buffer;
-    } client, server;
+    } client;
+    struct {
+        struct sockaddr_storage addr;
+        socklen_t addr_len;
+        struct ev_io watcher;
+        struct Buffer *buffer;
+    } server;
     struct sockaddr_storage peer_addr; /* Original peer address for conn_count */
     struct ev_timer idle_timer;
     /* How much later than armed the idle timer should expire, after

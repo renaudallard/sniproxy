@@ -40,11 +40,8 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
-#include <netdb.h>
 #include <fcntl.h>
 #include <arpa/inet.h>
-#include <time.h>
-#include <sys/time.h>
 #include <ev.h>
 #include <sys/stat.h>
 #ifdef HAVE_BSD_STDLIB_H
@@ -64,7 +61,6 @@
 #include "fd_util.h"
 #include "util.h"
 #include "udp_connection.h"
-#include "capsicum.h"
 
 #if !(defined(HAVE_ARC4RANDOM) || defined(__OpenBSD__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__APPLE__) || defined(__linux__))
 #error "arc4random() is required (available on OpenBSD, FreeBSD, NetBSD, macOS, and modern Linux)."
@@ -92,7 +88,6 @@
 #define LINGER_TIMEOUT 2.0  /* seconds */
 
 static double connection_idle_timeout = CONNECTION_DEFAULT_IDLE_TIMEOUT;
-static double connection_header_timeout = CONNECTION_DEFAULT_HEADER_TIMEOUT;
 #define CONNECTION_MEMORY_PRESSURE_LIMIT (64U * 1024 * 1024)
 #define CONNECTION_MEMORY_PRESSURE_COOLDOWN 0.25
 #define DNS_CLIENT_BUCKET_BITS 10
@@ -103,11 +98,9 @@ struct resolv_cb_data {
     struct Connection *connection;
     const struct Address *address;
     struct ev_loop *loop;
-    int cb_free_addr;
     /* The query's slot under the DNS limits. It belongs to the query, not
      * to the connection, as the lookup outlives a connection that closes
      * while it runs; free_resolv_cb_data() releases it. */
-    int dns_slot;
     struct DnsClientUsageEntry *dns_client_usage;
 };
 
@@ -144,7 +137,7 @@ static void abort_connection(struct Connection *, struct ev_loop *);
 static void close_server_socket(struct Connection *, struct ev_loop *);
 static struct Connection *new_connection(struct ev_loop *);
 static void log_connection(struct Connection *);
-static void log_bad_request(struct Connection *, const char *, size_t, int);
+static void log_bad_request(size_t, int);
 static void free_connection(struct Connection *);
 static int cache_client_local_addr(struct Connection *, int);
 static int client_reset(int);
@@ -154,11 +147,6 @@ static void log_client_failed(const struct Connection *, int);
 static void warn_backend_failed(const struct Connection *, const char *);
 static void connection_idle_cb(struct ev_loop *, struct ev_timer *, int);
 static void connection_header_timeout_cb(struct ev_loop *, struct ev_timer *, int);
-static size_t connections_memory_usage_bytes(void);
-static size_t connections_memory_peak_bytes(void);
-static size_t connections_active_count(void);
-static size_t connections_peak_count(void);
-static void copy_sockaddr_to_storage(struct sockaddr_storage *, const void *, socklen_t);
 static void reset_idle_timer(struct Connection *, struct ev_loop *);
 static void connection_pass_eof(struct Connection *, struct ev_loop *);
 static int server_connecting(const struct Connection *);
@@ -171,10 +159,7 @@ static double data_moved_ago(int);
 static void read_server_rest(struct Connection *, struct ev_loop *);
 static void server_failed(struct Connection *, struct ev_loop *);
 static void push_abort_message(struct Connection *);
-static void stop_idle_timer(struct Connection *, struct ev_loop *);
 static int client_lingers(struct Connection *, struct ev_loop *);
-static void start_header_timer(struct Connection *, struct ev_loop *);
-static void stop_header_timer(struct Connection *, struct ev_loop *);
 
 static void buffer_shrink_timer_cb(struct ev_loop *, struct ev_timer *, int);
 static void start_buffer_shrink_timer(struct ev_loop *);
@@ -326,10 +311,8 @@ static size_t max_global_connections;
 /* Backend sockets of dtls sessions. They share the descriptors of
  * max_global_connections, which counts two for each TCP connection. */
 static size_t udp_socket_count;
-static ev_tstamp max_connections_log_throttle;
 
 static void connection_memory_adjust(ssize_t delta);
-static void buffer_memory_observer(ssize_t delta);
 static int descriptor_budget_allows(size_t, size_t);
 static void connection_account_add(void);
 static void connection_account_remove(void);
@@ -404,10 +387,7 @@ init_connections(void) {
         affinity_hash_seed = arc4random();
     arc4random_buf(&backend_socket_key, sizeof(backend_socket_key));
 
-    rate_limit_reset();
-    buffer_set_memory_observer(buffer_memory_observer);
-    for (size_t i = 0; i < DNS_CLIENT_BUCKETS; i++)
-        dns_client_table[i] = NULL;
+    buffer_set_memory_observer(connection_memory_adjust);
 
     ev_timer_init(&buffer_shrink_timer, buffer_shrink_timer_cb,
             BUFFER_SHRINK_IDLE_SECONDS, BUFFER_SHRINK_IDLE_SECONDS);
@@ -508,7 +488,7 @@ accept_connection(struct Listener *listener, struct ev_loop *loop) {
         const char *ip = format_sockaddr_ip(&con->client.addr, addrbuf, sizeof(addrbuf));
 
         info("Connection from %s denied by ACL on %s",
-                ip != NULL ? ip : "(unknown)",
+                ip,
                 display_address(listener->address, listener_buf, sizeof(listener_buf)));
         rc = 1;
         goto cleanup;
@@ -554,12 +534,11 @@ accept_connection(struct Listener *listener, struct ev_loop *loop) {
 
         if (allowed < 0)
             info("Per-IP rate limiter has no room for %s, refusing its connection",
-                    ip != NULL ? ip : "(unknown)");
+                    ip);
         else
             (log_due(&last_limit_notice, now) ? notice : info)(
                     "Per-IP connection rate (%.0f a second) exceeded for %s",
-                    per_ip_connection_rate_limit,
-                    ip != NULL ? ip : "(unknown)");
+                    per_ip_connection_rate_limit, ip);
         rc = 1;
         goto cleanup;
     }
@@ -570,23 +549,20 @@ accept_connection(struct Listener *listener, struct ev_loop *loop) {
 
         (log_due(&last_limit_notice, now) ? notice : info)(
                 "Per-IP max connections (%zu) exceeded for %s",
-                per_ip_max_connections_limit,
-                ip != NULL ? ip : "(unknown)");
+                per_ip_max_connections_limit, ip);
         rc = 1;
         goto cleanup;
     }
 
     if (!descriptor_budget_allows(connection_active_count + 1,
                 udp_socket_count)) {
-        /* A last time later than now means the wall clock went back */
-        if (now < max_connections_log_throttle ||
-                now - max_connections_log_throttle >= 1.0) {
+        static ev_tstamp last_logged;
+
+        if (log_due(&last_logged, now)) {
             char addrbuf[INET6_ADDRSTRLEN];
             const char *ip = format_sockaddr_ip(&con->client.addr, addrbuf, sizeof(addrbuf));
             notice("Maximum global connections (%zu) reached; dropping %s",
-                    max_global_connections,
-                    ip != NULL ? ip : "(unknown)");
-            max_connections_log_throttle = now;
+                    max_global_connections, ip);
         }
         rc = 1;
         goto cleanup;
@@ -617,7 +593,8 @@ accept_connection(struct Listener *listener, struct ev_loop *loop) {
 
     ev_io_start(loop, client_watcher);
     reset_idle_timer(con, loop);
-    start_header_timer(con, loop);
+    ev_timer_set(&con->header_timer, CONNECTION_DEFAULT_HEADER_TIMEOUT, 0.0);
+    ev_timer_start(loop, &con->header_timer);
 
     shrink_candidate_update(con, loop);
     return 1;
@@ -799,8 +776,8 @@ print_connections(void) {
 
     fprintf(temp, "Running connections:\n");
     fprintf(temp, "  active=%zu peak=%zu memory=%zuB peak_memory=%zuB\n\n",
-            connections_active_count(), connections_peak_count(),
-            connections_memory_usage_bytes(), connections_memory_peak_bytes());
+            connection_active_count, connection_peak_count,
+            connection_memory_in_use, connection_memory_peak);
     struct Connection *iter = TAILQ_FIRST(&connections);
     while (iter != NULL) {
         print_connection(temp, iter);
@@ -1030,7 +1007,7 @@ client_lingers(struct Connection *con, struct ev_loop *loop) {
         if (shutdown(con->client.watcher.fd, SHUT_WR) < 0)
             return 0;
         con->client_shut = 1;
-        stop_header_timer(con, loop);
+        ev_timer_stop(loop, &con->header_timer);
         ev_timer_set(&con->header_timer, LINGER_TIMEOUT, 0.0);
         ev_timer_start(loop, &con->header_timer);
     }
@@ -1231,35 +1208,6 @@ reset_idle_timer(struct Connection *con, struct ev_loop *loop) {
     ev_timer_start(loop, &con->idle_timer);
 }
 
-static void
-stop_idle_timer(struct Connection *con, struct ev_loop *loop) {
-    if (ev_is_active(&con->idle_timer))
-        ev_timer_stop(loop, &con->idle_timer);
-    else if (ev_is_pending((struct ev_watcher *)&con->idle_timer))
-        ev_clear_pending(loop, (struct ev_watcher *)&con->idle_timer);
-}
-
-static void
-start_header_timer(struct Connection *con, struct ev_loop *loop) {
-    if (connection_header_timeout <= 0.0)
-        return;
-
-    /* libev does not allow setting an active timer */
-    if (ev_is_active(&con->header_timer))
-        return;
-
-    ev_timer_set(&con->header_timer, connection_header_timeout, 0.0);
-    ev_timer_start(loop, &con->header_timer);
-}
-
-static void
-stop_header_timer(struct Connection *con, struct ev_loop *loop) {
-    if (ev_is_active(&con->header_timer))
-        ev_timer_stop(loop, &con->header_timer);
-    else if (ev_is_pending((struct ev_watcher *)&con->header_timer))
-        ev_clear_pending(loop, (struct ev_watcher *)&con->header_timer);
-}
-
 static inline double
 rate_limit_bucket_capacity(void) {
     return per_ip_connection_rate_limit <= 1.0 ? 1.0 : per_ip_connection_rate_limit;
@@ -1281,16 +1229,11 @@ rate_limit_bucket_acquire(void) {
 
 static void
 rate_limit_bucket_release(struct RateLimitBucket *bucket) {
-    if (bucket == NULL)
-        return;
-
     if (rate_limit_free_count >= RATE_LIMIT_MAX_FREE) {
-        memset(bucket, 0, sizeof(*bucket));
         free(bucket);
         return;
     }
 
-    memset(bucket, 0, sizeof(*bucket));
     bucket->next = rate_limit_free_list;
     rate_limit_free_list = bucket;
     rate_limit_free_count++;
@@ -1377,8 +1320,6 @@ hash_ipv4(uint32_t value, uint32_t seed, uint32_t *out_v4) {
 static void
 mask_ipv6_prefix(const struct in6_addr *src, uint8_t out[16]) {
     unsigned int prefix = per_ip_ipv6_prefix_bits;
-    if (prefix > 128)
-        prefix = 128;
 
     for (int i = 0; i < 16; i++) {
         if (prefix >= 8) {
@@ -1446,31 +1387,23 @@ hash_sockaddr_ip_seeded(const struct sockaddr_storage *addr, uint32_t seed,
     }
 }
 
+/* Whether two IPv6 clients are one source for the per-IP limits. IPv4 ones
+ * are told apart by addr_v4, and unix ones, which have no address, are
+ * never the same. */
 static int
 sockaddr_equal_ip(const struct sockaddr_storage *a, const struct sockaddr_storage *b) {
-    if (a == b)
-        return 1;
-    if (a->ss_family != b->ss_family)
+    if (a->ss_family != AF_INET6 || b->ss_family != AF_INET6)
         return 0;
 
-    if (a->ss_family == AF_INET) {
-        const struct sockaddr_in *in_a = (const struct sockaddr_in *)a;
-        const struct sockaddr_in *in_b = (const struct sockaddr_in *)b;
-        return memcmp(&in_a->sin_addr, &in_b->sin_addr, sizeof(struct in_addr)) == 0;
-    } else if (a->ss_family == AF_INET6) {
-        const struct sockaddr_in6 *in_a = (const struct sockaddr_in6 *)a;
-        const struct sockaddr_in6 *in_b = (const struct sockaddr_in6 *)b;
+    const struct sockaddr_in6 *in_a = (const struct sockaddr_in6 *)a;
+    const struct sockaddr_in6 *in_b = (const struct sockaddr_in6 *)b;
+    if (in_a->sin6_scope_id != in_b->sin6_scope_id)
+        return 0;
 
-        if (in_a->sin6_scope_id != in_b->sin6_scope_id)
-            return 0;
-
-        uint8_t ma[16], mb[16];
-        mask_ipv6_prefix(&in_a->sin6_addr, ma);
-        mask_ipv6_prefix(&in_b->sin6_addr, mb);
-        return memcmp(ma, mb, sizeof(ma)) == 0;
-    }
-
-    return 0;
+    uint8_t ma[16], mb[16];
+    mask_ipv6_prefix(&in_a->sin6_addr, ma);
+    mask_ipv6_prefix(&in_b->sin6_addr, mb);
+    return memcmp(ma, mb, sizeof(ma)) == 0;
 }
 
 /* Returns 1 when the source may open a connection or session of this kind,
@@ -1587,9 +1520,6 @@ rate_limit_allow_connection(const struct sockaddr_storage *addr, ev_tstamp now,
 
 static const char *
 format_sockaddr_ip(const struct sockaddr_storage *addr, char *buffer, size_t len) {
-    if (buffer == NULL || len == 0)
-        return "(unknown)";
-
     if (addr->ss_family == AF_INET) {
         const struct sockaddr_in *in = (const struct sockaddr_in *)addr;
         if (inet_ntop(AF_INET, &in->sin_addr, buffer, len) != NULL)
@@ -1692,41 +1622,6 @@ dns_client_decrement_entry(struct DnsClientUsageEntry *entry) {
             }
             iter = &(*iter)->next;
         }
-    }
-}
-
-
-
-static void
-copy_sockaddr_to_storage(struct sockaddr_storage *dst, const void *src, socklen_t len) {
-    if (dst == NULL)
-        return;
-
-    if (src == NULL || len <= 0) {
-        memset(dst, 0, sizeof(*dst));
-        return;
-    }
-
-    size_t written = 0;
-
-    if (len == (socklen_t)sizeof(struct sockaddr_in)) {
-        const struct sockaddr_in *in = (const struct sockaddr_in *)src;
-        *(struct sockaddr_in *)dst = *in;
-        written = sizeof(struct sockaddr_in);
-    } else if (len == (socklen_t)sizeof(struct sockaddr_in6)) {
-        const struct sockaddr_in6 *in6 = (const struct sockaddr_in6 *)src;
-        *(struct sockaddr_in6 *)dst = *in6;
-        written = sizeof(struct sockaddr_in6);
-    } else {
-        size_t copy_len = (size_t)len;
-        if (copy_len > sizeof(*dst))
-            copy_len = sizeof(*dst);
-        memcpy(dst, src, copy_len);
-        written = copy_len;
-    }
-
-    if (written < sizeof(*dst)) {
-        memset((char *)dst + written, 0, sizeof(*dst) - written);
     }
 }
 
@@ -2023,12 +1918,10 @@ connections_set_buffer_limits(size_t client_limit, size_t server_limit) {
     client_buffer_max_size = client_limit;
     server_buffer_max_size = server_limit;
 
-    if (!TAILQ_EMPTY(&connections)) {
-        struct Connection *con;
-        TAILQ_FOREACH(con, &connections, entries) {
-            buffer_set_max_size(con->client.buffer, client_buffer_max_size);
-            buffer_set_max_size(con->server.buffer, server_buffer_max_size);
-        }
+    struct Connection *con;
+    TAILQ_FOREACH(con, &connections, entries) {
+        buffer_set_max_size(con->client.buffer, client_buffer_max_size);
+        buffer_set_max_size(con->server.buffer, server_buffer_max_size);
     }
 }
 
@@ -2226,11 +2119,6 @@ connection_memory_adjust(ssize_t delta) {
         connection_memory_apply_pressure();
 }
 
-static void
-buffer_memory_observer(ssize_t delta) {
-    connection_memory_adjust(delta);
-}
-
 /* Whether tcp connections and udp dtls backend sockets fit in the
  * descriptors max_global_connections allows */
 static int
@@ -2277,26 +2165,6 @@ static void
 connection_account_remove(void) {
     if (connection_active_count > 0)
         connection_active_count--;
-}
-
-static size_t
-connections_memory_usage_bytes(void) {
-    return connection_memory_in_use;
-}
-
-static size_t
-connections_memory_peak_bytes(void) {
-    return connection_memory_peak;
-}
-
-static size_t
-connections_active_count(void) {
-    return connection_active_count;
-}
-
-static size_t
-connections_peak_count(void) {
-    return connection_peak_count;
 }
 
 #ifdef __linux__
@@ -2437,7 +2305,7 @@ connection_header_timeout_cb(struct ev_loop *loop, struct ev_timer *w,
         warn("Closing connection from %s after %.0f seconds without %s",
                 display_sockaddr(&con->client.addr, con->client.addr_len,
                     client, sizeof(client)),
-                connection_header_timeout,
+                CONNECTION_DEFAULT_HEADER_TIMEOUT,
                 con->client.buffer->rx_bytes > con->incoming_proxy_len ?
                         "a complete request" : "initial request data");
 
@@ -2586,9 +2454,6 @@ connection_memory_apply_pressure(void) {
 
 static int
 push_proxy_header(struct Connection *con, const char *header, size_t len) {
-    if (con == NULL || header == NULL || len == 0)
-        return 0;
-
     /* The request may have filled the client buffer up to its limit. The
      * header is a few hundred bytes at most, so let the buffer double for
      * it. A buffer that grew keeps its size as its limit, which does not
@@ -2713,7 +2578,7 @@ insert_proxy_v2_header(struct Connection *con) {
 
 static int
 ensure_proxy_header(struct Connection *con) {
-    if (con == NULL || con->use_proxy_header == PROXY_PROTOCOL_NONE)
+    if (con->use_proxy_header == PROXY_PROTOCOL_NONE)
         return 1;
 
     if (con->client.local_addr.ss_family == AF_UNSPEC &&
@@ -2978,9 +2843,6 @@ parse_client_request(struct Connection *con, struct ev_loop *loop) {
         /* Dropped, not sent to the backend: keep it out of the access
          * log's count of bytes sent */
         con->client.buffer->tx_bytes -= con->incoming_proxy_len;
-        /* The request now starts after the header, as when a reload has
-         * turned on proxy_protocol while it was arriving */
-        con->request_parsed_len = 0;
 
         /* Re-coalesce after popping the header */
         payload_len = buffer_coalesce(con->client.buffer, (const void **)&payload);
@@ -3065,7 +2927,7 @@ parse_client_request(struct Connection *con, struct ev_loop *loop) {
                         con->client.addr_len,
                         client, sizeof(client)));
             if (con->listener->log_bad_requests)
-                log_bad_request(con, payload, payload_len, result);
+                log_bad_request(payload_len, result);
             fatal_parse_error = 1;
         } else if (result == -4) {
             /* The name, which may have a backend of its own, or the
@@ -3089,7 +2951,7 @@ parse_client_request(struct Connection *con, struct ev_loop *loop) {
                     result);
 
             if (con->listener->log_bad_requests)
-                log_bad_request(con, payload, payload_len, result);
+                log_bad_request(payload_len, result);
         }
 
         if (hostname != NULL) {
@@ -3110,7 +2972,7 @@ parse_client_request(struct Connection *con, struct ev_loop *loop) {
 
     con->hostname = hostname;
     con->hostname_len = (size_t)result;
-    stop_header_timer(con, loop);
+    ev_timer_stop(loop, &con->header_timer);
     con->state = PARSED;
 }
 
@@ -3119,7 +2981,7 @@ abort_connection(struct Connection *con, struct ev_loop *loop) {
     if (!client_socket_open(con))
         return;
 
-    stop_header_timer(con, loop);
+    ev_timer_stop(loop, &con->header_timer);
     push_abort_message(con);
 
     con->state = SERVER_CLOSED;
@@ -3139,8 +3001,6 @@ push_abort_message(struct Connection *con) {
 
 static int
 resolve_server_address(struct Connection *con, struct ev_loop *loop) {
-    stop_header_timer(con, loop);
-
     struct LookupResult result =
         listener_lookup_server_address(con->listener, con->hostname, con->hostname_len);
 
@@ -3179,7 +3039,6 @@ resolve_server_address(struct Connection *con, struct ev_loop *loop) {
             abort_connection(con, loop);
             return 0;
         }
-        cb_data->cb_free_addr = 1;
 
         if (result.caller_free_address)
             free((void *)result.address);
@@ -3192,19 +3051,6 @@ resolve_server_address(struct Connection *con, struct ev_loop *loop) {
         }
 
         const char *hostname = address_hostname(cb_data->address);
-        if (hostname == NULL || hostname[0] == '\0') {
-            err("%s: hostname lookup returned empty result", __func__);
-
-            free((void *)cb_data->address);
-            free(cb_data);
-
-            abort_connection(con, loop);
-            return 0;
-        }
-
-        char hostname_buf[ADDRESS_BUFFER_SIZE];
-        snprintf(hostname_buf, sizeof(hostname_buf), "%s", hostname);
-
         int resolv_mode = RESOLV_MODE_DEFAULT;
         if (con->transparent_proxy) {
             char listener_address[ADDRESS_BUFFER_SIZE];
@@ -3222,7 +3068,7 @@ resolve_server_address(struct Connection *con, struct ev_loop *loop) {
                     warn("attempt to use transparent proxy with hostname %s "
                             "on non-IP listener %s, falling back to "
                             "non-transparent mode",
-                            hostname_buf,
+                            hostname,
                             display_address(con->listener->address,
                                     listener_address, sizeof(listener_address))
                             );
@@ -3252,7 +3098,6 @@ resolve_server_address(struct Connection *con, struct ev_loop *loop) {
             return 0;
         }
 
-        cb_data->dns_slot = 1;
         con->state = RESOLVING;
 
         uint32_t affinity_seed = 0;
@@ -3289,9 +3134,8 @@ resolve_server_address(struct Connection *con, struct ev_loop *loop) {
             abort_connection(con, loop);
             return 0;
         }
-        copy_sockaddr_to_storage(&con->server.addr,
-                address_sa(result.address),
-                (socklen_t)con->server.addr_len);
+        memcpy(&con->server.addr, address_sa(result.address),
+                con->server.addr_len);
         con->use_proxy_header = result.use_proxy_header;
 
         if (!ensure_proxy_header(con)) {
@@ -3344,8 +3188,8 @@ resolv_cb(struct Address *result, void *data) {
             address_set_port(result, address_port(cb_data->address));
 
             con->server.addr_len = address_sa_len(result);
-            copy_sockaddr_to_storage(&con->server.addr, address_sa(result),
-                    (socklen_t)con->server.addr_len);
+            memcpy(&con->server.addr, address_sa(result),
+                    con->server.addr_len);
 
             con->state = RESOLVED;
 
@@ -3360,10 +3204,9 @@ resolv_cb(struct Address *result, void *data) {
 static void
 free_resolv_cb_data(void *data) {
     struct resolv_cb_data *cb_data = (struct resolv_cb_data *)data;
-    if (cb_data->dns_slot)
-        connections_dns_query_release_entry(cb_data->dns_client_usage, 0);
-    if (cb_data->cb_free_addr)
-        free((void *)cb_data->address);
+
+    connections_dns_query_release_entry(cb_data->dns_client_usage, 0);
+    free((void *)cb_data->address);
     free(cb_data);
 }
 
@@ -3608,7 +3451,6 @@ close_client_socket(struct Connection *con, struct ev_loop *loop) {
     if (con->state == SERVER_CLOSED
             || con->state == ACCEPTED
             || con->state == PARSED
-            || con->state == RESOLVING
             || con->state == RESOLVED)
         con->state = CLOSED;
     else
@@ -3694,8 +3536,8 @@ close_connection(struct Connection *con, struct ev_loop *loop) {
     }
 
     shrink_candidate_remove(con);
-    stop_idle_timer(con, loop);
-    stop_header_timer(con, loop);
+    ev_timer_stop(loop, &con->idle_timer);
+    ev_timer_stop(loop, &con->header_timer);
 
     if (server_socket_open(con))
         close_server_socket(con, loop);
@@ -3739,15 +3581,8 @@ new_connection(struct ev_loop *loop) {
 
     con->state = NEW;
     con->client.addr_len = sizeof(con->client.addr);
-    con->client.local_addr = (struct sockaddr_storage){.ss_family = AF_UNSPEC};
     con->client.local_addr_len = sizeof(con->client.local_addr);
     con->server.addr_len = sizeof(con->server.addr);
-    con->server.local_addr = (struct sockaddr_storage){.ss_family = AF_UNSPEC};
-    con->server.local_addr_len = sizeof(con->server.local_addr);
-    con->hostname = NULL;
-    con->hostname_len = 0;
-    con->incoming_proxy_len = 0;
-    con->query_handle = NULL;
     con->use_proxy_header = PROXY_PROTOCOL_NONE;
     ev_timer_init(&con->idle_timer, connection_idle_cb, 0.0, 0.0);
     con->idle_timer.data = con;
@@ -3824,10 +3659,7 @@ log_connection(struct Connection *con) {
 }
 
 static void
-log_bad_request(struct Connection *con __attribute__((unused)), const char *req, size_t req_len, int parse_result) {
-    if (req == NULL)
-        return;
-
+log_bad_request(size_t req_len, int parse_result) {
     debug("parse_packet([redacted], %zu, ...) = %d", req_len, parse_result);
 }
 
@@ -3838,9 +3670,6 @@ log_bad_request(struct Connection *con __attribute__((unused)), const char *req,
  */
 static void
 free_connection(struct Connection *con) {
-    if (con == NULL)
-        return;
-
     shrink_candidate_remove(con);
     backend_socket_remove(con);
 
@@ -3862,9 +3691,6 @@ client_reset(int error) {
 
 static int
 cache_client_local_addr(struct Connection *con, int fd) {
-    if (con->client.local_addr.ss_family != AF_UNSPEC)
-        return 0;
-
     socklen_t len = sizeof(con->client.local_addr);
     if (getsockname(fd, (struct sockaddr *)&con->client.local_addr, &len) != 0)
         return -1;
