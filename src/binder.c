@@ -33,6 +33,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <time.h>
 #include <string.h> /* memcpy() */
 #include <errno.h> /* errno */
 #include <fcntl.h>
@@ -266,6 +267,9 @@ binder_send_register(const struct sockaddr *addr, size_t addr_len) {
  * first, each in a frame of its own, and go to the error log. */
 static int
 binder_recv_reply(uint8_t **reply, size_t *reply_len, int *received_fd) {
+    struct timespec start, now;
+
+    clock_gettime(CLOCK_MONOTONIC, &start);
     for (int logged = 0; logged < BINDER_MAX_LOG_FRAMES; logged++) {
         int rc = ipc_crypto_recv_msg(&binder_crypto_parent, binder_sock,
                 BINDER_IPC_MAX_PAYLOAD, reply, reply_len, received_fd);
@@ -278,6 +282,13 @@ binder_recv_reply(uint8_t **reply, size_t *reply_len, int *received_fd) {
         free(*reply);
         *reply = NULL;
         *reply_len = 0;
+
+        /* The timeout of the socket starts again with each message */
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        if (now.tv_sec - start.tv_sec >= BINDER_REPLY_TIMEOUT) {
+            errno = EAGAIN;
+            return -1;
+        }
     }
 
     err("binder sent too many messages without an answer; dropping it");
