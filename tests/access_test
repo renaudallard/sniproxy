@@ -10,7 +10,7 @@ use IO::Socket::INET;
 use IO::Socket::UNIX;
 use IO::Select;
 
-my %port = map { $_ => find_free_port() } qw(acl header first second dtls dtls_acl backend);
+my %port = map { $_ => find_free_port() } qw(acl header first dtls dtls_acl backend);
 
 # The second configuration turns every answer of the first one around
 my %first = (
@@ -23,7 +23,6 @@ my %second = (
     limits => "per_ip_max_connections 3\nhttp_max_headers 10",
     acl => 'deny_except { 127.0.0.0/8 }',
     backend_acl => 'deny_except { 127.0.0.0/8 }',
-    only => $port{'second'},
 );
 
 # What has to be refused at the end of a configuration that is fine
@@ -282,6 +281,8 @@ sub main {
     my $kept = client($port{'first'});
     check('first max_connections', held('first'), 4);
 
+    # Taken only now, as nothing listens on it until the reload
+    $second{'only'} = $port{'second'} = find_free_port();
     write_config('', %second);
     kill 1, $proxy_pid;
     for (1 .. 30) {
