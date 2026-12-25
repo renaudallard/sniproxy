@@ -2549,8 +2549,10 @@ logger_child_handle_message(int sockfd, struct logger_ipc_header *header,
 #endif
 #if defined(__FreeBSD__) && defined(HAVE_CAPSICUM)
             if (capsicum_available()) {
-                /* Pre-connect syslog before entering capability mode */
+                /* Connect to syslog and load the time zone its lines need
+                 * before entering capability mode */
                 openlog(PACKAGE_NAME, LOG_PID | LOG_NDELAY, 0);
+                tzset();
 
                 cap_rights_t rights;
                 cap_rights_init(&rights, CAP_READ, CAP_WRITE, CAP_SEND,
