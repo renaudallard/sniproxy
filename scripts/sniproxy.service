@@ -38,7 +38,9 @@ RestrictRealtime=yes
 RestrictSUIDSGID=yes
 MemoryDenyWriteExecute=yes
 LockPersonality=yes
-SystemCallFilter=@system-service
+# seccomp is not in @system-service before systemd 257, and sniproxy uses it
+# for the filters of its own processes
+SystemCallFilter=@system-service seccomp
 # Binding, dropping privileges, handing the log files over, and CAP_NET_RAW
 # for listeners with "source client"
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_SETUID CAP_SETGID CAP_CHOWN CAP_DAC_OVERRIDE CAP_NET_RAW
