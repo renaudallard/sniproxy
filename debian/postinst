@@ -9,12 +9,17 @@ if [ "$1" = configure ] && [ -e /var/lib/sniproxy/disable-initscript ]; then
 	rmdir /var/lib/sniproxy 2>/dev/null || true
 fi
 
-# The packages up to 0.25.0 installed the log directory owned by the
-# daemon user, which could then remove or replace the log files it may
-# not read: a directory still owned that way goes to root.
-if [ "$1" = configure ] && [ -d /var/log/sniproxy ] &&
-    [ "$(stat -c %U:%G /var/log/sniproxy)" = daemon:adm ]; then
-	chown root:adm /var/log/sniproxy
+# The log directory belongs to root, or the daemon user could remove or
+# replace the log files it may not read, and to its group, as it opens them
+# again there on reload. Up to 0.26.0 it was made with other owners.
+if [ "$1" = configure ] && [ -n "$2" ] &&
+    dpkg --compare-versions "$2" lt 0.26.1~ &&
+    ! dpkg-statoverride --list /var/log/sniproxy >/dev/null; then
+	case "$(stat -c %U:%G /var/log/sniproxy 2>/dev/null)" in
+	daemon:adm|root:adm)
+		chown root:daemon /var/log/sniproxy
+		;;
+	esac
 fi
 
 #DEBHELPER#
