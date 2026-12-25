@@ -2823,8 +2823,8 @@ log_helper_message(const char *helper, int priority, const uint8_t *msg,
 
     init_default_logger();
     if (dropped > 0) {
-        log_msg(default_logger, LOG_WARNING, "%lu messages of the helper "
-                "processes were dropped, more than %d came in a second",
+        log_msg(default_logger, LOG_WARNING, "at least %lu messages of the "
+                "helper processes were dropped, more than %d came in a second",
                 dropped, LOG_HELPER_MAX_PER_SECOND);
         dropped = 0;
     }

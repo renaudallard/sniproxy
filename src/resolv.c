@@ -2527,10 +2527,27 @@ resolver_child_send(uint32_t type, uint32_t id, const uint8_t *payload,
     return -1;
 }
 
+/* The main process writes 100 messages a second, counts the others, and
+ * takes a resolver that sends very many for a compromised one. Stop at
+ * twice that number. */
+#define RESOLVER_CHILD_LOGS_PER_SECOND 200
+
 static int
 resolver_child_forward_log(int priority, const char *text, size_t len) {
+    static ev_tstamp second;
+    static unsigned int sent;
+    ev_tstamp now = resolver_clock();
+
     if (child_sock < 0 || len > RESOLVER_IPC_MAX_PAYLOAD)
         return -1;
+
+    if (now - second >= 1.0) {
+        second = now;
+        sent = 0;
+    }
+    if (sent >= RESOLVER_CHILD_LOGS_PER_SECOND)
+        return 0;
+    sent++;
 
     return resolver_child_send(RESOLVER_CMD_LOG, (uint32_t)priority,
             (const uint8_t *)text, len);

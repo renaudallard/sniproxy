@@ -1134,7 +1134,7 @@ syslog, and with `error_log { filename ... }`, a file it cannot write,
 hands its messages to the main process, which writes them there after
 `resolver:`. The main process writes at most 100 such messages a second,
 those of the binder and the resolver together, and logs how many it
-dropped.
+dropped; the resolver itself hands over no more than 200 a second.
 
 ## How it compares
 
