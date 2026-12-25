@@ -3035,7 +3035,7 @@ logger_check_soon(void) {
 
 void
 logger_start_health_check(struct ev_loop *loop) {
-    if (loop == NULL || !logger_process_enabled)
+    if (loop == NULL)
         return;
 
     if (logger_health_check_active)

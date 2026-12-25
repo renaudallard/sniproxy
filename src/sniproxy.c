@@ -834,8 +834,7 @@ main(int argc, char **argv) {
 #endif
 
     /* Start logger health check watchdog */
-    if (logger_process_is_active())
-        logger_start_health_check(loop);
+    logger_start_health_check(loop);
 
     ev_run(loop, 0);
 
