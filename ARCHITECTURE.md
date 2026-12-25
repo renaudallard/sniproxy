@@ -330,9 +330,7 @@ Protocol handlers parse application-layer headers to extract hostnames.
    - HPACK decompression with dynamic table
    - Handles HEADERS and CONTINUATION frames
    - Huffman decoding support
-   - **Performance optimization (0.9.0)**: Static HPACK table uses precomputed
-     name/value lengths and binary search for header name lookups, eliminating
-     repeated strlen calls and linear table scans
+   - The static HPACK table holds precomputed name and value lengths
    - Security limits:
      - Header block: only its first 64KB is decoded; a larger block is
        routed on the fields found there
@@ -666,8 +664,7 @@ buffer assembly, reducing the number of buffer operations required
 
 - **Table-level hostname cache**: 256-entry FNV-1a hash cache at the table level
   eliminates repeated PCRE2 regex evaluations for the same hostname
-- **HTTP/2 HPACK**: Precomputed static table entry lengths and binary search for
-  header names eliminate strlen calls and linear table scans
+- **HTTP/2 HPACK**: Precomputed static table entry lengths avoid strlen calls
 - **Buffer management**: A once-per-second shrink timer does the resizing; I/O
   callbacks only keep the connection's place in the shrink candidate queue
 - **Rate limiting**: IPv4 fast path with 32-bit integer comparison and
