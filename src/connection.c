@@ -2826,8 +2826,8 @@ shrink_candidate_insert(struct Connection *con) {
         /* Throttle warnings to once per minute, or the wall clock set
          * back would silence them for as long */
         if (now < last_warning || now - last_warning > 60.0) {
-            warn("Shrink candidates queue full (%zu entries), applying backpressure",
-                 (size_t)SHRINK_CANDIDATES_MAX_SIZE);
+            debug("More than %zu connections with idle buffers, trimming "
+                    "the oldest early", (size_t)SHRINK_CANDIDATES_MAX_SIZE);
             last_warning = now;
         }
 
