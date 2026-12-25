@@ -984,7 +984,7 @@ connection_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
             server_buffer_may_grow(client_open) &&
             buffer_can_double(input_buffer) &&
             buffer_resize(input_buffer, buffer_size(input_buffer) * 2) < 0) {
-        char server[INET6_ADDRSTRLEN + 8];
+        char server[ADDRESS_BUFFER_SIZE];
 
         warn("Unable to grow the buffer for %s beyond %zu bytes: %s",
                 display_sockaddr(&con->server.addr, con->server.addr_len,
@@ -3816,7 +3816,7 @@ bind_source(int fd, const struct sockaddr *addr, socklen_t len) {
 static void
 initiate_server_connect(struct Connection *con, struct ev_loop *loop) {
     if (sockaddr_is_multicast(&con->server.addr)) {
-        char server[INET6_ADDRSTRLEN + 8];
+        char server[ADDRESS_BUFFER_SIZE];
         char client[INET6_ADDRSTRLEN + 8];
         warn("Refusing multicast backend address %s for %.*s from %s",
                 display_sockaddr(&con->server.addr,
@@ -3835,7 +3835,7 @@ initiate_server_connect(struct Connection *con, struct ev_loop *loop) {
      * host's, which a client could lead a '*' entry back to without the
      * loop guard of accept_connection() seeing the address it compares */
     if (con->wildcard && sockaddr_is_unspecified(&con->server.addr)) {
-        char server[INET6_ADDRSTRLEN + 8];
+        char server[ADDRESS_BUFFER_SIZE];
         char client[INET6_ADDRSTRLEN + 8];
         warn("Refusing the unspecified address %s for %.*s from %s",
                 display_sockaddr(&con->server.addr,
@@ -3851,7 +3851,7 @@ initiate_server_connect(struct Connection *con, struct ev_loop *loop) {
     }
 
     if (!backend_acl_allows(&con->server.addr)) {
-        char server[INET6_ADDRSTRLEN + 8];
+        char server[ADDRESS_BUFFER_SIZE];
         char client[INET6_ADDRSTRLEN + 8];
         warn("backend ACL denied connection to %s for %.*s from %s",
                 display_sockaddr(&con->server.addr,
@@ -3979,7 +3979,7 @@ initiate_server_connect(struct Connection *con, struct ev_loop *loop) {
 
     if (result < 0 && errno != EINPROGRESS) {
         close(sockfd);
-        char server[INET6_ADDRSTRLEN + 8];
+        char server[ADDRESS_BUFFER_SIZE];
         warn("Failed to open connection to %s: %s",
                 display_sockaddr(&con->server.addr,
                     con->server.addr_len,
@@ -4310,7 +4310,7 @@ cache_client_local_addr(struct Connection *con, int fd) {
 static void
 print_connection(FILE *file, const struct Connection *con) {
     char client[INET6_ADDRSTRLEN + 8];
-    char server[INET6_ADDRSTRLEN + 8];
+    char server[ADDRESS_BUFFER_SIZE];
 
     switch (con->state) {
         case NEW:
