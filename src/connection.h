@@ -89,7 +89,6 @@ struct Connection {
     int transparent_proxy;
     const char *hostname; /* Requested hostname */
     size_t hostname_len;
-    size_t header_len;
     size_t incoming_proxy_len;
     size_t request_parsed_len;  /* request bytes the last parse found incomplete */
     /* The client or server shut down its sending side: its socket stays

@@ -221,9 +221,6 @@ as the kernel does not.
 - `server`: Server socket, buffer, and address info
 - `listener`: Reference to parent listener
 - `hostname`: Extracted hostname from protocol headers (with length)
-- `header_len`: Length of the PROXY header prepended to the client buffer,
-  which the parser skips and which is dropped again for a backend that does
-  not take it
 - `query_handle`: DNS resolution handle (if needed)
 - `idle_timer`: Connection timeout watcher
 - `idle_timeout`: The `idle_timeout` in force when the connection was
@@ -453,8 +450,8 @@ Abstraction for network addresses supporting both IP addresses and hostnames.
    - Queries listener's routing table
    - Evaluates backend patterns in order
    - Uses fallback address if no match
-   - Records whether to use PROXY header, and if one may be needed puts it
-     in front of the buffered client data
+   - Records whether to use a PROXY header, and then puts it in front of the
+     buffered client data
 
 4. **Resolve**: Obtain backend IP address
    - If backend is IP address: transitions to RESOLVED immediately
@@ -469,7 +466,6 @@ Abstraction for network addresses supporting both IP addresses and hostnames.
      connection if it is denied
    - Creates outbound socket
    - Optionally binds to source address
-   - Drops the PROXY header again if this backend does not take one
    - Initiates non-blocking connect and transitions to CONNECTED at once
    - Once the socket is writable, sends the buffered client data, which
      starts with the PROXY header when there is one

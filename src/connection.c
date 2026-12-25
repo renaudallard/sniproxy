@@ -3003,7 +3003,6 @@ push_proxy_header(struct Connection *con, const char *header, size_t len) {
         return 0;
     }
 
-    con->header_len += len;
     return 1;
 }
 
@@ -3163,9 +3162,6 @@ insert_proxy_v2_header(struct Connection *con) {
 static int
 ensure_proxy_header(struct Connection *con) {
     if (con == NULL || con->use_proxy_header == PROXY_PROTOCOL_NONE)
-        return 1;
-
-    if (con->header_len != 0)
         return 1;
 
     if (con->client.local_addr.ss_family == AF_UNSPEC &&
@@ -3438,16 +3434,13 @@ parse_client_request(struct Connection *con, struct ev_loop *loop) {
         payload_len = buffer_coalesce(con->client.buffer, (const void **)&payload);
     }
 
-    /* Avoid payload_len underflow and empty request. A client that ends
-     * its data without sending a request is simply closed. */
-    if (payload_len <= con->header_len) {
+    /* A client that ends its data without sending a request is simply
+     * closed. */
+    if (payload_len == 0) {
         if (con->client_eof)
             close_client_socket(con, loop);
         return;
     }
-
-    payload += con->header_len;
-    payload_len -= con->header_len;
 
     /* Each read parses the whole buffer again from its start, so a client
      * trickling a large request would make every byte cost a pass over
@@ -4032,12 +4025,6 @@ initiate_server_connect(struct Connection *con, struct ev_loop *loop) {
     if (con->wildcard)
         backend_socket_add(con, sockfd);
 
-    if (con->header_len && con->use_proxy_header == PROXY_PROTOCOL_NONE) {
-        /* If we prepended the PROXY header and this backend isn't configured
-         * to receive it, consume it now */
-        buffer_pop(con->client.buffer, NULL, con->header_len);
-    }
-
     struct ev_io *server_watcher = &con->server.watcher;
     ev_io_init(server_watcher, connection_cb, sockfd, EV_WRITE);
     con->server.watcher.data = con;
@@ -4211,7 +4198,6 @@ new_connection(struct ev_loop *loop) {
     con->server.local_addr_len = sizeof(con->server.local_addr);
     con->hostname = NULL;
     con->hostname_len = 0;
-    con->header_len = 0;
     con->incoming_proxy_len = 0;
     con->query_handle = NULL;
     con->use_proxy_header = PROXY_PROTOCOL_NONE;
