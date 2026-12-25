@@ -1203,7 +1203,8 @@ server_connecting(const struct Connection *con) {
     struct tcp_info info;
     socklen_t len = sizeof(info);
 
-    if (tcp_fastopen_enabled && con->server.addr.ss_family != AF_UNIX &&
+    /* Whether or not tcp_fastopen is still on after a reload */
+    if (con->server.addr.ss_family != AF_UNIX &&
             getsockopt(con->server.watcher.fd, IPPROTO_TCP, TCP_INFO,
                 &info, &len) == 0)
         return info.tcpi_state == TCP_SYN_SENT;
