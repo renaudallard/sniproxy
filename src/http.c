@@ -309,7 +309,8 @@ absolute_form_authority(const char *data, size_t data_len, size_t *len) {
 
 /* An HTTP/1 header block only ends with a new line, so data holding none
  * cannot have completed an incomplete request. HTTP/2 frames need not hold
- * one; their parse costs little, so it is always repeated. The last parse
+ * one, so they are parsed again after every read, which copies a header
+ * block of up to 64 KiB each time. The last parse
  * took the HTTP/2 path when what it read began as the preface did, and
  * new data that departs from the preface then ends it as well. */
 static int
