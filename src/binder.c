@@ -39,7 +39,6 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
-#include <sys/uio.h>
 #include <sys/wait.h>
 #include <netinet/in.h>
 #include <sys/un.h>
@@ -48,9 +47,6 @@
 #include <sys/prctl.h>
 #endif
 #include <signal.h>
-#ifdef HAVE_BSD_STDLIB_H
-#include <bsd/stdlib.h>
-#endif
 #ifdef HAVE_BSD_STRING_H
 #include <bsd/string.h>
 #endif
@@ -496,9 +492,6 @@ binder_cleanup_child(int block) {
 
 static int
 binder_sync_allowlist_to_child(void) {
-    if (binder_pid <= 0 || binder_sock < 0)
-        return -1;
-
     for (size_t i = 0; i < parent_allowed_count; i++) {
         const struct binder_allowed_addr *entry = &parent_allowed[i];
         if (binder_send_register((struct sockaddr *)&entry->addr,
