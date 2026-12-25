@@ -681,6 +681,40 @@ free_connections(struct ev_loop *loop) {
 static int tempdir_fd = -1;
 
 /*
+ * Make path the directory of the dumps, unless it is a symbolic link,
+ * another user's or open to others. This is checked on the descriptor the
+ * dumps are then made with, so that nothing can take its place. Returns
+ * NULL, or why the directory cannot be used.
+ */
+static const char *
+open_dump_dir(const char *path) {
+    struct stat st;
+    const char *problem = NULL;
+
+    if (mkdir(path, 0700) < 0 && errno != EEXIST)
+        return strerror(errno);
+
+    int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+        return strerror(errno);
+
+    if (fstat(fd, &st) < 0)
+        problem = strerror(errno);
+    else if (st.st_uid != getuid())
+        problem = "it belongs to another user";
+    else if ((st.st_mode & (S_IRWXG | S_IRWXO)) != 0)
+        problem = "it is open to other users";
+
+    if (problem != NULL) {
+        close(fd);
+        return problem;
+    }
+
+    tempdir_fd = fd;
+    return NULL;
+}
+
+/*
  * Get or create a secure directory for temporary files.
  * Returns a static buffer containing the path, or NULL on error.
  * The directory is created with mode 0700 (owner-only access).
@@ -688,176 +722,51 @@ static int tempdir_fd = -1;
 static const char *
 get_secure_temp_dir(void) {
     static char temp_dir[PATH_MAX];
-    static int initialized = 0;
+    struct stat st;
+    const char *problem;
 
     /* Dumps are made in the directory opened, which a cleaner of /tmp
      * may remove, and another user then put something else at its path:
      * a directory the path no longer leads to is set up again */
-    if (initialized) {
-        struct stat st_path, st_fd;
+    if (tempdir_fd >= 0) {
+        struct stat st_fd;
 
-        if (lstat(temp_dir, &st_path) == 0 && fstat(tempdir_fd, &st_fd) == 0 &&
-                st_path.st_dev == st_fd.st_dev && st_path.st_ino == st_fd.st_ino)
+        if (lstat(temp_dir, &st) == 0 && fstat(tempdir_fd, &st_fd) == 0 &&
+                st.st_dev == st_fd.st_dev && st.st_ino == st_fd.st_ino)
             return temp_dir;
         close(tempdir_fd);
         tempdir_fd = -1;
-        initialized = 0;
     }
 
-    /* Try XDG_RUNTIME_DIR first (user-specific, auto-cleaned) */
+    /* Try XDG_RUNTIME_DIR first (user-specific, auto-cleaned), when it is
+     * a directory of this user closed to others. lstat() refuses a
+     * symlink, which could lead to a privileged location. */
     const char *xdg_runtime = getenv("XDG_RUNTIME_DIR");
-    if (xdg_runtime != NULL && xdg_runtime[0] == '/') {
-        struct stat st;
-        /* SECURITY: Use lstat() instead of stat() to reject symlinks.
-         * An attacker could set XDG_RUNTIME_DIR to a symlink pointing to
-         * a privileged location, causing us to create files there.
-         * lstat() does not follow symlinks, protecting against this attack. */
-        if (lstat(xdg_runtime, &st) == 0 && S_ISDIR(st.st_mode) && !S_ISLNK(st.st_mode)) {
-            /* Verify it's owned by us and has secure permissions */
-            if (st.st_uid == getuid() && (st.st_mode & (S_IRWXG | S_IRWXO)) == 0) {
-                if (snprintf(temp_dir, sizeof(temp_dir), "%s/sniproxy",
-                            xdg_runtime) >= (int)sizeof(temp_dir)) {
-                    warn("XDG_RUNTIME_DIR path too long");
-                    goto fallback;
-                }
-
-                /* Create sniproxy subdirectory if needed */
-                if (mkdir(temp_dir, 0700) < 0 && errno != EEXIST) {
-                    warn("Failed to create %s: %s", temp_dir, strerror(errno));
-                    goto fallback;
-                }
-
-                /* SECURITY: Open directory with O_DIRECTORY to atomically verify it's
-                 * a directory, and with O_NOFOLLOW to refuse a symlink (TOCTOU-safe
-                 * validation). fstat() on the fd ensures we're checking
-                 * the actual directory we opened, not a replacement. */
-                int dir_fd = open(temp_dir, O_RDONLY | O_DIRECTORY
-#ifdef O_NOFOLLOW
-                    | O_NOFOLLOW
-#endif
-#ifdef O_CLOEXEC
-                    | O_CLOEXEC
-#endif
-                    , 0);
-                if (dir_fd < 0) {
-                    warn("Failed to open directory %s: %s", temp_dir, strerror(errno));
-                    goto fallback;
-                }
-
-                /* Verify ownership and permissions using fstat on the fd */
-                if (fstat(dir_fd, &st) == 0 && S_ISDIR(st.st_mode) &&
-                    st.st_uid == getuid() && (st.st_mode & (S_IRWXG | S_IRWXO)) == 0) {
-                    tempdir_fd = dir_fd;
-                    initialized = 1;
-                    return temp_dir;
-                }
-                close(dir_fd);
-                warn("Security check failed for %s", temp_dir);
-            }
-        }
+    if (xdg_runtime != NULL && xdg_runtime[0] == '/' &&
+            lstat(xdg_runtime, &st) == 0 && S_ISDIR(st.st_mode) &&
+            st.st_uid == getuid() && (st.st_mode & (S_IRWXG | S_IRWXO)) == 0) {
+        if (snprintf(temp_dir, sizeof(temp_dir), "%s/sniproxy",
+                    xdg_runtime) >= (int)sizeof(temp_dir))
+            warn("XDG_RUNTIME_DIR path too long");
+        else if ((problem = open_dump_dir(temp_dir)) == NULL)
+            return temp_dir;
+        else
+            warn("Cannot use directory %s: %s", temp_dir, problem);
     }
 
-fallback:
-    /* Fallback: Use /var/run/sniproxy or /tmp/sniproxy-<uid> */
-    {
-        /* First try /var/run/sniproxy (system-wide location) */
-        const char *fallback_dir = "/var/run/sniproxy";
-        struct stat st;
-
-    if (mkdir(fallback_dir, 0700) == 0 || errno == EEXIST) {
-        int dir_fd = open(fallback_dir, O_RDONLY | O_DIRECTORY
-#ifdef O_NOFOLLOW
-            | O_NOFOLLOW
-#endif
-#ifdef O_CLOEXEC
-            | O_CLOEXEC
-#endif
-            , 0);
-        if (dir_fd >= 0) {
-            if (fstat(dir_fd, &st) == 0 && S_ISDIR(st.st_mode) &&
-                st.st_uid == getuid() &&
-                (st.st_mode & (S_IRWXG | S_IRWXO)) == 0) {
-                if (snprintf(temp_dir, sizeof(temp_dir), "%s",
-                        fallback_dir) < (int)sizeof(temp_dir)) {
-                    tempdir_fd = dir_fd;
-                    initialized = 1;
-                    return temp_dir;
-                }
-                close(dir_fd);
-            } else {
-                close(dir_fd);
-            }
-        }
-    }
+    /* The system-wide location, which may be root's: not worth a warning */
+    snprintf(temp_dir, sizeof(temp_dir), "/var/run/sniproxy");
+    if (open_dump_dir(temp_dir) == NULL)
+        return temp_dir;
 
     /* Last resort: Use /tmp/sniproxy-<uid> for backwards compatibility,
      * but with uid in the path to avoid conflicts */
-    if (snprintf(temp_dir, sizeof(temp_dir), "/tmp/sniproxy-%u", getuid())
-        >= (int)sizeof(temp_dir)) {
-        warn("Failed to construct temp directory path");
-        return NULL;
-    }
+    snprintf(temp_dir, sizeof(temp_dir), "/tmp/sniproxy-%u", getuid());
+    if ((problem = open_dump_dir(temp_dir)) == NULL)
+        return temp_dir;
 
-    if (mkdir(temp_dir, 0700) < 0 && errno != EEXIST) {
-        warn("Failed to create %s: %s", temp_dir, strerror(errno));
-        return NULL;
-    }
-
-    /* SECURITY: Reject symlinks via lstat before opening */
-    if (lstat(temp_dir, &st) != 0) {
-        warn("lstat failed for %s: %s", temp_dir, strerror(errno));
-        return NULL;
-    }
-
-    if (!S_ISDIR(st.st_mode) || S_ISLNK(st.st_mode)) {
-        warn("%s exists but is not a secure directory", temp_dir);
-        return NULL;
-    }
-
-    /* SECURITY: Atomically verify directory with fstat on fd (TOCTOU-safe) */
-    int dir_fd = open(temp_dir, O_RDONLY | O_DIRECTORY
-#ifdef O_NOFOLLOW
-        | O_NOFOLLOW
-#endif
-#ifdef O_CLOEXEC
-        | O_CLOEXEC
-#endif
-        , 0);
-    if (dir_fd < 0) {
-        warn("Failed to open directory %s: %s", temp_dir, strerror(errno));
-        return NULL;
-    }
-
-    if (fstat(dir_fd, &st) != 0) {
-        int saved_errno = errno;
-        close(dir_fd);
-        warn("fstat failed for %s: %s", temp_dir, strerror(saved_errno));
-        return NULL;
-    }
-
-    if (!S_ISDIR(st.st_mode)) {
-        close(dir_fd);
-        warn("%s exists but is not a directory", temp_dir);
-        return NULL;
-    }
-
-    if (st.st_uid != getuid()) {
-        close(dir_fd);
-        warn("%s is not owned by current user (uid %u != %u)",
-             temp_dir, st.st_uid, getuid());
-        return NULL;
-    }
-
-    if ((st.st_mode & (S_IRWXG | S_IRWXO)) != 0) {
-        close(dir_fd);
-        warn("%s has insecure permissions (mode 0%o)", temp_dir, st.st_mode & 0777);
-        return NULL;
-    }
-
-    tempdir_fd = dir_fd;
-    initialized = 1;
-    return temp_dir;
-    }
+    warn("Cannot use directory %s: %s", temp_dir, problem);
+    return NULL;
 }
 
 /* dumps a list of all connections for debugging */
