@@ -29,7 +29,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
-#include <limits.h>
 #include <sys/queue.h>
 #include "backend.h"
 #include "address.h"
@@ -52,7 +51,6 @@
 #define BACKEND_REGEX_MATCH_PATTERN_CHARS 8
 
 static const char *backend_config_options(const struct Backend *);
-static uint32_t backend_regex_match_limit(size_t, size_t);
 static int pattern_has_regex_metachar(const char *);
 static int set_literal(struct Backend *);
 static int literal_can_match(const struct Backend *);
@@ -78,10 +76,11 @@ backend_regex_match_limit(size_t name_len, size_t pattern_len) {
 }
 
 static pcre2_match_context *backend_match_ctx;
-static int backend_match_ctx_registered;
-static void backend_regex_runtime_init(void);
-static void backend_regex_cleanup(void);
 
+static void
+backend_regex_cleanup(void) {
+    pcre2_match_context_free(backend_match_ctx);
+}
 
 struct Backend *
 new_backend(void) {
@@ -92,12 +91,6 @@ new_backend(void) {
         err("malloc");
         return NULL;
     }
-
-    backend->pattern = NULL;
-    backend->address = NULL;
-    backend->use_proxy_header = PROXY_PROTOCOL_NONE;
-    backend->pattern_re = NULL;
-    backend->pattern_match_data = NULL;
 
     return backend;
 }
@@ -228,10 +221,14 @@ compile_pattern(struct Backend *backend) {
     int reerr;
     size_t reerroffset;
 
-    backend_regex_runtime_init();
     if (backend_match_ctx == NULL) {
-        err("Failed to initialize regex match context");
-        return 0;
+        backend_match_ctx = pcre2_match_context_create(NULL);
+        if (backend_match_ctx == NULL) {
+            err("Failed to allocate PCRE2 match context for backend lookups");
+            return 0;
+        }
+        pcre2_set_depth_limit(backend_match_ctx, BACKEND_REGEX_DEPTH_LIMIT);
+        atexit(backend_regex_cleanup);
     }
 
     /* Hostnames are case insensitive, and the parsers lowercase them
@@ -267,14 +264,6 @@ compile_pattern(struct Backend *backend) {
 
 int
 init_backend(struct Backend *backend) {
-    if (backend == NULL || backend->pattern == NULL || backend->address == NULL) {
-        err("Incomplete backend configuration");
-        return 0;
-    }
-
-    if (backend->literal != NULL || backend->pattern_re != NULL)
-        return 1;
-
     if (!pattern_has_regex_metachar(backend->pattern)) {
         if (!set_literal(backend)) {
             err("Failed to copy hostname \"%s\": malloc failure",
@@ -299,11 +288,6 @@ init_backend(struct Backend *backend) {
 
 int
 valid_backend(const struct Backend *backend) {
-    if (backend == NULL) {
-        err("Invalid backend definition");
-        return 0;
-    }
-
     if (backend->pattern == NULL) {
         err("Backend is missing a match pattern");
         return 0;
@@ -327,11 +311,6 @@ lookup_backend(const struct Backend_head *head, const char *name,
         size_t name_len, int *match_error) {
     struct Backend *iter;
 
-    if (name == NULL) {
-        name = "";
-        name_len = 0;
-    }
-
     for (iter = STAILQ_FIRST(head); iter != NULL; iter = STAILQ_NEXT(iter, entries)) {
         if (iter->literal != NULL) {
             if (iter->literal_len == name_len &&
@@ -340,16 +319,10 @@ lookup_backend(const struct Backend_head *head, const char *name,
             continue;
         }
 
-        if (iter->pattern_re == NULL)
-            continue;
-
-        pcre2_match_data *md = iter->pattern_match_data;
-        if (md == NULL)
-            continue;
-
         pcre2_set_match_limit(backend_match_ctx,
                 backend_regex_match_limit(name_len, strlen(iter->pattern)));
-        int ret = pcre2_match(iter->pattern_re, (const uint8_t *)name, name_len, 0, 0, md, backend_match_ctx);
+        int ret = pcre2_match(iter->pattern_re, (const uint8_t *)name,
+                name_len, 0, 0, iter->pattern_match_data, backend_match_ctx);
         if (ret >= 0)
             return iter;
         if (ret != PCRE2_ERROR_NOMATCH) {
@@ -368,9 +341,6 @@ lookup_backend(const struct Backend_head *head, const char *name,
 
 void
 print_backend_config(FILE *file, const struct Backend *backend) {
-    if (backend == NULL)
-        return;
-
     char address[ADDRESS_BUFFER_SIZE];
 
     fprintf(file, "\t%s %s%s\n",
@@ -381,9 +351,6 @@ print_backend_config(FILE *file, const struct Backend *backend) {
 
 static const char *
 backend_config_options(const struct Backend *backend) {
-    if (backend == NULL)
-        return "";
-
     switch (backend->use_proxy_header) {
     case PROXY_PROTOCOL_V1:
         return " proxy_protocol";
@@ -408,38 +375,7 @@ free_backend(struct Backend *backend) {
     free(backend->pattern);
     free(backend->literal);
     free(backend->address);
-    if (backend->pattern_match_data != NULL)
-        pcre2_match_data_free(backend->pattern_match_data);
-    if (backend->pattern_re != NULL)
-        pcre2_code_free(backend->pattern_re);
+    pcre2_match_data_free(backend->pattern_match_data);
+    pcre2_code_free(backend->pattern_re);
     free(backend);
-}
-
-static void
-backend_regex_cleanup(void) {
-    if (backend_match_ctx != NULL) {
-        pcre2_match_context_free(backend_match_ctx);
-        backend_match_ctx = NULL;
-    }
-}
-
-static void
-backend_regex_runtime_init(void) {
-    if (backend_match_ctx != NULL || backend_match_ctx_registered == -1)
-        return;
-
-    backend_match_ctx = pcre2_match_context_create(NULL);
-    if (backend_match_ctx == NULL) {
-        err("Failed to allocate PCRE2 match context for backend lookups");
-        backend_match_ctx_registered = -1;
-        return;
-    }
-
-    pcre2_set_match_limit(backend_match_ctx, BACKEND_REGEX_MATCH_LIMIT);
-    pcre2_set_depth_limit(backend_match_ctx, BACKEND_REGEX_DEPTH_LIMIT);
-
-    if (!backend_match_ctx_registered) {
-        atexit(backend_regex_cleanup);
-        backend_match_ctx_registered = 1;
-    }
 }
