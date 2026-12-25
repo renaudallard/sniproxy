@@ -130,7 +130,5 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     result->nodes = build_nodes(data, size, &offset);
 
     resolver_fuzz_handle_addrinfo(query, status, result, family);
-
-    resolver_fuzz_query_free(query);
     return 0;
 }

@@ -157,8 +157,7 @@ struct ResolverDotServer {
     struct sockaddr_storage addr[RESOLVER_DOT_MAX_ADDRESSES];
     socklen_t addr_len[RESOLVER_DOT_MAX_ADDRESSES];
     size_t addr_count;
-    char *sni_hostname;
-    int verify_certificate;
+    char *sni_hostname;     /* NULL to accept any certificate (/insecure) */
     enum dot_min_tls_version min_tls_version;
     /* Set for a server given by hostname until its address is known */
     char *lookup_hostname;
@@ -319,7 +318,6 @@ static struct ResolverPending *resolver_answered = NULL;
 static struct ResolverPending *resolver_pending_restart_list = NULL;
 static struct ResolverDotServer *child_dot_servers = NULL;
 static size_t child_dot_server_count = 0;
-static size_t child_dot_server_capacity = 0;
 static SSL_CTX *child_dot_ssl_ctx = NULL;
 static struct ResolverChildDotSocket *child_dot_socket_list = NULL;
 /* Nameserver list waiting for the DoT server names to be looked up */
@@ -376,8 +374,7 @@ static void resolver_child_main(int sockfd, char **nameservers,
         char **search_domains, int default_mode, int dnssec_mode,
         unsigned int cache_ttl) __attribute__((noreturn));
 static void resolver_child_setup_dns(struct ev_loop *loop, char **nameservers,
-        char **search_domains, int default_mode, int dnssec_mode,
-        unsigned int cache_ttl);
+        char **search_domains, int dnssec_mode, unsigned int cache_ttl);
 static void resolver_child_shutdown_dns(struct ev_loop *loop);
 static void resolver_child_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents);
 static void resolver_child_submit_query(uint32_t id, int mode,
@@ -386,11 +383,8 @@ static void resolver_child_send_result(uint32_t id, const struct Address *addres
 static void resolver_child_send_answer(uint32_t, uint32_t,
         const struct Address *, int);
 static int resolver_child_send(uint32_t, uint32_t, const uint8_t *, size_t);
-static void resolver_child_cancel_all(void);
-static void resolver_child_remove_query(struct ResolverChildQuery *query);
 static void resolver_child_free_query(struct ResolverChildQuery *query);
 static void resolver_child_dns_timeout_cb(struct ev_loop *loop, struct ev_timer *w, int revents);
-static void resolver_child_deferred_free_cb(struct ev_loop *loop, struct ev_timer *w, int revents);
 static void resolver_child_dot_apply_cb(struct ev_loop *loop, struct ev_timer *w, int revents);
 static void resolver_child_use_dot_socket_functions(void);
 static void resolver_child_schedule_timeout(struct ev_loop *loop);
@@ -438,7 +432,6 @@ static const struct ares_socket_functions resolver_child_dot_socket_functions;
 static int child_default_resolv_mode = RESOLV_MODE_IPV4_ONLY;
 static int child_sock = -1;
 static struct ev_loop *child_loop = NULL;
-static struct ResolverChildQuery *child_queries = NULL;
 static ares_channel child_channel = NULL;
 /* For a name sent with a final dot, such as one a client asked a '*'
  * entry for: looked up as it is, never with the search domains */
@@ -446,9 +439,7 @@ static ares_channel child_channel_as_is = NULL;
 static int child_shutting_down = 0;
 static struct ev_io child_ipc_watcher;
 static struct ev_timer child_dns_timeout_watcher;
-static struct ev_timer child_deferred_free_timer;
 static struct ev_timer child_dot_apply_timer;
-static struct ResolverChildQuery *child_queries_to_free = NULL;
 /* One per socket c-ares asked to watch, with no fixed limit: c-ares 1.34.6
  * opens a new UDP socket for each query sent to a server that has failed. */
 struct resolver_child_cares_io {
@@ -469,14 +460,10 @@ struct ResolverChildQuery {
     size_t ipv4_response_count;
     size_t ipv6_response_count;
     int callback_completed;
-    int cancelled;
     int pending_v4;
     int pending_v6;
-    int marked_for_free;  /* Prevents duplicate marking for deferred free */
     int answered_early;   /* Answered while a family was still looked up */
     char *hostname;
-    struct Address *best_address;
-    struct ResolverChildQuery *next;
 };
 
 #ifdef FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION
@@ -487,64 +474,34 @@ resolver_fuzz_query_create(void) {
 
 void
 resolver_fuzz_query_set_id(struct ResolverChildQuery *query, uint32_t id) {
-    if (query == NULL)
-        return;
     query->id = id;
 }
 
 void
 resolver_fuzz_query_configure(struct ResolverChildQuery *query,
-        int cancelled, int pending_v4, int pending_v6, int callback_completed) {
-    if (query == NULL)
-        return;
-
-    query->cancelled = cancelled ? 1 : 0;
+        int shutting_down, int pending_v4, int pending_v6,
+        int callback_completed) {
+    child_shutting_down = shutting_down;
     query->pending_v4 = pending_v4;
     query->pending_v6 = pending_v6;
-    query->callback_completed = callback_completed ? 1 : 0;
-}
-
-void
-resolver_fuzz_query_reset(struct ResolverChildQuery *query) {
-    if (query == NULL)
-        return;
-
-    if (query->responses != NULL) {
-        for (size_t i = 0; i < query->response_count; i++) {
-            free(query->responses[i]);
-        }
-        free(query->responses);
-    }
-
-    query->responses = NULL;
-    query->response_count = 0;
-    query->ipv4_response_count = 0;
-    query->ipv6_response_count = 0;
-    query->best_address = NULL;
+    query->callback_completed = callback_completed;
 }
 
 void
 resolver_fuzz_query_free(struct ResolverChildQuery *query) {
-    if (query == NULL)
-        return;
-
-    resolver_fuzz_query_reset(query);
-    if (query->hostname != NULL) {
-        free(query->hostname);
-        query->hostname = NULL;
-    }
-    free(query);
-}
-
-size_t
-resolver_fuzz_query_response_count(const struct ResolverChildQuery *query) {
-    return query != NULL ? query->response_count : 0;
+    resolver_child_free_query(query);
 }
 
 void
 resolver_fuzz_handle_addrinfo(struct ResolverChildQuery *query,
         int status, struct ares_addrinfo *result, int family) {
+    int other_pending = family == AF_INET ? query->pending_v6 :
+            query->pending_v4;
+
     resolver_child_handle_addrinfo(query, status, result, family);
+    /* The last lookup of a query frees it */
+    if (other_pending)
+        resolver_child_free_query(query);
 }
 #endif /* FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION */
 
@@ -1788,7 +1745,7 @@ resolver_child_main(int sockfd, char **nameservers, char **search_domains,
     }
 
     resolver_child_setup_dns(child_loop, nameservers, search_domains,
-            default_mode, dnssec_mode, cache_ttl);
+            dnssec_mode, cache_ttl);
 
 #ifdef __OpenBSD__
     /* Allow rpath so OpenSSL can read trusted CA bundles for DoT verification. */
@@ -1830,7 +1787,7 @@ resolver_child_main(int sockfd, char **nameservers, char **search_domains,
 
     ev_run(child_loop, 0);
 
-    resolver_child_cancel_all();
+    child_shutting_down = 1;
     resolver_child_shutdown_dns(child_loop);
     ares_library_cleanup();
 
@@ -1838,25 +1795,21 @@ resolver_child_main(int sockfd, char **nameservers, char **search_domains,
     logger_forward_to_parent(NULL);
     close(child_sock);
 
-    if (child_loop != NULL && child_loop != EV_DEFAULT)
-        ev_loop_destroy(child_loop);
+    ev_loop_destroy(child_loop);
 
     resolver_child_exit(EXIT_SUCCESS);
 }
 
 static void
 resolver_child_setup_dns(struct ev_loop *loop, char **nameservers,
-        char **search_domains, int default_mode, int dnssec_mode,
-        unsigned int cache_ttl) {
+        char **search_domains, int dnssec_mode, unsigned int cache_ttl) {
     struct ares_options options;
-    struct ares_options *options_ptr = NULL;
     int optmask = 0;
     memset(&options, 0, sizeof(options));
 
     options.sock_state_cb = resolver_child_sock_state_cb;
     options.sock_state_cb_data = loop;
     optmask |= ARES_OPT_SOCK_STATE_CB;
-    options_ptr = &options;
 
     /* The only thing dnssec_validation changes: c-ares cannot report
      * the AD flag, so no validation happens here. */
@@ -1909,7 +1862,6 @@ resolver_child_setup_dns(struct ev_loop *loop, char **nameservers,
         optmask |= ARES_OPT_DOMAINS;
     }
 
-    resolver_child_free_dot_servers();
     char **processed_nameservers = NULL;
     if (resolver_child_process_nameservers(nameservers, &processed_nameservers) < 0) {
         err("resolver child: failed to process nameserver list");
@@ -1922,7 +1874,7 @@ resolver_child_setup_dns(struct ev_loop *loop, char **nameservers,
     if (options.flags != 0)
         optmask |= ARES_OPT_FLAGS;
 
-    int status = ares_init_options(&child_channel, options_ptr, optmask);
+    int status = ares_init_options(&child_channel, &options, optmask);
     if (status == ARES_SUCCESS) {
         /* Flags given here take the place of the defaults, of which EDNS0
          * is one from c-ares 1.22 on */
@@ -1934,7 +1886,7 @@ resolver_child_setup_dns(struct ev_loop *loop, char **nameservers,
         /* ares_getaddrinfo() ignores the flag before c-ares 1.23 */
         options.domains = NULL;
         options.ndomains = 0;
-        status = ares_init_options(&child_channel_as_is, options_ptr,
+        status = ares_init_options(&child_channel_as_is, &options,
                 optmask | ARES_OPT_FLAGS | ARES_OPT_DOMAINS);
     }
     if (status != ARES_SUCCESS) {
@@ -1951,13 +1903,11 @@ resolver_child_setup_dns(struct ev_loop *loop, char **nameservers,
         /* Until the DoT server names are known the channel keeps the
          * system servers, which only the bootstrap lookups use. */
         child_pending_nameservers = processed_nameservers;
-    } else if (processed_nameservers != NULL && processed_nameservers[0] != NULL) {
+    } else if (processed_nameservers != NULL) {
         int rc = resolver_child_apply_nameservers(processed_nameservers);
         resolver_child_free_processed_nameservers(processed_nameservers);
         if (rc < 0)
             resolver_child_exit(EXIT_FAILURE);
-    } else {
-        resolver_child_free_processed_nameservers(processed_nameservers);
     }
 
     /* The DoT server names are looked up with the default socket
@@ -1966,13 +1916,8 @@ resolver_child_setup_dns(struct ev_loop *loop, char **nameservers,
     if (child_dot_server_count > 0 && !lookups_needed)
         resolver_child_use_dot_socket_functions();
 
-    child_default_resolv_mode = default_mode;
-
     ev_timer_init(&child_dns_timeout_watcher, resolver_child_dns_timeout_cb, 0.0, 0.0);
-    ev_timer_init(&child_deferred_free_timer, resolver_child_deferred_free_cb, 0.0, 0.0);
     ev_timer_init(&child_dot_apply_timer, resolver_child_dot_apply_cb, 0.0, 0.0);
-
-    resolver_child_schedule_timeout(loop);
 }
 
 static void
@@ -1990,15 +1935,12 @@ resolver_child_shutdown_dns(struct ev_loop *loop) {
     if (ev_is_active(&child_dns_timeout_watcher))
         ev_timer_stop(loop, &child_dns_timeout_watcher);
 
-    if (ev_is_active(&child_deferred_free_timer))
-        ev_timer_stop(loop, &child_deferred_free_timer);
-
     if (ev_is_active(&child_dot_apply_timer))
         ev_timer_stop(loop, &child_dot_apply_timer);
 
     if (child_channel != NULL) {
-        /* ares_destroy will invoke callbacks for all pending queries.
-         * After it returns, c-ares no longer holds any query pointers. */
+        /* ares_destroy will invoke callbacks for all pending queries,
+         * which free them */
         ares_destroy(child_channel);
         child_channel = NULL;
     }
@@ -2012,25 +1954,6 @@ resolver_child_shutdown_dns(struct ev_loop *loop) {
 
     resolver_child_free_dot_ssl_ctx();
     resolver_child_free_dot_servers();
-
-    /* ares_destroy() has called back for every query, so none should be
-     * left here */
-    struct ResolverChildQuery *query = child_queries;
-    child_queries = NULL;
-    while (query != NULL) {
-        struct ResolverChildQuery *next = query->next;
-        resolver_child_free_query(query);
-        query = next;
-    }
-
-    /* Free any queries pending deferred free */
-    query = child_queries_to_free;
-    child_queries_to_free = NULL;
-    while (query != NULL) {
-        struct ResolverChildQuery *next = query->next;
-        resolver_child_free_query(query);
-        query = next;
-    }
 }
 
 static void
@@ -2154,38 +2077,18 @@ resolver_child_submit_query(uint32_t id, int mode,
             mode : child_default_resolv_mode;
     query->affinity_seed = affinity_seed;
     query->hostname = hostname_copy;
-    query->responses = NULL;
-    query->response_count = 0;
-    query->ipv4_response_count = 0;
-    query->ipv6_response_count = 0;
-    query->callback_completed = 0;
-    query->cancelled = 0;
-    query->pending_v4 = 0;
-    query->pending_v6 = 0;
-    query->marked_for_free = 0;
-    query->next = child_queries;
-    child_queries = query;
-
-    if (child_channel == NULL) {
-        resolver_child_remove_query(query);
-        resolver_child_send_result(id, NULL, -1);
-        resolver_child_free_query(query);
-        return;
-    }
 
     /* Set both pending flags before calling ares_getaddrinfo because
-     * c-ares may call the callback synchronously (e.g. on ARES_ENOMEM).
-     * If pending_v6 is still 0 when the v4 callback fires, the callback
-     * chain sees both flags as 0 and schedules the query for deferred
-     * free, causing use-after-free when the v6 query completes later. */
-    if (query->resolv_mode != RESOLV_MODE_IPV6_ONLY)
-        query->pending_v4 = 1;
-    if (query->resolv_mode != RESOLV_MODE_IPV4_ONLY)
-        query->pending_v6 = 1;
+     * c-ares may call the callback synchronously (e.g. on ARES_ENOMEM):
+     * the last one frees the query, which is not touched after that. */
+    int want_v4 = query->resolv_mode != RESOLV_MODE_IPV6_ONLY;
+    int want_v6 = query->resolv_mode != RESOLV_MODE_IPV4_ONLY;
+    query->pending_v4 = want_v4;
+    query->pending_v6 = want_v6;
 
     /* No sorting by reachability, which makes a socket for each address
      * and whose result is not used */
-    if (query->pending_v4) {
+    if (want_v4) {
         struct ares_addrinfo_hints hints = {
             .ai_flags = ARES_AI_NOSORT,
             .ai_family = AF_INET,
@@ -2196,7 +2099,7 @@ resolver_child_submit_query(uint32_t id, int mode,
                 resolver_child_dns_query_v4_cb, query);
     }
 
-    if (query->pending_v6) {
+    if (want_v6) {
         struct ares_addrinfo_hints hints = {
             .ai_flags = ARES_AI_NOSORT,
             .ai_family = AF_INET6,
@@ -2205,12 +2108,6 @@ resolver_child_submit_query(uint32_t id, int mode,
         };
         ares_getaddrinfo(channel, hostname_copy, NULL, &hints,
                 resolver_child_dns_query_v6_cb, query);
-    }
-
-    if (query->pending_v4 == 0 && query->pending_v6 == 0) {
-        resolver_child_maybe_process_callback(query);
-        resolver_child_maybe_free_query(query);
-        return;
     }
 
     resolver_child_schedule_timeout(child_loop);
@@ -2375,91 +2272,15 @@ resolver_child_forward_log(int priority, const char *text, size_t len) {
 }
 
 static void
-resolver_child_cancel_all(void) {
-    /* Set shutdown flag to prevent callbacks from freeing queries.
-     * Mark all queries as cancelled but don't free them yet.
-     * The cleanup will happen in shutdown_dns after ares_destroy(). */
-    child_shutting_down = 1;
-
-    struct ResolverChildQuery *query = child_queries;
-    while (query != NULL) {
-        query->cancelled = 1;
-        query = query->next;
-    }
-}
-
-static void
-resolver_child_remove_query(struct ResolverChildQuery *query) {
-    struct ResolverChildQuery **iter = &child_queries;
-    while (*iter != NULL) {
-        if (*iter == query) {
-            *iter = query->next;
-            query->next = NULL;
-            return;
-        }
-        iter = &(*iter)->next;
-    }
-}
-
-static void
-resolver_child_deferred_free_cb(struct ev_loop *loop, struct ev_timer *w, int revents) {
-    (void)loop;
-    (void)revents;
-    (void)w;
-
-    debug_log("resolver child: deferred_free_cb processing free list");
-
-    struct ResolverChildQuery *query = child_queries_to_free;
-    child_queries_to_free = NULL;
-
-    while (query != NULL) {
-        struct ResolverChildQuery *next = query->next;
-        query->next = NULL;
-
-        uint32_t query_id = query->id;
-        debug_log("resolver child: deferred free_query START query_id=%u response_count=%zu",
-                  query_id, query->response_count);
-
-        if (query->responses != NULL) {
-            for (size_t i = 0; i < query->response_count; i++) {
-                if (query->responses[i] != NULL)
-                    free(query->responses[i]);
-            }
-            free(query->responses);
-        }
-
-        free(query->hostname);
-        free(query);
-
-        debug_log("resolver child: deferred free_query END query_id=%u", query_id);
-
-        query = next;
-    }
-
-    debug_log("resolver child: deferred_free_cb complete");
-}
-
-static void
 resolver_child_free_query(struct ResolverChildQuery *query) {
-    if (query == NULL)
-        return;
+    debug_log("resolver child: free_query query_id=%u response_count=%zu",
+              query->id, query->response_count);
 
-    uint32_t query_id = query->id;
-    debug_log("resolver child: free_query START query_id=%u response_count=%zu",
-              query_id, query->response_count);
-
-    if (query->responses != NULL) {
-        for (size_t i = 0; i < query->response_count; i++) {
-            if (query->responses[i] != NULL)
-                free(query->responses[i]);
-        }
-        free(query->responses);
-    }
-
+    for (size_t i = 0; i < query->response_count; i++)
+        free(query->responses[i]);
+    free(query->responses);
     free(query->hostname);
     free(query);
-
-    debug_log("resolver child: free_query END query_id=%u", query_id);
 }
 
 static void
@@ -2515,7 +2336,7 @@ resolver_child_sock_state_cb(void *data, ares_socket_t socket_fd, int readable, 
         events |= EV_WRITE;
 
     struct ResolverChildDotSocket *sock = resolver_child_dot_socket_get(socket_fd);
-    if (sock != NULL && sock->server != NULL) {
+    if (sock != NULL) {
         sock->base_events = events;
         if (!sock->handshake_complete && events != 0) {
             /* During the TLS handshake watch only the direction the SSL
@@ -2625,17 +2446,6 @@ resolver_child_schedule_timeout(struct ev_loop *loop) {
  * is none (AF_UNSPEC) */
 static void
 resolver_child_process_callback(struct ResolverChildQuery *query, int family) {
-    if (query == NULL) {
-        err("resolver child: process_callback called with NULL query");
-        return;
-    }
-
-    if (query->callback_completed || query->cancelled) {
-        debug_log("resolver child: process_callback SKIP query_id=%u (callback_completed=%d cancelled=%d)",
-                  query->id, query->callback_completed, query->cancelled);
-        return;
-    }
-
     debug_log("resolver child: process_callback PROCESSING query_id=%u responses=%zu",
               query->id, query->response_count);
 
@@ -2673,20 +2483,13 @@ resolver_child_process_callback(struct ResolverChildQuery *query, int family) {
             }
     }
 
-    if (!child_shutting_down) {
-        debug_log("resolver child: removing query_id=%u from list", query->id);
-        resolver_child_remove_query(query);
-    }
-
-    if (!query->cancelled) {
-        /* With a lookup of the other family still running the parent is
-         * told so, and keeps counting the query until it is done */
-        query->answered_early = query->pending_v4 > 0 || query->pending_v6 > 0;
-        debug_log("resolver child: sending result for query_id=%u", query->id);
-        resolver_child_send_answer(query->answered_early ?
-                RESOLVER_CMD_EARLY_RESULT : RESOLVER_CMD_RESULT,
-                query->id, best_address, best_address == NULL ? -1 : 0);
-    }
+    /* With a lookup of the other family still running the parent is told so,
+     * and keeps counting the query until it is done */
+    query->answered_early = query->pending_v4 > 0 || query->pending_v6 > 0;
+    debug_log("resolver child: sending result for query_id=%u", query->id);
+    resolver_child_send_answer(query->answered_early ?
+            RESOLVER_CMD_EARLY_RESULT : RESOLVER_CMD_RESULT,
+            query->id, best_address, best_address == NULL ? -1 : 0);
 
     /* Query lifetime is managed by the caller once pending lookups finish. */
 }
@@ -2909,9 +2712,6 @@ resolver_child_free_processed_nameservers(char **list) {
 
 static int
 resolver_child_append_processed_nameserver(char ***list_ptr, size_t *count_ptr, const char *entry) {
-    if (entry == NULL)
-        return 0;
-
     char **list = *list_ptr;
     size_t count = *count_ptr;
     char **tmp = reallocarray(list, count + 2, sizeof(char *));
@@ -3116,12 +2916,9 @@ resolver_child_handle_dot_server(const char *target, char **converted) {
         server.addr_len[0] = len;
         server.addr_count = 1;
         if (insecure_override) {
-            server.sni_hostname = NULL;
-            server.verify_certificate = 0;
             warn("SECURITY WARNING: DoT nameserver '%s' configured without certificate verification; DNS responses may be tampered with", target);
         } else if (sni_override != NULL) {
             server.sni_hostname = sni_override;
-            server.verify_certificate = 1;
             sni_override = NULL;
         } else {
             free(addr);
@@ -3168,7 +2965,6 @@ resolver_child_handle_dot_server(const char *target, char **converted) {
                 return -1;
             }
         }
-        server.verify_certificate = 1;
     } else {
         free(addr);
         free(address_copy);
@@ -3182,25 +2978,14 @@ resolver_child_handle_dot_server(const char *target, char **converted) {
 
     server.min_tls_version = min_tls_version;
 
-    if (child_dot_server_count == child_dot_server_capacity) {
-        size_t new_cap;
-        if (child_dot_server_capacity == 0)
-            new_cap = 4;
-        else if (child_dot_server_capacity > SIZE_MAX / 2) {
-            free(server.sni_hostname);
-            free(server.lookup_hostname);
-            return -1;
-        } else
-            new_cap = child_dot_server_capacity * 2;
-        struct ResolverDotServer *tmp = reallocarray(child_dot_servers, new_cap, sizeof(*tmp));
-        if (tmp == NULL) {
-            free(server.sni_hostname);
-            free(server.lookup_hostname);
-            return -1;
-        }
-        child_dot_servers = tmp;
-        child_dot_server_capacity = new_cap;
+    struct ResolverDotServer *tmp = reallocarray(child_dot_servers,
+            child_dot_server_count + 1, sizeof(*tmp));
+    if (tmp == NULL) {
+        free(server.sni_hostname);
+        free(server.lookup_hostname);
+        return -1;
     }
+    child_dot_servers = tmp;
 
     /* A server still to be looked up keeps its place in the nameserver
      * list with an empty entry, filled in by
@@ -3229,24 +3014,14 @@ resolver_child_handle_dot_server(const char *target, char **converted) {
 
 static void
 resolver_child_free_dot_servers(void) {
-    if (child_dot_servers == NULL) {
-        child_dot_server_count = 0;
-        child_dot_server_capacity = 0;
-        return;
-    }
-
     for (size_t i = 0; i < child_dot_server_count; i++) {
         free(child_dot_servers[i].sni_hostname);
-        child_dot_servers[i].sni_hostname = NULL;
         free(child_dot_servers[i].lookup_hostname);
-        child_dot_servers[i].lookup_hostname = NULL;
-        child_dot_servers[i].addr_count = 0;
     }
 
     free(child_dot_servers);
     child_dot_servers = NULL;
     child_dot_server_count = 0;
-    child_dot_server_capacity = 0;
 }
 
 static struct ResolverDotServer *
@@ -3306,13 +3081,8 @@ resolver_child_init_dot_ssl_ctx(void) {
     if (child_dot_ssl_ctx != NULL)
         return 0;
 
-#if OPENSSL_VERSION_NUMBER < 0x10100000L
-    SSL_library_init();
-    SSL_load_error_strings();
-#else
     if (OPENSSL_init_ssl(0, NULL) != 1)
         return -1;
-#endif
 
     child_dot_ssl_ctx = SSL_CTX_new(TLS_client_method());
     if (child_dot_ssl_ctx == NULL)
@@ -3400,9 +3170,6 @@ resolver_child_dot_socket_detach(ares_socket_t fd) {
 
 static int
 resolver_child_dot_socket_attach(ares_socket_t fd, struct ResolverDotServer *server) {
-    if (server == NULL)
-        return 0;
-
     if (resolver_child_init_dot_ssl_ctx() < 0)
         return -1;
 
@@ -3432,10 +3199,8 @@ resolver_child_dot_socket_attach(ares_socket_t fd, struct ResolverDotServer *ser
 #endif
 
     sock->ssl = SSL_new(child_dot_ssl_ctx);
-    if (sock->ssl == NULL) {
-        resolver_child_dot_socket_detach(fd);
-        return -1;
-    }
+    if (sock->ssl == NULL)
+        goto error;
 
     /* Set minimum TLS version based on server configuration */
     int min_version = TLS1_2_VERSION;
@@ -3457,7 +3222,7 @@ resolver_child_dot_socket_attach(ares_socket_t fd, struct ResolverDotServer *ser
     if (SSL_set_fd(sock->ssl, fd) != 1)
         goto error;
 
-    if (server->sni_hostname != NULL && server->verify_certificate) {
+    if (server->sni_hostname != NULL) {
         if (SSL_set_tlsext_host_name(sock->ssl, server->sni_hostname) != 1)
             goto error;
         X509_VERIFY_PARAM *param = SSL_get0_param(sock->ssl);
@@ -3474,17 +3239,10 @@ resolver_child_dot_socket_attach(ares_socket_t fd, struct ResolverDotServer *ser
     return 0;
 
 error:
-    sock->failed = 1;
-    if (sock->ssl != NULL) {
-        SSL_free(sock->ssl);
-        sock->ssl = NULL;
-    }
     resolver_child_dot_socket_detach(fd);
     return -1;
 }
 
-/* What made a TLS call fail with errcode: the OpenSSL error, or for a
- * socket error, which leaves none, the errno it set, if any */
 /* How to call the server of a DoT connection in the log */
 static const char *
 resolver_child_dot_name(const struct ResolverChildDotSocket *sock, char *buf,
@@ -3497,6 +3255,8 @@ resolver_child_dot_name(const struct ResolverChildDotSocket *sock, char *buf,
     return display_sockaddr(&server->addr[0], server->addr_len[0], buf, len);
 }
 
+/* What made a TLS call fail with errcode: the OpenSSL error, or for a
+ * socket error, which leaves none, the errno it set, if any */
 static const char *
 resolver_child_dot_error(int errcode, int saved_errno, char *buf, size_t len) {
     unsigned long ssl_err = ERR_get_error();
@@ -3516,11 +3276,6 @@ resolver_child_dot_error(int errcode, int saved_errno, char *buf, size_t len) {
 
 static int
 resolver_child_dot_ensure_handshake(struct ResolverChildDotSocket *sock) {
-    if (sock == NULL || sock->ssl == NULL) {
-        errno = ECONNABORTED;
-        return -1;
-    }
-
     if (sock->failed) {
         errno = ECONNABORTED;
         return -1;
@@ -3564,7 +3319,7 @@ resolver_child_dot_ensure_handshake(struct ResolverChildDotSocket *sock) {
     char name[ADDRESS_BUFFER_SIZE];
 
     /* A server given with /insecure may have any certificate */
-    if (errcode == SSL_ERROR_SSL && sock->server->verify_certificate) {
+    if (errcode == SSL_ERROR_SSL && sock->server->sni_hostname != NULL) {
         long verify_err = SSL_get_verify_result(sock->ssl);
         if (verify_err != X509_V_OK)
             warn("resolver child: DoT certificate verification failed for %s: %s",
@@ -3699,18 +3454,11 @@ static ares_ssize_t
 resolver_child_dot_arecvfrom(ares_socket_t fd, void *buffer, size_t len, int flags,
         struct sockaddr *addr, ares_socklen_t *addrlen, void *user_data __attribute__((unused))) {
     struct ResolverChildDotSocket *sock = resolver_child_dot_socket_get(fd);
-    if (sock == NULL || sock->server == NULL)
+    if (sock == NULL)
         return recvfrom(fd, buffer, len, flags, addr, addrlen);
 
-    if (sock->failed) {
-        errno = ECONNABORTED;
+    if (resolver_child_dot_ensure_handshake(sock) < 0)
         return -1;
-    }
-
-    if (!sock->handshake_complete) {
-        if (resolver_child_dot_ensure_handshake(sock) < 0)
-            return -1;
-    }
 
 #ifdef RESOLVER_DOT_CHECK_ANSWERS
     if (sock->in == NULL &&
@@ -3772,18 +3520,11 @@ resolver_child_dot_arecvfrom(ares_socket_t fd, void *buffer, size_t len, int fla
 static ares_ssize_t
 resolver_child_dot_asendv(ares_socket_t fd, const struct iovec *iov, int iovcnt, void *user_data __attribute__((unused))) {
     struct ResolverChildDotSocket *sock = resolver_child_dot_socket_get(fd);
-    if (sock == NULL || sock->server == NULL)
+    if (sock == NULL)
         return writev(fd, iov, iovcnt);
 
-    if (sock->failed) {
-        errno = ECONNABORTED;
+    if (resolver_child_dot_ensure_handshake(sock) < 0)
         return -1;
-    }
-
-    if (!sock->handshake_complete) {
-        if (resolver_child_dot_ensure_handshake(sock) < 0)
-            return -1;
-    }
 
     size_t total = 0;
     for (int i = 0; i < iovcnt; i++) {
@@ -3856,47 +3597,12 @@ static const struct ares_socket_functions resolver_child_dot_socket_functions = 
 
 static void
 resolver_child_maybe_free_query(struct ResolverChildQuery *query) {
-    if (query == NULL) {
-        err("resolver child: maybe_free_query called with NULL query");
-        return;
-    }
-
     if (query->pending_v4 == 0 && query->pending_v6 == 0 &&
-            (query->callback_completed || query->cancelled)) {
-
-        /* Check if already marked to prevent duplicate free */
-        if (query->marked_for_free) {
-            debug_log("resolver child: query_id=%u already marked for free, skipping", query->id);
-            return;
-        }
-
-        debug_log("resolver child: MARKING query_id=%u for deferred free (callback_completed=%d cancelled=%d)",
-                  query->id, query->callback_completed, query->cancelled);
-
-        query->marked_for_free = 1;
-
-        if (query->answered_early && !query->cancelled && !child_shutting_down)
+            (query->callback_completed || child_shutting_down)) {
+        if (query->answered_early && !child_shutting_down)
             resolver_child_send(RESOLVER_CMD_DONE, query->id, NULL, 0);
 
-        /* Move the query onto the deferred free list, taking it off the
-         * active list first so it lives on exactly one list. During normal
-         * operation it was already removed in process_callback (so
-         * this is a no-op), but when the final callback fires from
-         * ares_destroy() during shutdown the query is still on child_queries;
-         * removing it here prevents both a leak (an orphan that shutdown_dns
-         * would never free) and a double free. Freeing stays deferred, as
-         * the callers up to c-ares still use the query. */
-        resolver_child_remove_query(query);
-        query->next = child_queries_to_free;
-        child_queries_to_free = query;
-
-        /* Schedule a timer to free queries outside c-ares callbacks. During
-         * shutdown the event loop is no longer running and shutdown_dns frees
-         * the deferred list directly, so the timer would never fire. */
-        if (!child_shutting_down && !ev_is_active(&child_deferred_free_timer)) {
-            ev_timer_set(&child_deferred_free_timer, 0.0, 0.0);
-            ev_timer_start(child_loop, &child_deferred_free_timer);
-        }
+        resolver_child_free_query(query);
     }
 }
 
@@ -3985,10 +3691,7 @@ resolver_child_choose_family(const struct ResolverChildQuery *query) {
 
 static void
 resolver_child_maybe_process_callback(struct ResolverChildQuery *query) {
-    if (query == NULL)
-        return;
-
-    if (query->callback_completed || query->cancelled)
+    if (query->callback_completed || child_shutting_down)
         return;
 
     int family = resolver_child_choose_family(query);
@@ -3998,26 +3701,12 @@ resolver_child_maybe_process_callback(struct ResolverChildQuery *query) {
 
 /*
  * Compare two Address pointers for qsort.  Orders by address family
- * (AF_INET before AF_INET6), then by raw IP bytes.  NULL and non-sockaddr
- * entries sort to the end.
+ * (AF_INET before AF_INET6), then by raw IP bytes.
  */
 static int
 resolver_child_compare_addresses(const void *a, const void *b) {
-    const struct Address *addr_a = *(const struct Address *const *)a;
-    const struct Address *addr_b = *(const struct Address *const *)b;
-
-    /* Push NULLs and non-sockaddrs to the end */
-    int valid_a = (addr_a != NULL && address_is_sockaddr(addr_a));
-    int valid_b = (addr_b != NULL && address_is_sockaddr(addr_b));
-    if (!valid_a && !valid_b) return 0;
-    if (!valid_a) return 1;
-    if (!valid_b) return -1;
-
-    const struct sockaddr *sa_a = address_sa(addr_a);
-    const struct sockaddr *sa_b = address_sa(addr_b);
-    if (sa_a == NULL && sa_b == NULL) return 0;
-    if (sa_a == NULL) return 1;
-    if (sa_b == NULL) return -1;
+    const struct sockaddr *sa_a = address_sa(*(const struct Address *const *)a);
+    const struct sockaddr *sa_b = address_sa(*(const struct Address *const *)b);
 
     /* Sort by family first */
     if (sa_a->sa_family != sa_b->sa_family)
@@ -4042,48 +3731,23 @@ resolver_child_compare_addresses(const void *a, const void *b) {
 
 static void
 resolver_child_dns_query_v4_cb(void *arg, int status, int timeouts __attribute__((unused)), struct ares_addrinfo *result) {
-    struct ResolverChildQuery *query = (struct ResolverChildQuery *)arg;
-
-    if (query == NULL) {
-        err("resolver child: v4 callback received NULL query pointer");
-        if (result != NULL)
-            ares_freeaddrinfo(result);
-        return;
-    }
-
-    resolver_child_handle_addrinfo(query, status, result, AF_INET);
+    resolver_child_handle_addrinfo(arg, status, result, AF_INET);
 }
 
 static void
 resolver_child_dns_query_v6_cb(void *arg, int status, int timeouts __attribute__((unused)), struct ares_addrinfo *result) {
-    struct ResolverChildQuery *query = (struct ResolverChildQuery *)arg;
-
-    if (query == NULL) {
-        err("resolver child: v6 callback received NULL query pointer");
-        if (result != NULL)
-            ares_freeaddrinfo(result);
-        return;
-    }
-
-    resolver_child_handle_addrinfo(query, status, result, AF_INET6);
+    resolver_child_handle_addrinfo(arg, status, result, AF_INET6);
 }
 
 static void
 resolver_child_handle_addrinfo(struct ResolverChildQuery *query, int status, struct ares_addrinfo *result, int family) {
     size_t responses_added = 0;
 
-    if (query == NULL) {
-        err("resolver child: handle_addrinfo received NULL query, status=%d family=%d", status, family);
-        if (result != NULL)
-            ares_freeaddrinfo(result);
-        return;
-    }
-
     debug_log("resolver child: handle_addrinfo START query_id=%u family=%d status=%d pending_v4=%d pending_v6=%d callback_completed=%d",
               query->id, family, status, query->pending_v4, query->pending_v6, query->callback_completed);
 
-    if (query->cancelled) {
-        debug_log("resolver child: query_id=%u cancelled, ignoring response family=%d status=%d",
+    if (child_shutting_down) {
+        debug_log("resolver child: query_id=%u shutting down, ignoring response family=%d status=%d",
                 query->id, family, status);
     } else if (status == ARES_SUCCESS && result != NULL) {
         size_t family_count = family == AF_INET ?
