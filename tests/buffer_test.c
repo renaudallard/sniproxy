@@ -92,13 +92,13 @@ static void test2(void) {
         i += len;
     }
 
-    while (len) {
-        len = buffer_pop(buffer, output, sizeof(output));
-    }
+    /* All but one byte, as an empty buffer starts at its beginning again */
+    buffer_pop(buffer, NULL, buffer_len(buffer) - 1);
 
     len = buffer_push(buffer, input, sizeof(input));
     assert(len == sizeof(input));
-
+    assert(buffer->head + buffer_len(buffer) > buffer_size(buffer));
+    assert(buffer_pop(buffer, NULL, 1) == 1);
 
     len = buffer_peek(buffer, output, sizeof(output));
     assert(len == sizeof(input));
@@ -122,6 +122,48 @@ static void test2(void) {
     for (i = 0; i < len; i++)
         assert(input[i] == output[i]);
 
+    free_buffer(buffer);
+}
+
+/* Resize, read and write while the free or the used part is in two pieces */
+static void test_buffer_wrapped(void) {
+    char filler[500] = {0};
+    char data[200];
+    char output[512];
+    int fds[2];
+
+    for (size_t i = 0; i < sizeof(data); i++)
+        data[i] = (char)(i + 1);
+
+    struct Buffer *buffer = new_buffer(256, test_loop);
+    assert(buffer != NULL);
+    buffer_set_max_size(buffer, 1024);
+    assert(buffer_push(buffer, filler, 240) == 240);
+    buffer_pop(buffer, NULL, 239);
+    assert(buffer_push(buffer, data, sizeof(data)) == sizeof(data));
+    assert(buffer->head + buffer_len(buffer) > buffer_size(buffer));
+
+    assert(buffer_resize(buffer, 512) >= 0);
+    assert(buffer_size(buffer) == 512);
+    assert(buffer_pop(buffer, output, sizeof(output)) == sizeof(data) + 1);
+    assert(memcmp(output + 1, data, sizeof(data)) == 0);
+
+    /* Free from 500 to the end, and from the start to 499 */
+    assert(buffer_push(buffer, filler, sizeof(filler)) == sizeof(filler));
+    buffer_pop(buffer, NULL, sizeof(filler) - 1);
+    assert(buffer_size(buffer) == 512);
+    assert(pipe(fds) == 0);
+    assert(write(fds[1], data, sizeof(data)) == sizeof(data));
+    assert(buffer_read(buffer, fds[0]) == sizeof(data));
+    assert(buffer->head + buffer_len(buffer) > buffer_size(buffer));
+    assert(buffer_write(buffer, fds[1]) == sizeof(data) + 1);
+    assert(buffer_len(buffer) == 0);
+    assert(read(fds[0], output, sizeof(output)) == sizeof(data) + 1);
+    assert(output[0] == 0);
+    assert(memcmp(output + 1, data, sizeof(data)) == 0);
+
+    close(fds[0]);
+    close(fds[1]);
     free_buffer(buffer);
 }
 
@@ -314,7 +356,6 @@ static void test_buffer_prepend_empty(void) {
 
 static void test_buffer_prepend_wrap(void) {
     struct Buffer *buffer;
-    char filler[200];
     char data[] = "PREPEND";
     char tail[] = "TAIL";
     char output[256];
@@ -323,20 +364,18 @@ static void test_buffer_prepend_wrap(void) {
     buffer = new_buffer(256, test_loop);
     assert(buffer != NULL);
 
-    /* Fill and drain to move head forward near the end of the buffer */
-    memset(filler, 'A', sizeof(filler));
-    len = buffer_push(buffer, filler, sizeof(filler));
-    assert(len == sizeof(filler));
-    buffer_pop(buffer, NULL, sizeof(filler));
-    assert(buffer_len(buffer) == 0);
-
-    /* Push some data (head is now near end of buffer) */
+    /* Move head to 3 bytes from the start of the buffer */
+    len = buffer_push(buffer, "xyz", 3);
+    assert(len == 3);
     len = buffer_push(buffer, tail, sizeof(tail) - 1);
     assert(len == sizeof(tail) - 1);
+    len = buffer_pop(buffer, NULL, 3);
+    assert(len == 3);
 
     /* Prepend forces head to wrap backward */
     len = buffer_prepend(buffer, data, sizeof(data) - 1);
     assert(len == sizeof(data) - 1);
+    assert(buffer->head == 252);
 
     /* Verify prepended data comes first */
     size_t total = buffer_len(buffer);
@@ -381,6 +420,16 @@ static void test_buffer_wipe(void) {
     assert(buffer_len(buffer) == 0);
     for (size_t i = 0; i < 256; i++)
         assert(buffer->buffer[i] == 0);
+
+    /* Consumed across the end of the storage */
+    assert(buffer_push(buffer, filler, sizeof(filler)) == sizeof(filler));
+    buffer_pop(buffer, NULL, sizeof(filler) - 1);
+    assert(buffer_push(buffer, data, sizeof(data)) == sizeof(data));
+    buffer_pop(buffer, NULL, 100);
+    assert(buffer->head < 56);
+    for (size_t i = 0; i < 256; i++)
+        assert(buffer->buffer[i] == (i == buffer->head ? 'B' : 0));
+    buffer_pop(buffer, NULL, 0);
 
     /* Contiguous data */
     assert(buffer_push(buffer, data, 10) == 10);
@@ -430,6 +479,8 @@ int main(void) {
     test1();
 
     test2();
+
+    test_buffer_wrapped();
 
     test3();
 
