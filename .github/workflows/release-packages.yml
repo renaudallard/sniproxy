@@ -1051,7 +1051,8 @@ jobs:
 
           # Generate signing key and trust it
           sudo -u builder abuild-keygen -a -n
-          cp /home/builder/.abuild/*.rsa.pub /etc/apk/keys/
+          # In ~/.abuild before Alpine 3.25, in ~/.config/abuild since
+          find /home/builder -name '*.rsa.pub' -exec cp {} /etc/apk/keys/ \;
 
           # Prepare build directory
           BUILD_DIR="/home/builder/aport"
@@ -1068,7 +1069,7 @@ jobs:
 
           # Generate checksums and build
           sudo -u builder abuild checksum
-          sudo -u builder abuild -r
+          sudo -u builder REPODEST=/home/builder/packages abuild -r
 
       - name: Collect APK artifacts
         run: |
