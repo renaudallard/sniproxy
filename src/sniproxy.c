@@ -534,7 +534,16 @@ main(int argc, char **argv) {
 
     tls_set_min_client_hello_version(min_tls_major, min_tls_minor);
 
-    loop = ev_default_loop(0);
+    unsigned int backends = 0;
+#ifndef __APPLE__
+    /* libev does not pick kqueue on OpenBSD because of descriptors that are
+     * neither sockets nor pipes, which this loop never watches, and poll()
+     * takes time for every open connection at each pass. What libev
+     * recommends stays allowed, for when there is no kqueue. */
+    if (ev_supported_backends() & EVBACKEND_KQUEUE)
+        backends = ev_recommended_backends() | EVBACKEND_KQUEUE;
+#endif
+    loop = ev_default_loop(backends);
     if (loop == NULL) {
         fatal("Unable to initialize libev main loop");
     }
