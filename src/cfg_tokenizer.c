@@ -25,7 +25,6 @@
  * POSSIBILITY OF SUCH DAMAGE.
  */
 #include <stdio.h>
-#include <sys/types.h>
 #include "cfg_tokenizer.h"
 
 static void chomp_line(FILE *);
@@ -98,7 +97,7 @@ next_word(FILE *file, char *buffer, size_t buffer_len) {
     while ((ch = getc(file)) != EOF) {
         if (escaped) {
             escaped = 0;
-            /* An embedded NUL byte from \\<NUL> would silently truncate
+            /* An embedded NUL byte from \<NUL> would silently truncate
              * downstream strdup/strlen consumers; reject it. */
             if (ch == 0)
                 return tokenizer_fail(buffer, buffer_len, len);
@@ -137,7 +136,7 @@ next_word(FILE *file, char *buffer, size_t buffer_len) {
             default:
                 /* A raw NUL byte from the config file would silently
                  * truncate downstream strdup/strlen consumers; treat
-                 * the same way as the escaped \\<NUL> case. */
+                 * the same way as the escaped \<NUL> case. */
                 if (ch == 0)
                     return tokenizer_fail(buffer, buffer_len, len);
                 if (len >= buffer_len - 1)
@@ -147,7 +146,7 @@ next_word(FILE *file, char *buffer, size_t buffer_len) {
         }
     }
     /* EOF: return the accumulated word if valid, otherwise fail
-     * (unterminated quote, trailing backslash, or buffer overflow) */
+     * (unterminated quote or trailing backslash) */
     if (len > 0 && len < buffer_len && !quoted && !escaped) {
         buffer[len] = '\0';
         len++;
