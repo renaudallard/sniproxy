@@ -1111,7 +1111,8 @@ accept_connection_buffer_limit(struct Config *config, const char *value) {
     size_t bytes;
     if (parse_size_value(value, MIN_CONNECTION_BUFFER_LIMIT,
             MAX_CONNECTION_BUFFER_LIMIT, &bytes) < 0) {
-        err("Invalid connection_buffer_limit '%s'", value);
+        err("Invalid connection_buffer_limit '%s', must be a size from "
+                "8k to 1g", value);
         return -1;
     }
 
@@ -1125,7 +1126,8 @@ accept_client_buffer_limit(struct Config *config, const char *value) {
     size_t bytes;
     if (parse_size_value(value, MIN_CONNECTION_BUFFER_LIMIT,
             MAX_CONNECTION_BUFFER_LIMIT, &bytes) < 0) {
-        err("Invalid client_buffer_limit '%s'", value);
+        err("Invalid client_buffer_limit '%s', must be a size from "
+                "8k to 1g", value);
         return -1;
     }
 
@@ -1138,7 +1140,8 @@ accept_server_buffer_limit(struct Config *config, const char *value) {
     size_t bytes;
     if (parse_size_value(value, MIN_CONNECTION_BUFFER_LIMIT,
             MAX_CONNECTION_BUFFER_LIMIT, &bytes) < 0) {
-        err("Invalid server_buffer_limit '%s'", value);
+        err("Invalid server_buffer_limit '%s', must be a size from "
+                "8k to 1g", value);
         return -1;
     }
 

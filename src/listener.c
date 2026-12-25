@@ -609,7 +609,7 @@ accept_listener_fallback_address(struct Listener *listener, const char *fallback
     }
 
     if (listener->fallback_address != NULL) {
-        err("Unexpected fallback argument: %s", fallback);
+        err("Duplicate fallback address: %s", fallback);
         return 0;
     }
 
