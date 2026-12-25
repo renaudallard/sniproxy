@@ -1019,6 +1019,13 @@ A previous instance or another service is bound to the listener address.
 Inspect with `ss -tlnp` or `netstat -tlnp`. For multi-worker setups, set
 `reuseport yes` on the listener.
 
+**Clients behind one address are refused now and then**
+
+Each address may open 30 connections a second by default. The error log
+then has the notice `Per-IP connection rate (30 a second) exceeded`, at
+most once a second. Raise `per_ip_connection_rate` when many users share
+an address.
+
 **Connections are not routed (or hit the fallback)**
 
 - Confirm the listener references the right `table <name>`.

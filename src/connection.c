@@ -531,6 +531,9 @@ accept_connection(struct Listener *listener, struct ev_loop *loop) {
     }
 
     ev_tstamp now = loop_now(loop);
+    /* A client over its limits may keep trying, so only one refusal a
+     * second is a notice */
+    static ev_tstamp last_limit_notice;
 
     if (backend_socket_find(&con->client.addr, con->client.addr_len, sockfd)) {
         static ev_tstamp last_logged;
@@ -569,7 +572,10 @@ accept_connection(struct Listener *listener, struct ev_loop *loop) {
             info("Per-IP rate limiter has no room for %s, refusing its connection",
                     ip != NULL ? ip : "(unknown)");
         else
-            info("Per-IP connection rate exceeded for %s", ip != NULL ? ip : "(unknown)");
+            (log_due(&last_limit_notice, now) ? notice : info)(
+                    "Per-IP connection rate (%.0f a second) exceeded for %s",
+                    per_ip_connection_rate_limit,
+                    ip != NULL ? ip : "(unknown)");
         rc = 1;
         goto cleanup;
     }
@@ -578,7 +584,8 @@ accept_connection(struct Listener *listener, struct ev_loop *loop) {
         char addrbuf[INET6_ADDRSTRLEN];
         const char *ip = format_sockaddr_ip(&con->client.addr, addrbuf, sizeof(addrbuf));
 
-        info("Per-IP max connections (%zu) exceeded for %s",
+        (log_due(&last_limit_notice, now) ? notice : info)(
+                "Per-IP max connections (%zu) exceeded for %s",
                 per_ip_max_connections_limit,
                 ip != NULL ? ip : "(unknown)");
         rc = 1;

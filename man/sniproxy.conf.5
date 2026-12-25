@@ -117,7 +117,8 @@ address may open per second. The value is interpreted as connections per
 second and is applied globally across all listeners (both TCP and DTLS)
 using a token-bucket policy that allows short bursts up to the
 configured rate. The default is 30 connections per second. Set the value
-to 0 to disable per-IP rate limiting entirely. New UDP sessions are
+to 0 to disable per-IP rate limiting entirely. Connections past the limit
+are closed, with a notice at most once a second. New UDP sessions are
 limited at the same rate with an allowance of their own, apart from TCP
 connections: a datagram's source address can be forged, so forged
 datagrams can hold back the new DTLS sessions of the address they name,
