@@ -77,9 +77,6 @@
 #include "ipc_crypto.h"
 #include "seccomp_filter.h"
 #include "capsicum.h"
-#if defined(__FreeBSD__) && defined(HAVE_CAPSICUM)
-#include <sys/capsicum.h>
-#endif
 
 /*
  * Implement DNS resolution interface using a dedicated resolver child process
@@ -660,10 +657,7 @@ resolv_parent_capsicum_limit_rights(void) {
     resolver_rights_limited = 1;
     if (resolver_sock < 0)
         return;
-    cap_rights_t rights;
-    cap_rights_init(&rights, CAP_READ, CAP_WRITE, CAP_SEND, CAP_RECV,
-            CAP_EVENT);
-    if (cap_rights_limit(resolver_sock, &rights) < 0 && errno != ENOSYS)
+    if (capsicum_limit_ipc(resolver_sock) < 0)
         warn("resolver: parent cap_rights_limit failed: %s", strerror(errno));
 #endif
 }
@@ -1766,14 +1760,9 @@ resolver_child_main(int sockfd, char **nameservers, char **search_domains,
     /* No capability mode here: c-ares has to connect() to the
      * nameservers, which capability mode does not permit. Limit the
      * rights on the IPC socket instead. */
-    if (capsicum_available()) {
-        cap_rights_t rights;
-        cap_rights_init(&rights, CAP_READ, CAP_WRITE, CAP_SEND, CAP_RECV,
-                CAP_EVENT);
-        if (cap_rights_limit(child_sock, &rights) < 0 && errno != ENOSYS) {
-            err("resolver: cap_rights_limit failed: %s", strerror(errno));
-            resolver_child_exit(EXIT_FAILURE);
-        }
+    if (capsicum_available() && capsicum_limit_ipc(child_sock) < 0) {
+        err("resolver: cap_rights_limit failed: %s", strerror(errno));
+        resolver_child_exit(EXIT_FAILURE);
     }
 #endif
 

@@ -59,9 +59,7 @@
 #include "ipc_crypto.h"
 #include "seccomp_filter.h"
 #include "util.h"
-#if defined(__FreeBSD__) && defined(HAVE_CAPSICUM)
-#include <sys/capsicum.h>
-#endif
+#include "capsicum.h"
 
 /*
  * binder is a child process we spawn before dropping privileges that is
@@ -633,10 +631,7 @@ binder_parent_capsicum_limit_rights(void) {
     binder_rights_limited = 1;
     if (binder_sock < 0)
         return;
-    cap_rights_t rights;
-    cap_rights_init(&rights, CAP_READ, CAP_WRITE, CAP_SEND, CAP_RECV,
-            CAP_EVENT);
-    if (cap_rights_limit(binder_sock, &rights) < 0 && errno != ENOSYS)
+    if (capsicum_limit_ipc(binder_sock) < 0)
         warn("binder: cap_rights_limit failed: %s", strerror(errno));
 #endif
 }

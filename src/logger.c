@@ -61,7 +61,6 @@
 #include "seccomp_filter.h"
 #include "capsicum.h"
 #if defined(__FreeBSD__) && defined(HAVE_CAPSICUM)
-#include <sys/capsicum.h>
 #include <libgen.h>
 #endif
 
@@ -2616,11 +2615,7 @@ logger_child_handle_message(int sockfd, struct logger_ipc_header *header,
                 openlog(PACKAGE_NAME, LOG_PID | LOG_NDELAY, 0);
                 tzset();
 
-                cap_rights_t rights;
-                cap_rights_init(&rights, CAP_READ, CAP_WRITE, CAP_SEND,
-                        CAP_RECV, CAP_EVENT);
-                if (cap_rights_limit(sockfd, &rights) < 0 &&
-                        errno != ENOSYS) {
+                if (capsicum_limit_ipc(sockfd) < 0) {
                     fprintf(stderr,
                             "logger: cap_rights_limit failed: %s\n",
                             strerror(errno));
@@ -2803,10 +2798,7 @@ logger_parent_capsicum_limit_rights(void) {
     logger_rights_limited = 1;
     if (logger_sock < 0)
         return;
-    cap_rights_t rights;
-    cap_rights_init(&rights, CAP_READ, CAP_WRITE, CAP_SEND, CAP_RECV,
-            CAP_EVENT);
-    if (cap_rights_limit(logger_sock, &rights) < 0 && errno != ENOSYS)
+    if (capsicum_limit_ipc(logger_sock) < 0)
         fprintf(stderr,
                 "logger: parent cap_rights_limit failed: %s\n",
                 strerror(errno));

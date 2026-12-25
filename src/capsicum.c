@@ -29,9 +29,6 @@
 
 #include <sys/capsicum.h>
 #include <errno.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include "util.h"
 
 int
@@ -48,6 +45,16 @@ capsicum_enter(void) {
     }
 
     return 0;
+}
+
+/* Leave an IPC socket the rights to be polled, read and written */
+int
+capsicum_limit_ipc(int fd) {
+    cap_rights_t rights;
+
+    cap_rights_init(&rights, CAP_READ, CAP_WRITE, CAP_SEND, CAP_RECV,
+            CAP_EVENT);
+    return cap_rights_limit(fd, &rights) < 0 && errno != ENOSYS ? -1 : 0;
 }
 
 #else /* !(__FreeBSD__ && HAVE_CAPSICUM) */

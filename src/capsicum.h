@@ -28,5 +28,7 @@
 
 int capsicum_available(void);
 int capsicum_enter(void);
+/* FreeBSD only */
+int capsicum_limit_ipc(int);
 
 #endif /* SNIPROXY_CAPSICUM_H */
