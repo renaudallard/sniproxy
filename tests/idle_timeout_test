@@ -20,6 +20,31 @@ sub proxy {
     exec(@_, '../src/sniproxy', '-f', ($> == 0 ? '-g' : ()), '-c', $config);
 }
 
+my $stuck_port = 0;
+
+# A listener whose queue is full, so that a further connection to it stays
+# in the making. Returns the sockets to keep open, or nothing where the
+# system does not behave that way.
+sub stuck_backend() {
+    my $server = IO::Socket::INET->new(LocalAddr => '127.0.0.1',
+                                       Proto => 'tcp',
+                                       Listen => 1)
+        or die "stuck listen: $!";
+    my @sockets = ($server);
+
+    listen($server, 0);
+    for (1 .. 300) {
+        my $socket = IO::Socket::INET->new(Proto => 'tcp', Blocking => 0)
+            or die "socket: $!";
+        connect($socket, $server->sockname());
+        push(@sockets, $socket);
+        next if IO::Select->new($socket)->can_write(0.3);
+        $stuck_port = $server->sockport();
+        return @sockets;
+    }
+    return ();
+}
+
 sub write_config($$$$) {
     my ($filename, $proxy_port, $backend_port, $idle_timeout) = @_;
 
@@ -38,6 +63,7 @@ listen 127.0.0.1 $proxy_port {
 
 table {
     localhost 127.0.0.1 $backend_port
+    stuck @{[$stuck_port ? "127.0.0.1 $stuck_port" : "127.0.0.1 $backend_port"]}
 }
 END
     close($fh);
@@ -144,6 +170,21 @@ sub check_timeouts($$$$) {
             $closed) if $closed < 1.5;
     $first->close();
 
+    # A backend that never accepts gets the client the protocol's error
+    if ($stuck_port) {
+        my $waiting = IO::Socket::INET->new(PeerAddr => '127.0.0.1',
+                                            PeerPort => $proxy_port,
+                                            Proto => 'tcp')
+            or die "couldn't connect: $!";
+        $waiting->syswrite("GET / HTTP/1.1\r\nHost: stuck\r\n\r\n");
+        my $answer = '';
+        $waiting->sysread($answer, 4096)
+            if IO::Select->new($waiting)->can_read(10);
+        die "no 503 for a backend that never accepts: '$answer'\n"
+            unless $answer =~ /\AHTTP\/1\.1 503 /;
+        $waiting->close();
+    }
+
     # Accepted before the reload, so it keeps the 2 second timeout
     my $before = idle_connection($proxy_port);
     write_config($config, $proxy_port, $backend_port, 0);
@@ -166,6 +207,9 @@ sub check_timeouts($$$$) {
 sub main {
     my $proxy_port = $ENV{SNI_PROXY_PORT} || find_free_port();
     my $backend_port = find_free_port();
+
+    my @stuck = stuck_backend();
+    print "no backend that never accepts to be had here\n" unless @stuck;
 
     my $config = make_idle_config($proxy_port, $backend_port, 2);
     my $proxy_pid = start_child('server', \&proxy, $config, @ARGV);

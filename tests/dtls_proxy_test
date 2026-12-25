@@ -144,6 +144,7 @@ END
     # without a ClientHello changes nothing
     my $victim = client($proxy_port);
     $victim->send($hello);
+    $victim->send('no hello');
     $victim->send($other_hello);
     sleep 1;
     if (datagrams_received($other_log) != 0) {

@@ -192,10 +192,44 @@ static void test_context_reuse(void) {
     printf("  PASSED\n");
 }
 
+/* A receiver follows a sender up to two generations ahead, no further */
+static void test_generation_gap(void) {
+    printf("Test: Generation gap...\n");
+
+    assert(ipc_crypto_system_init() == 0);
+    for (unsigned int gap = 1; gap <= 3; gap++) {
+        struct ipc_crypto_state parent_state;
+        struct ipc_crypto_state child_state;
+        const uint8_t msg[] = "gap";
+        uint8_t *frame = NULL, *plaintext = NULL;
+        size_t frame_len = 0, plaintext_len = 0;
+
+        assert(ipc_crypto_channel_init(&parent_state, 0x54455354, IPC_CRYPTO_ROLE_PARENT) == 0);
+        assert(ipc_crypto_channel_init(&child_state, 0x54455354, IPC_CRYPTO_ROLE_CHILD) == 0);
+        for (unsigned int i = 0; i < gap; i++) {
+            free(frame);
+            frame = NULL;
+            parent_state.send_counter = ((uint64_t)1 << 63);
+            assert(ipc_crypto_seal(&parent_state, msg, sizeof(msg), &frame, &frame_len) == 0);
+        }
+        assert(parent_state.send_generation == gap);
+        int result = ipc_crypto_open(&child_state, frame, frame_len, 1024,
+                &plaintext, &plaintext_len);
+        assert(gap <= 2 ? result == 0 : result < 0);
+        free(frame);
+        if (result == 0)
+            free(plaintext);
+        ipc_crypto_state_clear(&parent_state);
+        ipc_crypto_state_clear(&child_state);
+    }
+    printf("  PASSED\n");
+}
+
 int main(void) {
     printf("IPC Crypto Rekey Tests\n");
     printf("======================\n\n");
 
+    test_generation_gap();
     test_normal_operation();
     test_rekey_at_threshold();
     test_generation_overflow_protection();
