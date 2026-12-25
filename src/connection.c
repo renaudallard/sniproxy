@@ -1105,7 +1105,7 @@ reactivate_watchers(struct Connection *con, struct ev_loop *loop) {
     if (server_open)
         reactivate_watcher(loop, server_watcher,
                 server_buffer_may_grow(client_open), con->server_eof,
-                server_eof_pending(con) && server_connecting(con),
+                server_eof_pending(con),
                 con->server.buffer, con->client.buffer);
 
     /* Validate watcher state consistency */
