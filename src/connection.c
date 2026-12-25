@@ -2719,86 +2719,56 @@ push_proxy_header(struct Connection *con, const char *header, size_t len) {
     return 1;
 }
 
+/* The addresses for a PROXY header, as the IPv4 ones they stand for when
+ * both are IPv4-mapped */
+static void
+proxy_header_addrs(const struct Connection *con, struct sockaddr_storage *src,
+        struct sockaddr_storage *dst) {
+    memset(src, 0, sizeof(*src));
+    memset(dst, 0, sizeof(*dst));
+    (void)sockaddr_unmap_ipv4(&con->client.addr, con->client.addr_len, src);
+    (void)sockaddr_unmap_ipv4(&con->client.local_addr,
+            con->client.local_addr_len, dst);
+
+    if (src->ss_family != dst->ss_family) {
+        *src = con->client.addr;
+        *dst = con->client.local_addr;
+    }
+}
+
 static int
 insert_proxy_v1_header(struct Connection *con) {
     char header[256];
-    size_t len;
+    char src_ip[INET6_ADDRSTRLEN];
+    char dst_ip[INET6_ADDRSTRLEN];
+    struct sockaddr_storage src_addr, dst_addr;
+    int len = -1;
 
-    switch (con->client.addr.ss_family) {
-        case AF_INET: {
-            char src_ip[INET_ADDRSTRLEN];
-            char dst_ip[INET_ADDRSTRLEN];
-            const struct sockaddr_in *src =
-                    (const struct sockaddr_in *)&con->client.addr;
-            const struct sockaddr_in *dst =
-                    (const struct sockaddr_in *)&con->client.local_addr;
+    proxy_header_addrs(con, &src_addr, &dst_addr);
+    if (src_addr.ss_family == AF_INET) {
+        const struct sockaddr_in *src = (const struct sockaddr_in *)&src_addr;
+        const struct sockaddr_in *dst = (const struct sockaddr_in *)&dst_addr;
 
-            if (inet_ntop(AF_INET, &src->sin_addr, src_ip, sizeof(src_ip)) == NULL ||
-                    inet_ntop(AF_INET, &dst->sin_addr, dst_ip, sizeof(dst_ip)) == NULL)
-                break;
-
-            int n = snprintf(header, sizeof(header),
+        if (inet_ntop(AF_INET, &src->sin_addr, src_ip, sizeof(src_ip)) != NULL &&
+                inet_ntop(AF_INET, &dst->sin_addr, dst_ip, sizeof(dst_ip)) != NULL)
+            len = snprintf(header, sizeof(header),
                     "PROXY TCP4 %s %s %u %u\r\n",
                     src_ip, dst_ip, ntohs(src->sin_port), ntohs(dst->sin_port));
-            if (n <= 0 || (size_t)n >= sizeof(header))
-                break;
+    } else if (src_addr.ss_family == AF_INET6) {
+        const struct sockaddr_in6 *src = (const struct sockaddr_in6 *)&src_addr;
+        const struct sockaddr_in6 *dst = (const struct sockaddr_in6 *)&dst_addr;
 
-            len = (size_t)n;
-            return push_proxy_header(con, header, len);
-        }
-        case AF_INET6: {
-            const struct sockaddr_in6 *src6 =
-                    (const struct sockaddr_in6 *)&con->client.addr;
-            const struct sockaddr_in6 *dst6 =
-                    (const struct sockaddr_in6 *)&con->client.local_addr;
-
-            if (IN6_IS_ADDR_V4MAPPED(&src6->sin6_addr) &&
-                    IN6_IS_ADDR_V4MAPPED(&dst6->sin6_addr)) {
-                char src_ip[INET_ADDRSTRLEN];
-                char dst_ip[INET_ADDRSTRLEN];
-                const struct in_addr *src4 =
-                        (const struct in_addr *)&src6->sin6_addr.s6_addr[12];
-                const struct in_addr *dst4 =
-                        (const struct in_addr *)&dst6->sin6_addr.s6_addr[12];
-
-                if (inet_ntop(AF_INET, src4, src_ip, sizeof(src_ip)) == NULL ||
-                        inet_ntop(AF_INET, dst4, dst_ip, sizeof(dst_ip)) == NULL)
-                    break;
-
-                int n = snprintf(header, sizeof(header),
-                        "PROXY TCP4 %s %s %u %u\r\n",
-                        src_ip, dst_ip,
-                        ntohs(src6->sin6_port), ntohs(dst6->sin6_port));
-                if (n <= 0 || (size_t)n >= sizeof(header))
-                    break;
-
-                len = (size_t)n;
-                return push_proxy_header(con, header, len);
-            }
-
-            char src_ip[INET6_ADDRSTRLEN];
-            char dst_ip[INET6_ADDRSTRLEN];
-
-            if (inet_ntop(AF_INET6, &src6->sin6_addr, src_ip, sizeof(src_ip)) == NULL ||
-                    inet_ntop(AF_INET6, &dst6->sin6_addr, dst_ip, sizeof(dst_ip)) == NULL)
-                break;
-
-            int n = snprintf(header, sizeof(header),
+        if (inet_ntop(AF_INET6, &src->sin6_addr, src_ip, sizeof(src_ip)) != NULL &&
+                inet_ntop(AF_INET6, &dst->sin6_addr, dst_ip, sizeof(dst_ip)) != NULL)
+            len = snprintf(header, sizeof(header),
                     "PROXY TCP6 %s %s %u %u\r\n",
-                    src_ip, dst_ip,
-                    ntohs(src6->sin6_port), ntohs(dst6->sin6_port));
-            if (n <= 0 || (size_t)n >= sizeof(header))
-                break;
-
-            len = (size_t)n;
-            return push_proxy_header(con, header, len);
-        }
-        default:
-            break;
+                    src_ip, dst_ip, ntohs(src->sin6_port), ntohs(dst->sin6_port));
     }
 
-    static const char proxy_unknown[] = "PROXY UNKNOWN\r\n";
-    return push_proxy_header(con, proxy_unknown, sizeof(proxy_unknown) - 1);
+    if (len <= 0 || (size_t)len >= sizeof(header))
+        len = snprintf(header, sizeof(header), "PROXY UNKNOWN\r\n");
+
+    return push_proxy_header(con, header, (size_t)len);
 }
 
 static const uint8_t proxy_v2_sig[12] = {
@@ -2809,59 +2779,37 @@ static const uint8_t proxy_v2_sig[12] = {
 static int
 insert_proxy_v2_header(struct Connection *con) {
     uint8_t header[52]; /* max: 16 fixed + 36 IPv6 addrs */
-    size_t len;
+    struct sockaddr_storage src_addr, dst_addr;
 
     memcpy(header, proxy_v2_sig, 12);
     header[12] = 0x21; /* version 2, command PROXY */
 
-    switch (con->client.addr.ss_family) {
-        case AF_INET: {
-            const struct sockaddr_in *src =
-                    (const struct sockaddr_in *)&con->client.addr;
-            const struct sockaddr_in *dst =
-                    (const struct sockaddr_in *)&con->client.local_addr;
+    proxy_header_addrs(con, &src_addr, &dst_addr);
+    if (src_addr.ss_family == AF_INET) {
+        const struct sockaddr_in *src = (const struct sockaddr_in *)&src_addr;
+        const struct sockaddr_in *dst = (const struct sockaddr_in *)&dst_addr;
 
-            header[13] = 0x11; /* AF_INET, STREAM */
-            header[14] = 0;
-            header[15] = 12;   /* 2*4 addr + 2*2 port */
-            memcpy(&header[16], &src->sin_addr, 4);
-            memcpy(&header[20], &dst->sin_addr, 4);
-            memcpy(&header[24], &src->sin_port, 2);
-            memcpy(&header[26], &dst->sin_port, 2);
-            len = 28;
-            return push_proxy_header(con, (const char *)header, len);
-        }
-        case AF_INET6: {
-            const struct sockaddr_in6 *src6 =
-                    (const struct sockaddr_in6 *)&con->client.addr;
-            const struct sockaddr_in6 *dst6 =
-                    (const struct sockaddr_in6 *)&con->client.local_addr;
+        header[13] = 0x11; /* AF_INET, STREAM */
+        header[14] = 0;
+        header[15] = 12;   /* 2*4 addr + 2*2 port */
+        memcpy(&header[16], &src->sin_addr, 4);
+        memcpy(&header[20], &dst->sin_addr, 4);
+        memcpy(&header[24], &src->sin_port, 2);
+        memcpy(&header[26], &dst->sin_port, 2);
+        return push_proxy_header(con, (const char *)header, 28);
+    }
+    if (src_addr.ss_family == AF_INET6) {
+        const struct sockaddr_in6 *src = (const struct sockaddr_in6 *)&src_addr;
+        const struct sockaddr_in6 *dst = (const struct sockaddr_in6 *)&dst_addr;
 
-            if (IN6_IS_ADDR_V4MAPPED(&src6->sin6_addr) &&
-                    IN6_IS_ADDR_V4MAPPED(&dst6->sin6_addr)) {
-                header[13] = 0x11; /* AF_INET, STREAM */
-                header[14] = 0;
-                header[15] = 12;
-                memcpy(&header[16], &src6->sin6_addr.s6_addr[12], 4);
-                memcpy(&header[20], &dst6->sin6_addr.s6_addr[12], 4);
-                memcpy(&header[24], &src6->sin6_port, 2);
-                memcpy(&header[26], &dst6->sin6_port, 2);
-                len = 28;
-                return push_proxy_header(con, (const char *)header, len);
-            }
-
-            header[13] = 0x21; /* AF_INET6, STREAM */
-            header[14] = 0;
-            header[15] = 36;   /* 2*16 addr + 2*2 port */
-            memcpy(&header[16], &src6->sin6_addr, 16);
-            memcpy(&header[32], &dst6->sin6_addr, 16);
-            memcpy(&header[48], &src6->sin6_port, 2);
-            memcpy(&header[50], &dst6->sin6_port, 2);
-            len = 52;
-            return push_proxy_header(con, (const char *)header, len);
-        }
-        default:
-            break;
+        header[13] = 0x21; /* AF_INET6, STREAM */
+        header[14] = 0;
+        header[15] = 36;   /* 2*16 addr + 2*2 port */
+        memcpy(&header[16], &src->sin6_addr, 16);
+        memcpy(&header[32], &dst->sin6_addr, 16);
+        memcpy(&header[48], &src->sin6_port, 2);
+        memcpy(&header[50], &dst->sin6_port, 2);
+        return push_proxy_header(con, (const char *)header, 52);
     }
 
     /* Unknown address family: LOCAL command, no addresses */
