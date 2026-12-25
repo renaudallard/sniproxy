@@ -121,10 +121,7 @@ struct resolver_ipc_header {
     uint32_t payload_len;
 };
 
-struct ResolverPending;
-
 struct ResolvQuery {
-    struct ResolverPending *pending;
     void (*client_cb)(struct Address *, void *);
     void (*client_free_cb)(void *);
     void *client_cb_data;
@@ -210,7 +207,6 @@ static int resolver_send_flags = 0;
 static int resolver_rights_limited = 0;
 #endif
 static struct ipc_crypto_state resolver_ipc_crypto;
-static uint32_t resolver_next_query_prng(void);
 #define RESOLVER_QUERY_BUCKETS 1024u
 #define RESOLVER_HOST_BUCKETS 2048u
 static struct ResolverPending *resolver_queries[RESOLVER_QUERY_BUCKETS];
@@ -257,11 +253,6 @@ resolver_find_pending_host(const char *hostname, size_t len, int mode, uint32_t 
     }
     return NULL;
 }
-static uint32_t
-resolver_next_query_prng(void) {
-    /* arc4random() delivers cryptographically secure random numbers. */
-    return arc4random();
-}
 
 static struct ev_io resolver_ipc_watcher;
 /* Queries not sent yet because the IPC socket was full, oldest first */
@@ -273,7 +264,6 @@ static struct ev_io resolver_write_watcher;
  * to a timer rather than spin. */
 #define RESOLVER_SEND_RETRY_DELAY 0.01
 static struct ev_timer resolver_send_retry_timer;
-static int default_resolv_mode = RESOLV_MODE_IPV4_ONLY;
 static struct ev_loop *resolver_loop_ref = NULL;
 static char **resolver_saved_nameservers = NULL;
 static char **resolver_saved_search = NULL;
@@ -695,7 +685,6 @@ resolv_init(struct ev_loop *loop, char **nameservers, char **search, int mode,
     resolver_sock = sockets[0];
     resolver_pid = pid;
     resolver_heard = monotonic_now();
-    default_resolv_mode = mode;
 #if defined(__FreeBSD__) && defined(HAVE_CAPSICUM)
     if (resolver_rights_limited)
         resolv_parent_capsicum_limit_rights();
@@ -740,10 +729,11 @@ resolv_shutdown(struct ev_loop *loop) {
 
     if (resolver_sock >= 0) {
         ev_io_stop(loop, &resolver_ipc_watcher);
-        /* Only send SHUTDOWN if not restarting (socket may be dead during restart) */
-        if (!restarting) {
+        /* A datagram socket, used where there is no SOCK_SEQPACKET as on
+         * macOS, does not tell the child that this end is closed. A socket
+         * being replaced may be dead. */
+        if (!restarting)
             resolver_send_message(RESOLVER_CMD_SHUTDOWN, 0, NULL, 0);
-        }
         close(resolver_sock);
         resolver_sock = -1;
     }
@@ -776,8 +766,6 @@ resolv_shutdown(struct ev_loop *loop) {
     }
 
     if (restarting) {
-        if (resolver_pending_restart_list != NULL)
-            resolver_free_pending_list(resolver_pending_restart_list, 1);
         resolver_pending_restart_list = resolver_detach_pending_queries();
     } else {
         resolver_cleanup_pending_queries();
@@ -842,15 +830,13 @@ resolv_query(const char *hostname, int mode, uint32_t affinity_seed,
     handle->client_cb = client_cb;
     handle->client_free_cb = client_free_cb;
     handle->client_cb_data = client_cb_data;
-    handle->next_client = NULL;
 
-    int requested_mode = mode != RESOLV_MODE_DEFAULT ? mode : default_resolv_mode;
+    int requested_mode = mode != RESOLV_MODE_DEFAULT ? mode : resolver_saved_mode;
     uint32_t host_hash = resolver_hostname_hash(hostname, hostname_len, requested_mode);
 
     struct ResolverPending *pending = resolver_find_pending_host(hostname, hostname_len,
             requested_mode, host_hash, affinity_seed);
     if (pending != NULL) {
-        handle->pending = pending;
         handle->next_client = pending->clients;
         pending->clients = handle;
         return handle;
@@ -886,40 +872,25 @@ resolv_query(const char *hostname, int mode, uint32_t affinity_seed,
     new_pending->affinity_seed = affinity_seed;
     new_pending->host_hash = host_hash;
     new_pending->asked = monotonic_now();
-
-    handle->pending = new_pending;
-    handle->next_client = NULL;
     new_pending->clients = handle;
-
-    struct ResolverPending *race = resolver_find_pending_host(hostname, hostname_len,
-            requested_mode, host_hash, affinity_seed);
-    if (race != NULL) {
-        free(new_pending->hostname);
-        free(new_pending);
-        handle->pending = race;
-        handle->next_client = race->clients;
-        race->clients = handle;
-        return handle;
-    }
 
     /* Assign a query id unique among in-flight queries so an incoming RESULT
      * is never mis-routed to a different pending (resolver_take_query matches
      * on id alone). 64 retries makes a residual collision astronomically
      * unlikely at any concurrency. */
-    new_pending->id = resolver_next_query_prng();
+    new_pending->id = arc4random();
     for (int tries = 0;
             (new_pending->id == 0 || resolver_query_id_in_use(new_pending->id))
                 && tries < 64;
             tries++)
-        new_pending->id = resolver_next_query_prng();
+        new_pending->id = arc4random();
 
     resolver_attach_query(new_pending);
     int send_result = resolver_submit_query(new_pending);
 
     if (send_result < 0) {
-        int needs_restart = (send_result == -2);
         resolver_remove_pending(new_pending);
-        if (needs_restart)
+        if (send_result == -2)
             resolver_restart(0);
         if (client_cb != NULL)
             client_cb(NULL, client_cb_data);
@@ -940,17 +911,8 @@ resolv_query(const char *hostname, int mode, uint32_t affinity_seed,
  * callers that count lookups in flight release them there. */
 void
 resolv_cancel(struct ResolvQuery *handle) {
-    if (handle == NULL)
-        return;
-
-    if (handle->pending == NULL) {
-        if (handle->client_free_cb != NULL)
-            handle->client_free_cb(handle->client_cb_data);
-        free(handle);
-        return;
-    }
-
-    handle->client_cb = NULL;
+    if (handle != NULL)
+        handle->client_cb = NULL;
 }
 
 /* Give up the queries left unanswered, or never reported done, for too
@@ -1028,7 +990,7 @@ resolver_overdue_cb(struct ev_loop *loop, struct ev_timer *w,
 
 static void
 resolver_watch_overdue(void) {
-    if (resolver_loop_ref == NULL || resolver_overdue_timer_active)
+    if (resolver_overdue_timer_active)
         return;
 
     ev_timer_init(&resolver_overdue_timer, resolver_overdue_cb,
@@ -1132,11 +1094,9 @@ resolver_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
             int saved_errno = reset ? ECONNRESET : errno;
             err("resolver recv failed: %s", strerror(saved_errno));
             /* Trigger restart on recv failures indicating dead child */
-            int restarting = resolver_restart_in_progress;
-            if (!restarting &&
-                    (saved_errno == ECONNRESET || saved_errno == ENOTCONN || saved_errno == EPIPE)) {
+            if (saved_errno == ECONNRESET || saved_errno == ENOTCONN ||
+                    saved_errno == EPIPE)
                 resolver_restart(0);
-            }
             break;
         }
 
@@ -1147,11 +1107,8 @@ resolver_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
                 close(resolver_sock);
                 resolver_sock = -1;
             }
-            /* Child exited unexpectedly, restart if not shutting down */
-            int restarting = resolver_restart_in_progress;
-            if (!restarting) {
-                resolver_restart(0);
-            }
+            /* Child exited unexpectedly */
+            resolver_restart(0);
             break;
         }
 
@@ -1286,13 +1243,9 @@ resolver_handle_result(uint32_t id, const uint8_t *payload, size_t payload_len) 
     if (pending == NULL)
         return 0;
 
-    /* resolver_take_query() stored the clients in next_id */
-    struct ResolvQuery *clients = (struct ResolvQuery *)pending->next_id;
-    pending->next_id = NULL;
-
     struct Address *address = resolver_parse_result(payload, payload_len);
 
-    struct ResolvQuery *client = clients;
+    struct ResolvQuery *client = pending->clients;
     while (client != NULL) {
         struct ResolvQuery *next_client = client->next_client;
         if (client->client_cb != NULL)
@@ -1322,12 +1275,9 @@ resolver_handle_early_result(uint32_t id, const uint8_t *payload,
     if (pending == NULL)
         return 0;
 
-    struct ResolvQuery *clients = (struct ResolvQuery *)pending->next_id;
-    pending->next_id = NULL;
-
     struct Address *address = resolver_parse_result(payload, payload_len);
 
-    for (struct ResolvQuery *client = clients; client != NULL;
+    for (struct ResolvQuery *client = pending->clients; client != NULL;
             client = client->next_client) {
         void (*client_cb)(struct Address *, void *) = client->client_cb;
 
@@ -1339,7 +1289,6 @@ resolver_handle_early_result(uint32_t id, const uint8_t *payload,
     if (address != NULL)
         free(address);
 
-    pending->clients = clients;
     pending->answered = monotonic_now();
     pending->next_host = resolver_answered;
     resolver_answered = pending;
@@ -1368,9 +1317,6 @@ resolver_handle_done(uint32_t id) {
 
 static int
 resolver_emit_query(struct ResolverPending *pending) {
-    if (pending == NULL || resolver_sock < 0)
-        return -1;
-
     size_t hostname_len = pending->hostname_len;
     if (hostname_len == 0 || hostname_len > RESOLVER_MAX_HOSTNAME_LEN)
         return -1;
@@ -1405,7 +1351,7 @@ resolver_send_unsent_timer_cb(struct ev_loop *loop __attribute__((unused)),
  * the retry timer once the watcher fired without anything getting out. */
 static void
 resolver_wait_unsent(int use_timer) {
-    if (resolver_loop_ref == NULL || resolver_sock < 0)
+    if (resolver_sock < 0)
         return;
 
     if (use_timer) {
@@ -1485,10 +1431,8 @@ resolver_send_unsent(void) {
 
     if (resolver_unsent_head == NULL) {
         resolver_unsent_tail = &resolver_unsent_head;
-        if (resolver_loop_ref != NULL) {
-            ev_io_stop(resolver_loop_ref, &resolver_write_watcher);
-            ev_timer_stop(resolver_loop_ref, &resolver_send_retry_timer);
-        }
+        ev_io_stop(resolver_loop_ref, &resolver_write_watcher);
+        ev_timer_stop(resolver_loop_ref, &resolver_send_retry_timer);
     } else if (rc > 0) {
         resolver_wait_unsent(sent == 0);
     }
@@ -1503,9 +1447,6 @@ resolver_send_unsent(void) {
 
 static void
 resolver_attach_query(struct ResolverPending *pending) {
-    if (pending == NULL)
-        return;
-
     size_t id_bucket = resolver_query_bucket_index(pending->id);
     pending->next_id = resolver_queries[id_bucket];
     resolver_queries[id_bucket] = pending;
@@ -1538,23 +1479,7 @@ resolver_take_query(uint32_t id) {
              * taking it would free it while the unsent queue holds it */
             if (found->unsent)
                 break;
-            *iter = found->next_id;
-
-            size_t host_bucket = resolver_host_bucket_index(found->host_hash);
-            struct ResolverPending **host_iter = &resolver_hosts[host_bucket];
-            while (*host_iter != NULL) {
-                if (*host_iter == found) {
-                    *host_iter = found->next_host;
-                    break;
-                }
-                host_iter = &(*host_iter)->next_host;
-            }
-
-            /* Hand the clients to the caller in next_id */
-            found->next_id = (struct ResolverPending *)found->clients;
-            found->next_host = NULL;
-            found->clients = NULL;
-
+            resolver_remove_pending(found);
             return found;
         }
         iter = &(*iter)->next_id;
@@ -1564,9 +1489,6 @@ resolver_take_query(uint32_t id) {
 
 static void
 resolver_remove_pending(struct ResolverPending *pending) {
-    if (pending == NULL)
-        return;
-
     size_t bucket = resolver_query_bucket_index(pending->id);
     struct ResolverPending **iter = &resolver_queries[bucket];
     while (*iter != NULL) {
@@ -1677,12 +1599,10 @@ resolver_resubmit_pending_queries(void) {
         }
 
         resolver_attach_query(pending_list);
-        int send_result = resolver_submit_query(pending_list);
-        if (send_result < 0)
+        if (resolver_submit_query(pending_list) < 0) {
             resolver_remove_pending(pending_list);
-
-        if (send_result < 0)
             resolver_free_pending_list(pending_list, 1);
+        }
 
         pending_list = next;
     }
@@ -1690,10 +1610,6 @@ resolver_resubmit_pending_queries(void) {
 
 static void
 resolver_fail_pending_restart_list(void) {
-    if (resolver_pending_restart_list == NULL) {
-        return;
-    }
-
     resolver_free_pending_list(resolver_pending_restart_list, 1);
     resolver_pending_restart_list = NULL;
 }
@@ -1712,7 +1628,7 @@ resolver_restart_timer_cb(struct ev_loop *loop, struct ev_timer *w,
 
 static void
 resolver_schedule_restart(void) {
-    if (resolver_loop_ref == NULL || resolver_restart_timer_active)
+    if (resolver_restart_timer_active)
         return;
 
     ev_timer_init(&resolver_restart_timer, resolver_restart_timer_cb,
@@ -1727,7 +1643,7 @@ resolver_schedule_restart(void) {
 
 static void
 resolver_cancel_scheduled_restart(void) {
-    if (!resolver_restart_timer_active || resolver_loop_ref == NULL)
+    if (!resolver_restart_timer_active)
         return;
 
     ev_timer_stop(resolver_loop_ref, &resolver_restart_timer);
@@ -1738,9 +1654,6 @@ resolver_cancel_scheduled_restart(void) {
  * so that attempt is made however fast the child has been dying. */
 static int
 resolver_restart(int retry) {
-    if (resolver_loop_ref == NULL)
-        return -1;
-
     /* A client called back below may find the socket dead again */
     if (resolver_restart_in_progress)
         return -1;
