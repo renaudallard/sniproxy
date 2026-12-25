@@ -693,12 +693,14 @@ to. One on a wildcard address answers each client from the local
 address the client sent to. To limit UDP
 reflection/amplification attacks, a new DTLS session is held until a
 second datagram arrives from the same
-address and port, and is silently dropped if none does within 3
+address and port, and is silently dropped if none does within 30
 seconds (DTLS clients retransmit by design per RFC 6347). The first
 datagram is discarded, and the second is the one parsed for SNI and
 forwarded, once it is seen to repeat the ClientHello of the first, with
-the same random, or to carry none when the first did: any other datagram
-is dropped and leaves the session waiting. A single spoofed packet
+the same random, or to carry none when the first did. A datagram with
+another ClientHello, as from a client that starts over, is held in place
+of the first and has to be repeated in turn; any other is dropped and
+leaves the session waiting. A single spoofed packet
 therefore never reaches a backend, nor chooses where a client's session
 goes, but an attacker who sends two matching spoofed packets gets
 through; rely on the backend's DTLS cookie exchange for the rest. A session ends after 30 seconds without a datagram from its

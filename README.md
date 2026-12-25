@@ -771,13 +771,14 @@ afterthought.
   against the next entries or sent to the fallback.
 - **DTLS amplification defense**: a new UDP session is held until a
   second datagram arrives from the same source address and port within
-  3 seconds, and nothing is sent to the client or a backend before that.
+  30 seconds, and nothing is sent to the client or a backend before that.
   Real DTLS clients retransmit by design (RFC 6347 section 4.2.4), so a
   single spoofed packet never reaches a backend, and the second datagram
   must repeat the ClientHello of the first, with the same random, or
-  carry none when the first did: any other, as one forged while a
-  client's first datagram is held, is dropped and does not choose where
-  the client's session goes. No HelloVerifyRequest is sent, so an
+  carry none when the first did. One with another ClientHello, forged or
+  from a client that starts over, is held in place of the first, so it
+  too has to be repeated before it chooses where a session goes; any
+  other is dropped. No HelloVerifyRequest is sent, so an
   attacker who sends two matching spoofed packets does get through; from
   there it is the backend's own DTLS cookie exchange that limits
   amplification.

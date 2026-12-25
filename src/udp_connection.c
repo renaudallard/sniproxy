@@ -246,24 +246,26 @@ udp_recv_one(struct ev_loop *loop, struct Listener *listener, int fd) {
             listener);
 
     if (session != NULL) {
-        /* The second datagram must belong to the handshake the first one
-         * began: one a forged source sends meanwhile, with another
-         * ClientHello or none, is dropped and leaves the session as it is,
-         * so that it cannot choose where the client's session goes. */
+        /* Only a repeat of the held ClientHello ends validation, so that a
+         * forged datagram alone cannot choose where a session goes. One
+         * with another ClientHello, as from a client that starts over, is
+         * held in its place, and the timer goes on. */
         if (session->state == UDP_VALIDATING &&
                 !udp_session_same_hello(session, buf, (size_t)n)) {
             char client[INET6_ADDRSTRLEN + 8];
+            if (dtls_client_hello_random(buf, (size_t)n,
+                        session->hello_random)) {
+                session->hello_random_set = 1;
+                session->local_addr_len = udp_datagram_dst(&msg,
+                        &session->local_addr);
+            }
             debug("UDP: dropping a datagram from %s that does not repeat "
-                    "the ClientHello its session began with",
+                    "the ClientHello held for its session",
                     display_sockaddr(&client_addr, addr_len,
                             client, sizeof(client)));
             return 1;
         }
 
-        /* In VALIDATING state, switch the timer's repeat to the normal
-         * idle timeout before the (single) ev_timer_again reset below. */
-        if (session->state == UDP_VALIDATING)
-            session->idle_timer.repeat = UDP_DEFAULT_IDLE_TIMEOUT;
         ev_timer_again(loop, &session->idle_timer);
 
         switch (session->state) {
@@ -294,10 +296,11 @@ udp_recv_one(struct ev_loop *loop, struct Listener *listener, int fd) {
             break;
         case UDP_VALIDATING:
             /* A second datagram from the same (IP, port) ends validation.
-             * It is not compared with the first, so this stops single
-             * spoofed packets, not an attacker who forges two. Repeat
-             * already swapped to idle timeout above. */
-            if (!udp_session_charge_per_ip(session)) {
+             * This stops single spoofed packets, not an attacker who
+             * forges two. A reload may have changed the acl meanwhile. */
+            if (!listener_acl_allows(session->listener,
+                        &session->client_addr) ||
+                    !udp_session_charge_per_ip(session)) {
                 udp_session_destroy(session, loop);
                 return 1;
             }
@@ -652,7 +655,7 @@ udp_session_create(struct Listener *listener,
     s->server_watcher.data = s;
 
     ev_init(&s->idle_timer, udp_session_idle_cb);
-    s->idle_timer.repeat = UDP_VALIDATION_TIMEOUT;
+    s->idle_timer.repeat = UDP_DEFAULT_IDLE_TIMEOUT;
     s->idle_timer.data = s;
     ev_timer_again(loop, &s->idle_timer);
 
