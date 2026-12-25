@@ -49,9 +49,6 @@
 #ifdef __linux__
 #include <sys/prctl.h>
 #endif
-#ifdef HAVE_BSD_STDLIB_H
-#include <bsd/stdlib.h>
-#endif
 #ifdef HAVE_BSD_UNISTD_H
 #include <bsd/unistd.h>
 #endif
@@ -145,11 +142,9 @@ logger_set_process_title_fallback(const char *title) {
     memset(logger_title_buf, '\0', logger_title_buf_len);
     memcpy(logger_title_buf, title, len);
 
-    if (logger_title_argv != NULL && logger_title_argc > 0) {
-        logger_title_argv[0] = logger_title_buf;
-        for (int i = 1; i < logger_title_argc; i++)
-            logger_title_argv[i] = NULL;
-    }
+    logger_title_argv[0] = logger_title_buf;
+    for (int i = 1; i < logger_title_argc; i++)
+        logger_title_argv[i] = NULL;
 }
 #endif
 
@@ -180,17 +175,10 @@ logger_prepare_process_title(int argc, char **argv) {
     }
 
     logger_title_buf = start;
-    if (end > start)
-        logger_title_buf_len = (size_t)(end - start);
-    else
-        logger_title_buf_len = strlen(start);
+    logger_title_buf_len = (size_t)(end - start);
 
-    if (!logger_copy_environment()) {
+    if (!logger_copy_environment())
         logger_title_buf = NULL;
-        logger_title_buf_len = 0;
-        logger_title_argv = NULL;
-        logger_title_argc = 0;
-    }
 }
 #elif defined(HAVE_SETPROCTITLE_INIT)
 extern char **environ;
@@ -231,7 +219,7 @@ static int logger_parent_fs_locked = 0;
  * logger_parent_notify_pledged(). */
 static int logger_parent_pledged = 0;
 
-/* Set once a start as root has handed the log files over to the user
+/* Set once a start as root hands the log files over to the user
  * sniproxy runs as. That user may then append to them but not read them,
  * so that a helper process compromised from the network, which runs as
  * the same user, cannot read what every other client did. */
@@ -240,8 +228,6 @@ static int log_files_write_only = 0;
 static unsigned long logger_dropped = 0;
 /* Messages dropped because standard error took no more */
 static unsigned long stderr_dropped = 0;
-/* Set once the log files opened as root went to the user */
-static int log_files_handed_over = 0;
 
 /* Set in a logger child restarted after the main process pledged, which
  * only gets the promises needed to write its files, see
@@ -272,7 +258,6 @@ static int logger_ping_blocked = 0;
 static unsigned long logger_sent_at_block = 0;
 /* Messages sent to the logger */
 static unsigned long logger_sent = 0;
-static int logger_health_check_active = 0;
 /* In a helper, unless it logs to standard error, the function that hands
  * its messages to the main process: it cannot write a log file, and a
  * syslog daemon that stops reading would hold it up. Syslog takes those
@@ -307,6 +292,7 @@ static int ensure_logger_process(void);
 static int logger_peer_alive(int);
 static int logger_is_stuck(void);
 static int logger_dup_for_child(FILE *);
+static int logger_restart_child(void);
 static void logger_process_shutdown(void);
 static void disable_logger_process(void);
 static void logger_child_main(int) __attribute__((noreturn));
@@ -328,7 +314,6 @@ static void logger_child_unveil(void);
 #endif
 static FILE *logger_child_open_file(const char *filepath, int dirfd,
         const char *file_basename);
-static int logger_register_sink(struct LogSink *sink);
 static void logger_resend_sinks(void);
 static void logger_health_check_cb(struct ev_loop *, struct ev_timer *, int);
 static void logger_check_soon(void);
@@ -345,7 +330,6 @@ logger_child_exit(int status) {
 #define LOGGER_CMD_LOG            2U
 #define LOGGER_CMD_REOPEN         3U
 #define LOGGER_CMD_DROP           4U
-#define LOGGER_CMD_SHUTDOWN       5U
 #define LOGGER_CMD_PRIVILEGES     6U
 #define LOGGER_CMD_PING           7U
 #define LOGGER_CMD_PONG           8U
@@ -387,8 +371,7 @@ static int logger_child_syslog_pinned = 0;
 
 struct Logger *
 new_syslog_logger(const char *facility) {
-    if (!ensure_logger_process())
-        logger_process_enabled = 0;
+    ensure_logger_process();
 
     struct Logger *logger = calloc(1, sizeof(struct Logger));
     if (logger != NULL) {
@@ -411,8 +394,7 @@ new_syslog_logger(const char *facility) {
 
 struct Logger *
 new_file_logger(const char *filepath) {
-    if (!ensure_logger_process())
-        logger_process_enabled = 0;
+    ensure_logger_process();
 
     struct Logger *logger = calloc(1, sizeof(struct Logger));
     if (logger != NULL) {
@@ -456,12 +438,9 @@ dir_open_as_root(const char *path, const char **file_basename,
     /* Search permission on each directory is enough, as with an open()
      * of the whole path */
 #ifdef O_PATH
-    int dir_flags = O_PATH | O_DIRECTORY;
+    int dir_flags = O_PATH | O_DIRECTORY | O_CLOEXEC;
 #else
-    int dir_flags = O_RDONLY | O_DIRECTORY;
-#endif
-#ifdef O_CLOEXEC
-    dir_flags |= O_CLOEXEC;
+    int dir_flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC;
 #endif
 
     if (path[0] != '/' || slash == NULL || slash[1] == '\0' ||
@@ -606,13 +585,8 @@ log_file_open_as_root(int dirfd, const char *name, int flags, mode_t mode,
 static int
 log_file_open(int dirfd, const char *path, struct stat *st, int *trusted) {
     mode_t create_mode = log_files_write_only ? 0200 : 0600;
-    int open_flags = O_WRONLY | O_APPEND | O_CREAT | O_NONBLOCK;
-#ifdef O_CLOEXEC
-    open_flags |= O_CLOEXEC;
-#endif
-#ifdef O_NOFOLLOW
-    open_flags |= O_NOFOLLOW;
-#endif
+    int open_flags = O_WRONLY | O_APPEND | O_CREAT | O_NONBLOCK |
+            O_CLOEXEC | O_NOFOLLOW;
 
     int fd;
     if (dirfd >= 0) {
@@ -741,7 +715,7 @@ reopen_loggers(void) {
                  * The child gets the new file too, as it may be unable
                  * to open it, in FreeBSD capability mode for a file
                  * first named by a reload. */
-                if (sink->fd != NULL && sink->fd_owned) {
+                if (sink->fd_owned) {
                     FILE *file = open_log_file_checked(sink->filepath);
                     if (file == NULL) {
                         /* Keep the current mirror open rather than
@@ -752,7 +726,6 @@ reopen_loggers(void) {
                     } else {
                         fclose(sink->fd);
                         sink->fd = file;
-                        sink->fd_owned = 1;
                         fd_for_child = logger_dup_for_child(file);
                     }
                 }
@@ -763,26 +736,18 @@ reopen_loggers(void) {
                     err("failed to request reopen for log file %s: %s",
                             sink->filepath, strerror(saved_errno));
                 }
-            } else {
-                if (!logger_parent_fs_locked ||
-                        (sink->fd != NULL && sink->fd_owned)) {
-                    FILE *file = open_log_file_checked(sink->filepath);
-                    if (file == NULL) {
-                        /* Only swap when reopen produced a new file;
-                         * closing the working sink here would silently
-                         * disable logging until a later reopen succeeds. */
-                        err("failed to reopen log file %s: %s; "
-                                "keeping current file",
-                                sink->filepath, strerror(errno));
-                    } else {
-                        if (sink->fd != NULL)
-                            fclose(sink->fd);
-                        sink->fd = file;
-                        sink->fd_owned = 1;
-                    }
-                } else if (sink->fd == NULL) {
-                    sink->fd = stderr;
-                    sink->fd_owned = 0;
+            } else if (sink->fd_owned) {
+                FILE *file = open_log_file_checked(sink->filepath);
+                if (file == NULL) {
+                    /* Only swap when reopen produced a new file;
+                     * closing the working sink here would silently
+                     * disable logging until a later reopen succeeds. */
+                    err("failed to reopen log file %s: %s; "
+                            "keeping current file",
+                            sink->filepath, strerror(errno));
+                } else {
+                    fclose(sink->fd);
+                    sink->fd = file;
                 }
             }
         }
@@ -794,12 +759,9 @@ void
 logger_for_each_file_sink(void (*callback)(const char *, void *), void *userdata) {
     struct LogSink *sink;
 
-    if (callback == NULL)
-        return;
-
     sink = SLIST_FIRST(&sinks);
     while (sink != NULL) {
-        if (sink->type == LOG_SINK_FILE && sink->filepath != NULL)
+        if (sink->type == LOG_SINK_FILE)
             callback(sink->filepath, userdata);
         sink = SLIST_NEXT(sink, entries);
     }
@@ -876,7 +838,6 @@ logger_chown_files(uid_t uid, gid_t gid) {
 
     /* Inherited by the logger processes forked from now on */
     log_files_write_only = 1;
-    log_files_handed_over = 1;
 
     sink = SLIST_FIRST(&sinks);
     while (sink != NULL) {
@@ -1105,8 +1066,7 @@ vlog_msg(struct Logger *logger, int priority, const char *format, va_list args) 
     if (need_payload) {
         va_list args_copy;
         va_copy(args_copy, args);
-        int with_timestamp = (logger->sink == NULL ||
-                logger->sink->type != LOG_SINK_SYSLOG);
+        int with_timestamp = logger->sink->type != LOG_SINK_SYSLOG;
         payload_len = format_log_payload(buffer, sizeof(buffer), format,
                 args_copy, with_timestamp);
         va_end(args_copy);
@@ -1114,7 +1074,7 @@ vlog_msg(struct Logger *logger, int priority, const char *format, va_list args) 
             have_payload = 1;
     }
 
-    if (logger_process_enabled && logger->sink != NULL && have_payload &&
+    if (logger_process_enabled && have_payload &&
             logger->sink->type != LOG_SINK_STDERR) {
         if (send_logger_log(logger, priority, buffer, payload_len) == 0) {
             report_dropped(&logger_dropped,
@@ -1132,9 +1092,6 @@ vlog_msg(struct Logger *logger, int priority, const char *format, va_list args) 
 
         disable_logger_process();
     }
-
-    if (logger->sink == NULL)
-        return;
 
     if (logger_unresponsive && logger->sink->type != LOG_SINK_STDERR) {
         logger_dropped++;
@@ -1191,8 +1148,7 @@ init_default_logger(void) {
 
     initializing = 1;
 
-    if (!ensure_logger_process())
-        logger_process_enabled = 0;
+    ensure_logger_process();
 
     logger = calloc(1, sizeof(struct Logger));
     if (logger != NULL) {
@@ -1283,24 +1239,10 @@ obtain_stderr_sink(void) {
     sink = calloc(1, sizeof(struct LogSink));
     if (sink != NULL) {
         sink->type = LOG_SINK_STDERR;
-        sink->filepath = NULL;
         sink->fd = stderr;
-        sink->fd_owned = 0;
         sink->id = next_sink_id++;
-        sink->reference_count = 0;
 
         SLIST_INSERT_HEAD(&sinks, sink, entries);
-
-        if (logger_process_enabled) {
-            if (send_logger_new_sink(sink, -1) < 0) {
-                /* Use fprintf instead of err() to avoid recursion:
-                 * err() -> init_default_logger() -> obtain_stderr_sink()
-                 * and default_logger is not yet set at this point */
-                fprintf(stderr, "failed to register stderr sink with "
-                        "logger process: %s\n", strerror(errno));
-                disable_logger_process();
-            }
-        }
     }
 
     return sink;
@@ -1320,11 +1262,7 @@ obtain_syslog_sink(void) {
     sink = calloc(1, sizeof(struct LogSink));
     if (sink != NULL) {
         sink->type = LOG_SINK_SYSLOG;
-        sink->filepath = NULL;
-        sink->fd = NULL;
-        sink->fd_owned = 0;
         sink->id = next_sink_id++;
-        sink->reference_count = 0;
 
         if (!logger_process_enabled)
             openlog(PACKAGE_NAME, LOG_PID | LOG_NDELAY, 0);
@@ -1372,10 +1310,7 @@ obtain_file_sink(const char *filepath) {
         err("Failed to duplicate log file path: %s", filepath);
         return NULL;
     }
-    sink->reference_count = 0;
     sink->id = next_sink_id++;
-    sink->fd = NULL;
-    sink->fd_owned = 0;
 
     int fd_for_child = -1;
 
@@ -1426,8 +1361,6 @@ obtain_file_sink(const char *filepath) {
             if (fd_for_child < 0) {
                 int saved_errno = errno;
                 fclose(file);
-                sink->fd = NULL;
-                sink->fd_owned = 0;
                 free((char *)sink->filepath);
                 free(sink);
                 errno = saved_errno;
@@ -1469,17 +1402,8 @@ obtain_file_sink(const char *filepath) {
         if (file != NULL) {
             sink->fd = file;
             sink->fd_owned = 1;
-        } else if (logger_parent_fs_locked) {
-            sink->fd = stderr;
-            sink->fd_owned = 0;
         } else {
-            int saved_errno = errno;
-            free((char *)sink->filepath);
-            free(sink);
-            errno = saved_errno;
-            err("Failed to open new log file %s: %s", filepath,
-                    strerror(saved_errno));
-            return NULL;
+            sink->fd = stderr;
         }
     }
 
@@ -1523,7 +1447,7 @@ log_file_remove_unused(struct LogSink *sink) {
     const char *file_basename;
     struct stat st_fd, st_path;
 
-    if (sink->trusted != 2 || log_files_handed_over || geteuid() != 0 ||
+    if (sink->trusted != 2 || log_files_write_only || geteuid() != 0 ||
             sink->fd == NULL || fstat(fileno(sink->fd), &st_fd) != 0 ||
             st_fd.st_size != 0)
         return;
@@ -1539,37 +1463,22 @@ log_file_remove_unused(struct LogSink *sink) {
 
 static void
 free_sink(struct LogSink *sink) {
-    if (sink == NULL)
-        return;
-
     SLIST_REMOVE(&sinks, sink, LogSink, entries);
 
-    if (logger_process_enabled) {
-        if (send_logger_drop(sink) < 0)
-            disable_logger_process();
-    }
+    /* The logger process was never told of standard error */
+    if (logger_process_enabled && sink->type != LOG_SINK_STDERR &&
+            send_logger_drop(sink) < 0)
+        disable_logger_process();
 
-    switch(sink->type) {
-        case LOG_SINK_SYSLOG:
-            if (!logger_process_enabled)
-                closelog();
-            break;
-        case LOG_SINK_STDERR:
-            sink->fd = NULL;
-            break;
-        case LOG_SINK_FILE:
-            if (sink->fd != NULL && sink->fd_owned) {
-                log_file_remove_unused(sink);
-                fclose(sink->fd);
-            }
-            sink->fd = NULL;
-            sink->fd_owned = 0;
-            free((char *)sink->filepath);
-            sink->filepath = NULL;
-            break;
-        default:
-            err("unknown log sink type: %d", sink->type);
-            break;
+    if (sink->type == LOG_SINK_SYSLOG) {
+        if (!logger_process_enabled)
+            closelog();
+    } else if (sink->type == LOG_SINK_FILE) {
+        if (sink->fd_owned) {
+            log_file_remove_unused(sink);
+            fclose(sink->fd);
+        }
+        free((char *)sink->filepath);
     }
 
     free(sink);
@@ -1579,8 +1488,6 @@ static int
 logger_requires_payload(const struct Logger *logger) {
     if (logger_process_enabled)
         return 1;
-    if (logger == NULL || logger->sink == NULL)
-        return 0;
 
     return logger->sink->type != LOG_SINK_SYSLOG;
 }
@@ -1642,9 +1549,6 @@ timestamp(char *dst, size_t dst_len) {
         timestamp_cache.when = now;
     }
 
-    if (dst == NULL)
-        return timestamp_cache.len;
-
     if (dst_len == 0)
         return 0;
 
@@ -1701,20 +1605,16 @@ disable_logger_process(void) {
 
     struct LogSink *sink = SLIST_FIRST(&sinks);
     while (sink != NULL) {
-        if (sink->type == LOG_SINK_FILE && sink->fd == NULL && sink->filepath != NULL) {
+        if (sink->type == LOG_SINK_FILE && sink->fd == NULL) {
             /* As in obtain_file_sink(): standard error only for a path
              * the locked filesystem no longer shows this process */
             sink->fd = open_log_file_checked(sink->filepath);
-            if (sink->fd != NULL) {
+            if (sink->fd != NULL)
                 sink->fd_owned = 1;
-            } else if (logger_parent_fs_locked) {
+            else
                 sink->fd = stderr;
-                sink->fd_owned = 0;
-            }
         } else if (sink->type == LOG_SINK_SYSLOG) {
             openlog(PACKAGE_NAME, LOG_PID | LOG_NDELAY, 0);
-        } else if (sink->type == LOG_SINK_STDERR) {
-            sink->fd = stderr;
         }
         sink = SLIST_NEXT(sink, entries);
     }
@@ -1891,22 +1791,13 @@ logger_process_shutdown(void) {
     if (!logger_process_enabled)
         return;
 
-    struct logger_ipc_header header = {
-        .type = LOGGER_CMD_SHUTDOWN,
-        .sink_id = 0,
-        .arg0 = 0,
-        .arg1 = 0,
-        .payload_len = 0,
-    };
-
     if (logger_sock >= 0) {
-        send_logger_message(&header, NULL, 0, -1);
         close(logger_sock);
         logger_sock = -1;
     }
 
     if (logger_pid > 0) {
-        /* The child writes everything queued before the SHUTDOWN message
+        /* The child writes everything queued before the end of the stream
          * and exits. Give it up to a second, so that the last messages,
          * such as the reason for a fatal exit, reach the log, and kill it
          * if it is stuck, on filesystem I/O for instance. ECHILD means
@@ -1992,7 +1883,7 @@ send_logger_new_sink(struct LogSink *sink, int fd_to_send) {
     };
 
     const char *payload = NULL;
-    if (sink->type == LOG_SINK_FILE && sink->filepath != NULL)
+    if (sink->type == LOG_SINK_FILE)
         payload = sink->filepath;
 
     if (payload != NULL)
@@ -2010,9 +1901,6 @@ send_logger_new_sink(struct LogSink *sink, int fd_to_send) {
 static int
 send_logger_log(struct Logger *logger, int priority, const char *message,
         size_t len) {
-    if (logger == NULL || logger->sink == NULL)
-        return -1;
-
     struct logger_ipc_header header = {
         .type = LOGGER_CMD_LOG,
         .sink_id = logger->sink->id,
@@ -2029,7 +1917,7 @@ send_logger_reopen(struct LogSink *sink, int fd_to_send) {
     struct logger_ipc_header header = {
         .type = LOGGER_CMD_REOPEN,
         .sink_id = sink->id,
-        .arg0 = (uint32_t)sink->type,
+        .arg0 = 0,
         .arg1 = 0,
         .payload_len = 0,
     };
@@ -2080,9 +1968,6 @@ send_logger_privileges(uid_t uid, gid_t gid) {
 
 static int
 logger_send_privileges(uid_t uid, gid_t gid) {
-    if (!logger_process_enabled)
-        return 0;
-
     int attempt = 0;
     while (attempt < 2) {
         if (send_logger_privileges(uid, gid) == 0)
@@ -2094,9 +1979,7 @@ logger_send_privileges(uid_t uid, gid_t gid) {
             return -1;
         }
 
-        disable_logger_process();
-        logger_process_failed = 0;
-        if (!ensure_logger_process()) {
+        if (!logger_restart_child()) {
             errno = saved_errno;
             return -1;
         }
@@ -2173,50 +2056,16 @@ child_sink_lookup(struct ChildSink_head *head, uint32_t id) {
 
 static void
 child_sink_free(struct ChildSink_head *head, struct ChildSink *sink) {
-    if (sink == NULL)
-        return;
-
     SLIST_REMOVE(head, sink, ChildSink, entries);
     if (sink->type == LOG_SINK_FILE && sink->file != NULL)
         fclose(sink->file);
     else if (sink->type == LOG_SINK_SYSLOG && !logger_child_syslog_pinned)
         closelog();
-    sink->file = NULL;
     if (sink->dirfd >= 0)
         close(sink->dirfd);
-    sink->dirfd = -1;
     free(sink->file_basename);
-    sink->file_basename = NULL;
     free(sink->filepath);
-    sink->filepath = NULL;
     free(sink);
-}
-
-/* Write a short warning message to all existing file/syslog sinks held
- * by the logger child, so that a NEW_SINK command that fails is seen
- * and does not lose log lines silently. */
-static void
-logger_child_warn(struct ChildSink_head *head, const char *fmt, ...) {
-    char buf[512];
-    va_list ap;
-    va_start(ap, fmt);
-    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
-    va_end(ap);
-    if (n < 0)
-        return;
-    size_t len = (size_t)n;
-    if (len >= sizeof(buf))
-        len = sizeof(buf) - 1;
-
-    struct ChildSink *iter;
-    SLIST_FOREACH(iter, head, entries) {
-        if (iter->type == LOG_SINK_FILE && iter->file != NULL) {
-            (void)fwrite(buf, 1, len, iter->file);
-            (void)fwrite("\n", 1, 1, iter->file);
-        } else if (iter->type == LOG_SINK_SYSLOG) {
-            syslog(LOG_ERR, "%s", buf);
-        }
-    }
 }
 
 #ifdef __OpenBSD__
@@ -2263,9 +2112,6 @@ logger_child_open_file(const char *filepath, int dirfd,
     int fd;
     struct stat st;
 
-    if (filepath == NULL && (dirfd < 0 || file_basename == NULL))
-        return NULL;
-
     if (dirfd >= 0 && file_basename != NULL)
         fd = log_file_open(dirfd, file_basename, &st, NULL);
     else
@@ -2288,66 +2134,27 @@ logger_child_open_file(const char *filepath, int dirfd,
     return file;
 }
 
-static int
-logger_prepare_sink_fd(struct LogSink *sink) {
-    if (sink == NULL || sink->type != LOG_SINK_FILE)
-        return -1;
-
-    if (sink->fd != NULL && sink->fd_owned)
-        return logger_dup_for_child(sink->fd);
-
-    if (logger_parent_fs_locked || sink->filepath == NULL) {
-        errno = EACCES;
-        return -1;
-    }
-
-    struct stat st;
-    int fd = log_file_open(-1, sink->filepath, &st, NULL);
-    if (fd < 0)
-        return -1;
-
-    if (set_cloexec(fd) < 0) {
-        int saved_errno = errno;
-        close(fd);
-        errno = saved_errno;
-        return -1;
-    }
-
-    return fd;
-}
-
-static int
-logger_register_sink(struct LogSink *sink) {
-    if (sink == NULL || !logger_process_enabled)
-        return 0;
-
-    int fd_for_child = -1;
-    if (sink->type == LOG_SINK_FILE) {
-        fd_for_child = logger_prepare_sink_fd(sink);
-        if (fd_for_child < 0) {
-            if (!(errno == EACCES && sink->filepath != NULL))
-                return -1;
-            fd_for_child = -1;
-        }
-    }
-
-    return send_logger_new_sink(sink, fd_for_child);
-}
-
 static void
 logger_resend_sinks(void) {
-    if (!logger_process_enabled)
-        return;
+    struct LogSink *sink;
 
-    struct LogSink *sink = SLIST_FIRST(&sinks);
-    while (sink != NULL) {
-        if (logger_register_sink(sink) < 0) {
+    SLIST_FOREACH(sink, &sinks, entries) {
+        int fd_for_child = -1;
+
+        /* This process writes to standard error itself */
+        if (sink->type == LOG_SINK_STDERR)
+            continue;
+
+        /* A file it could not open itself, once the filesystem is locked,
+         * may still be one the logger can open */
+        if ((sink->fd_owned &&
+                    (fd_for_child = logger_dup_for_child(sink->fd)) < 0) ||
+                send_logger_new_sink(sink, fd_for_child) < 0) {
             err("failed to register log sink %u with logger process: %s",
                     sink->id, strerror(errno));
             disable_logger_process();
             break;
         }
-        sink = SLIST_NEXT(sink, entries);
     }
 }
 
@@ -2401,10 +2208,7 @@ logger_child_handle_message(int sockfd, struct logger_ipc_header *header,
             }
             sink->id = header->sink_id;
             sink->type = (int)header->arg0;
-            sink->file = NULL;
-            sink->filepath = NULL;
             sink->dirfd = -1;
-            sink->file_basename = NULL;
 
             if (payload != NULL) {
                 sink->filepath = strdup(payload);
@@ -2446,9 +2250,7 @@ logger_child_handle_message(int sockfd, struct logger_ipc_header *header,
                         break;
                     }
                 }
-                if (received_fd < 0 && sink->file == NULL) {
-                    logger_child_warn(&child_sink_head,
-                            "logger child: new sink dropped (no fd, no path)");
+                if (sink->file == NULL) {
                     free(sink->file_basename);
                     if (sink->dirfd >= 0)
                         close(sink->dirfd);
@@ -2456,10 +2258,6 @@ logger_child_handle_message(int sockfd, struct logger_ipc_header *header,
                     free(sink);
                     break;
                 }
-            } else if (sink->type == LOG_SINK_STDERR) {
-                if (received_fd >= 0)
-                    close(received_fd);
-                sink->file = stderr;
             } else if (sink->type == LOG_SINK_SYSLOG) {
                 if (received_fd >= 0)
                     close(received_fd);
@@ -2639,14 +2437,6 @@ logger_child_handle_message(int sockfd, struct logger_ipc_header *header,
             if (received_fd >= 0)
                 close(received_fd);
             break;
-        case LOGGER_CMD_SHUTDOWN:
-            sink = SLIST_FIRST(&child_sink_head);
-            while (sink != NULL) {
-                struct ChildSink *next = SLIST_NEXT(sink, entries);
-                child_sink_free(&child_sink_head, sink);
-                sink = next;
-            }
-            logger_child_exit(EXIT_SUCCESS);
         case LOGGER_CMD_PING:
             {
                 /* Respond with PONG to indicate we're alive */
@@ -2690,8 +2480,6 @@ logger_child_main(int sockfd) {
      * (e.g. macOS), writing to the IPC socket after the parent closes
      * it would deliver SIGPIPE and kill the child. */
     signal(SIGPIPE, SIG_IGN);
-    /* A log file at a file size limit fails the write with EFBIG */
-    signal(SIGXFSZ, SIG_IGN);
 
     /* The logger is also forked before daemonize() detaches the main
      * process from the terminal. Leave the session, so that the terminal
@@ -3012,10 +2800,9 @@ logger_restart_child(void) {
  * fails, at the descriptor or process limit say, is tried again at each
  * check, as the cause may not last; it is reported once. */
 static void
-logger_health_restart(struct ev_loop *loop, const char *reason) {
+logger_health_restart(const char *reason) {
     static int failing = 0;
 
-    (void)loop;
     logger_ping_pending = 0;
     logger_ping_blocked = 0;
 
@@ -3044,7 +2831,7 @@ logger_health_check_cb(struct ev_loop *loop, struct ev_timer *w, int revents) {
     /* A send failed since the last check, so the logger died or its
      * channel broke, or a restart failed and is tried again */
     if (!logger_process_enabled) {
-        logger_health_restart(loop, "was lost");
+        logger_health_restart("was lost");
         return;
     }
 
@@ -3060,7 +2847,7 @@ logger_health_check_cb(struct ev_loop *loop, struct ev_timer *w, int revents) {
 
     /* Check if previous ping got a response */
     if (logger_ping_pending && logger_check_pong() < 0) {
-        logger_health_restart(loop, "did not answer the health check");
+        logger_health_restart("did not answer the health check");
         return;
     }
 
@@ -3075,7 +2862,7 @@ logger_health_check_cb(struct ev_loop *loop, struct ev_timer *w, int revents) {
             logger_sent_at_block = logger_sent;
             return;
         }
-        logger_health_restart(loop, blocked ?
+        logger_health_restart(blocked ?
                 "stopped reading its socket" : "could not be sent a ping");
         return;
     }
@@ -3085,7 +2872,7 @@ logger_health_check_cb(struct ev_loop *loop, struct ev_timer *w, int revents) {
 
 static void
 logger_check_soon(void) {
-    if (!logger_health_check_active || logger_health_loop == NULL ||
+    if (logger_health_loop == NULL ||
             ev_timer_remaining(logger_health_loop, &logger_health_timer) <=
             logger_lost_delay)
         return;
@@ -3102,10 +2889,7 @@ logger_check_soon(void) {
 
 void
 logger_start_health_check(struct ev_loop *loop) {
-    if (loop == NULL)
-        return;
-
-    if (logger_health_check_active)
+    if (logger_health_loop != NULL)
         return;
 
     logger_health_loop = loop;
@@ -3116,16 +2900,14 @@ logger_start_health_check(struct ev_loop *loop) {
     ev_timer_init(&logger_health_timer, logger_health_check_cb,
             LOGGER_HEALTH_CHECK_INTERVAL, LOGGER_HEALTH_CHECK_INTERVAL);
     ev_timer_start(loop, &logger_health_timer);
-    logger_health_check_active = 1;
 }
 
 void
 logger_stop_health_check(void) {
-    if (!logger_health_check_active || logger_health_loop == NULL)
+    if (logger_health_loop == NULL)
         return;
 
     ev_timer_stop(logger_health_loop, &logger_health_timer);
-    logger_health_check_active = 0;
     logger_health_loop = NULL;
     logger_ping_pending = 0;
 }
