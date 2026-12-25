@@ -223,6 +223,13 @@ static struct ipc_crypto_state logger_crypto_child;
 static uint32_t next_sink_id = 1;
 static int logger_process_enabled = 0;
 static int logger_process_failed = 0;
+/* Our end of the socket of a logger killed for not answering, kept until
+ * it is gone: in a write to a file system that hangs it only dies once the
+ * write returns */
+static int logger_stuck_sock = -1;
+/* Set from then until another logger runs: this process does not write the
+ * log itself meanwhile, as what stopped the logger would stop it too */
+static int logger_unresponsive = 0;
 static int logger_parent_fs_locked = 0;
 /* Set once the main process has pledged without fattr, see
  * logger_parent_notify_pledged(). */
@@ -297,7 +304,8 @@ static struct LogSink *log_sink_ref_get(struct LogSink *);
 static void log_sink_ref_put(struct LogSink *);
 static void free_sink(struct LogSink *);
 static int ensure_logger_process(void);
-static int logger_peer_alive(void);
+static int logger_peer_alive(int);
+static int logger_is_stuck(void);
 static int logger_dup_for_child(FILE *);
 static void logger_process_shutdown(void);
 static void disable_logger_process(void);
@@ -1137,6 +1145,11 @@ vlog_msg(struct Logger *logger, int priority, const char *format, va_list args) 
     if (logger->sink == NULL)
         return;
 
+    if (logger_unresponsive && logger->sink->type != LOG_SINK_STDERR) {
+        logger_dropped++;
+        return;
+    }
+
     if (logger->sink->type == LOG_SINK_SYSLOG) {
         vsyslog(logger->facility | priority, format, args);
     } else if (logger->sink->fd != NULL && have_payload) {
@@ -1624,29 +1637,27 @@ disable_logger_process(void) {
         return;
     }
 
-    int peer_alive = logger_peer_alive();
+    int peer_alive = logger_peer_alive(logger_sock);
 
-    if (logger_sock >= 0) {
+    if (peer_alive) {
+        /* Not killed yet, and never waited for, see logger_is_stuck() */
+        logger_stuck_sock = logger_sock;
+        logger_unresponsive = 1;
+    } else if (logger_sock >= 0) {
         close(logger_sock);
-        logger_sock = -1;
     }
+    logger_sock = -1;
 
     if (logger_pid > 0) {
-        /* Use WNOHANG to avoid blocking the mainloop if the child
-         * is stuck on filesystem I/O (e.g. hung NFS mount) */
         int status;
         int wr = waitpid(logger_pid, &status, WNOHANG);
         if (wr > 0)
             helper_report_status(logger_pid, status);
-        if (wr == 0) {
+        /* Not a child: a daemon forks its first logger before
+         * daemonize(). While it holds its end of the socket the pid is
+         * still its own; init reaps it, and sigchld_cb a child. */
+        if (wr == 0 || (wr < 0 && errno == ECHILD && peer_alive))
             kill(logger_pid, SIGKILL);
-            waitpid(logger_pid, NULL, 0);
-        } else if (wr < 0 && errno == ECHILD && peer_alive) {
-            /* Not a child: a daemon forks its first logger before
-             * daemonize(). It still holds its end of the socket, so the
-             * pid is still its own; init reaps it. */
-            kill(logger_pid, SIGKILL);
-        }
         /* Otherwise sigchld_cb already reaped the child, or it is gone;
          * sending SIGKILL to logger_pid would target whatever process
          * the kernel later allocated that PID to. */
@@ -1698,13 +1709,24 @@ logger_dup_for_child(FILE *file) {
     return fd;
 }
 
-/* Whether the logger process still holds its end of the socket. */
+/* Whether a logger that was killed for not answering is still there */
 static int
-logger_peer_alive(void) {
-    if (logger_sock < 0)
+logger_is_stuck(void) {
+    if (logger_stuck_sock >= 0 && !logger_peer_alive(logger_stuck_sock)) {
+        close(logger_stuck_sock);
+        logger_stuck_sock = -1;
+    }
+
+    return logger_stuck_sock >= 0;
+}
+
+/* Whether a logger process still holds its end of a socket. */
+static int
+logger_peer_alive(int sock) {
+    if (sock < 0)
         return 0;
 
-    struct pollfd pfd = { .fd = logger_sock, .events = POLLIN };
+    struct pollfd pfd = { .fd = sock, .events = POLLIN };
     int rc = poll(&pfd, 1, 0);
     if (rc < 0 || (pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) != 0)
         return 0;
@@ -1713,13 +1735,24 @@ logger_peer_alive(void) {
 
     /* Readable: a pending pong, or the end of the stream */
     char byte;
-    return recv(logger_sock, &byte, 1, MSG_PEEK | MSG_DONTWAIT) > 0;
+    return recv(sock, &byte, 1, MSG_PEEK | MSG_DONTWAIT) > 0;
 }
 
 static int
 ensure_logger_process(void) {
     if (logger_process_enabled || logger_process_failed)
         return logger_process_enabled;
+
+    /* A logger just killed is gone in a moment, unless it hangs in a write,
+     * where another one would hang like it */
+    for (int i = 0; i < 20 && logger_is_stuck(); i++) {
+        const struct timespec step = { 0, 1000000L };
+        nanosleep(&step, NULL);
+    }
+    if (logger_is_stuck()) {
+        logger_process_failed = 1;
+        return 0;
+    }
 
     /* Initialize the IPC master key in the parent before fork so the child
      * inherits the initialized (and mlock'd) state. Otherwise the child's
@@ -1806,6 +1839,7 @@ ensure_logger_process(void) {
         return 0;
     }
     logger_process_enabled = 1;
+    logger_unresponsive = 0;
     logger_resend_sinks();
 
 #if defined(__FreeBSD__) && defined(HAVE_CAPSICUM)
@@ -2786,6 +2820,8 @@ logger_post_fork_child_disinherit(void) {
         fork_child_hook();
 
     logger_sock = -1;
+    logger_stuck_sock = -1;
+    logger_unresponsive = 0;
     logger_pid = -1;
     logger_process_enabled = 0;
     logger_process_failed = 1;
@@ -2972,7 +3008,9 @@ logger_health_restart(struct ev_loop *loop, const char *reason) {
         return;
     }
 
-    if (!failing)
+    logger_check_soon();
+    /* While the old one hangs nothing can be logged */
+    if (!failing && !logger_unresponsive)
         err("Logger process %s and could not be restarted, logging "
                 "in-process until it can be", reason);
     failing = 1;

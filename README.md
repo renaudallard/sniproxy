@@ -904,7 +904,9 @@ afterthought.
   while its replacements are lost too; when nothing is logged the
   health check restarts it within 30 seconds, logging that it could not
   be pinged. The main process writes the log files itself in the
-  meantime. Every process
+  meantime, unless the logger stopped answering, as when the file system
+  of a log file hangs: the lines are then dropped, and counted, until that
+  logger is gone and another one runs. Every process
   is also made non-dumpable, so that another process of the same user,
   a compromised helper included, cannot read or write its memory through
   `/proc`; as a consequence no core file is written.

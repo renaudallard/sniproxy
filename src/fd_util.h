@@ -336,7 +336,8 @@ helper_report_status(pid_t pid, int status)
 /*
  * Reap a helper process that has been told to exit, giving it up to a
  * second, then kill it: one that is stuck, or stopped, which SIGKILL ends
- * too, must not hold up the main process. A helper that cannot be
+ * too, must not hold up the main process. One in a write to a file system
+ * that hangs outlives even that, for which it gets another second. A helper that cannot be
  * killed, a binder still running as root seen from the unprivileged main
  * process, is left to init rather than waited for.
  */
@@ -357,8 +358,8 @@ helper_wait_exit(pid_t pid)
     }
 
     if (kill(pid, SIGKILL) == 0)
-        while (waitpid(pid, NULL, 0) < 0 && errno == EINTR)
-            ;
+        for (int i = 0; i < 100 && waitpid(pid, NULL, WNOHANG) == 0; i++)
+            nanosleep(&step, NULL);
 }
 
 #endif /* FD_UTIL_H */
