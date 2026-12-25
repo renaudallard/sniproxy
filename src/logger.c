@@ -1789,10 +1789,8 @@ ensure_logger_process(void) {
         return 0;
     }
 
-    /* Initialize the IPC master key in the parent before fork so the child
-     * inherits the initialized (and mlock'd) state. Otherwise the child's
-     * first ipc_crypto_channel_init() would call mlock() after pledge() on
-     * OpenBSD, which is not covered by any pledge promise and aborts. */
+    /* Initialize the IPC master key in the parent before fork, so that the
+     * child inherits it */
     if (ipc_crypto_system_init() < 0) {
         logger_process_failed = 1;
         return 0;

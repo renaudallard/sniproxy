@@ -34,7 +34,6 @@
 #include <limits.h>
 #include <arpa/inet.h>
 #include <pthread.h>
-#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
 #include <time.h>
@@ -168,7 +167,6 @@ hkdf_sha256(const uint8_t *salt, size_t salt_len,
 static uint8_t ipc_crypto_master_key[32];
 static pthread_mutex_t ipc_crypto_master_lock = PTHREAD_MUTEX_INITIALIZER;
 static int ipc_crypto_master_initialized = 0;
-static int ipc_crypto_master_locked = 0;
 static int ipc_crypto_cleanup_registered = 0;
 
 /* A peer sending refused messages in a loop, as a compromised helper could,
@@ -244,12 +242,6 @@ ipc_crypto_mask_failure(size_t payload_len) {
 static void
 ipc_crypto_master_cleanup(void) {
     secure_memzero(ipc_crypto_master_key, sizeof(ipc_crypto_master_key));
-    /* Note: We intentionally do NOT call munlock() here.
-     * This cleanup runs at exit via atexit(), potentially after pledge("")
-     * on OpenBSD. munlock() would violate pledge and kill the process.
-     * Since we're exiting, the OS will reclaim all memory anyway,
-     * and we've already zeroed the sensitive data above. */
-    ipc_crypto_master_locked = 0;
     ipc_crypto_master_initialized = 0;
 }
 
@@ -288,10 +280,6 @@ ipc_crypto_system_init(void) {
                     sizeof(ipc_crypto_master_key)) != 1) {
             pthread_mutex_unlock(&ipc_crypto_master_lock);
             return -1;
-        }
-        if (!ipc_crypto_master_locked) {
-            if (mlock(ipc_crypto_master_key, sizeof(ipc_crypto_master_key)) == 0)
-                ipc_crypto_master_locked = 1;
         }
         if (!ipc_crypto_cleanup_registered) {
             if (atexit(ipc_crypto_master_cleanup) == 0)
