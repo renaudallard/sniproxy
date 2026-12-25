@@ -57,10 +57,14 @@ static uint64_t host_to_be64(uint64_t host) {
     return converted;
 }
 
-#define IPC_CRYPTO_LABEL_PARENT_SEND "P2C"
-#define IPC_CRYPTO_LABEL_PARENT_RECV "C2P"
-#define IPC_CRYPTO_LABEL_CHILD_SEND  "C2P"
-#define IPC_CRYPTO_LABEL_CHILD_RECV  "P2C"
+/* What a frame starts with. All but the nonce is authenticated as it is. */
+struct __attribute__((__packed__)) ipc_frame_header {
+    uint32_t magic;
+    uint32_t length;
+    uint32_t generation;
+    uint8_t nonce[IPC_CRYPTO_NONCE_LEN];
+};
+#define IPC_FRAME_AAD_LEN offsetof(struct ipc_frame_header, nonce)
 
 /* Rekey threshold: trigger rekey at 2^63 to stay well below counter max.
  * This provides 9.2 quintillion messages before rekey, which should be
@@ -389,25 +393,29 @@ derive_rekey_key(const uint8_t *base_key, uint32_t generation,
     return ret;
 }
 
-static int
-ipc_crypto_set_directional_keys(struct ipc_crypto_state *state,
+/* The labels of the two directions, for the one role sends with, which is
+ * the one the other receives with */
+static const char *
+send_label(enum ipc_crypto_role role) {
+    return role == IPC_CRYPTO_ROLE_PARENT ? "P2C" : "C2P";
+}
+
+static const char *
+recv_label(enum ipc_crypto_role role) {
+    return role == IPC_CRYPTO_ROLE_PARENT ? "C2P" : "P2C";
+}
+
+int
+ipc_crypto_channel_set_role(struct ipc_crypto_state *state,
         enum ipc_crypto_role role) {
-    const char *send_label;
-    const char *recv_label;
-
-    if (role == IPC_CRYPTO_ROLE_PARENT) {
-        send_label = IPC_CRYPTO_LABEL_PARENT_SEND;
-        recv_label = IPC_CRYPTO_LABEL_PARENT_RECV;
-    } else {
-        send_label = IPC_CRYPTO_LABEL_CHILD_SEND;
-        recv_label = IPC_CRYPTO_LABEL_CHILD_RECV;
-    }
-
-    if (derive_key(state->base_key, sizeof(state->base_key), send_label,
-                state->send_key) < 0)
+    if (state == NULL)
         return -1;
-    if (derive_key(state->base_key, sizeof(state->base_key), recv_label,
-                state->recv_key) < 0)
+
+    if (derive_key(state->base_key, sizeof(state->base_key),
+                send_label(role), state->send_key) < 0)
+        return -1;
+    if (derive_key(state->base_key, sizeof(state->base_key),
+                recv_label(role), state->recv_key) < 0)
         return -1;
 
     state->role = role;
@@ -433,17 +441,9 @@ ipc_crypto_rekey_send(struct ipc_crypto_state *state) {
 
     uint32_t new_generation = state->send_generation + 1;
 
-    const char *send_label;
-
-    if (state->role == IPC_CRYPTO_ROLE_PARENT) {
-        send_label = IPC_CRYPTO_LABEL_PARENT_SEND;
-    } else {
-        send_label = IPC_CRYPTO_LABEL_CHILD_SEND;
-    }
-
     /* Derive new send key from base_key with rekey generation */
     if (derive_rekey_key(state->base_key, new_generation,
-                send_label, state->send_key) < 0)
+                send_label(state->role), state->send_key) < 0)
         return -1;
 
     /* Commit generation only after successful key derivation */
@@ -467,17 +467,9 @@ ipc_crypto_rekey_recv(struct ipc_crypto_state *state) {
 
     uint32_t new_generation = state->recv_generation + 1;
 
-    const char *recv_label;
-
-    if (state->role == IPC_CRYPTO_ROLE_PARENT) {
-        recv_label = IPC_CRYPTO_LABEL_PARENT_RECV;
-    } else {
-        recv_label = IPC_CRYPTO_LABEL_CHILD_RECV;
-    }
-
     /* Derive new recv key from base_key with rekey generation */
     if (derive_rekey_key(state->base_key, new_generation,
-                recv_label, state->recv_key) < 0)
+                recv_label(state->role), state->recv_key) < 0)
         return -1;
 
     /* Commit generation only after successful key derivation */
@@ -495,64 +487,27 @@ ipc_crypto_channel_init(struct ipc_crypto_state *state, uint32_t channel_id,
     if (state == NULL)
         return -1;
 
-    if (derive_base_key(channel_id, state->base_key) < 0)
-        goto fail_wipe;
-
     state->channel_id = channel_id;
-
+    state->send_buf = NULL;
+    state->send_buf_cap = 0;
     state->seal_ctx = EVP_CIPHER_CTX_new();
-    if (state->seal_ctx == NULL)
-        goto fail_wipe;
-
     state->open_ctx = EVP_CIPHER_CTX_new();
-    if (state->open_ctx == NULL) {
-        EVP_CIPHER_CTX_free(state->seal_ctx);
-        state->seal_ctx = NULL;
-        goto fail_wipe;
-    }
-
-    if (EVP_EncryptInit_ex(state->seal_ctx, EVP_chacha20_poly1305(),
+    if (state->seal_ctx == NULL || state->open_ctx == NULL ||
+            derive_base_key(channel_id, state->base_key) < 0 ||
+            EVP_EncryptInit_ex(state->seal_ctx, EVP_chacha20_poly1305(),
                 NULL, NULL, NULL) != 1 ||
             EVP_CIPHER_CTX_ctrl(state->seal_ctx, EVP_CTRL_AEAD_SET_IVLEN,
                 IPC_CRYPTO_NONCE_LEN, NULL) != 1 ||
             EVP_DecryptInit_ex(state->open_ctx, EVP_chacha20_poly1305(),
                 NULL, NULL, NULL) != 1 ||
             EVP_CIPHER_CTX_ctrl(state->open_ctx, EVP_CTRL_AEAD_SET_IVLEN,
-                IPC_CRYPTO_NONCE_LEN, NULL) != 1) {
-        EVP_CIPHER_CTX_free(state->open_ctx);
-        state->open_ctx = NULL;
-        EVP_CIPHER_CTX_free(state->seal_ctx);
-        state->seal_ctx = NULL;
-        goto fail_wipe;
-    }
-
-    state->send_buf = NULL;
-    state->send_buf_cap = 0;
-
-    if (ipc_crypto_set_directional_keys(state, role) < 0) {
-        EVP_CIPHER_CTX_free(state->open_ctx);
-        state->open_ctx = NULL;
-        EVP_CIPHER_CTX_free(state->seal_ctx);
-        state->seal_ctx = NULL;
-        goto fail_wipe;
+                IPC_CRYPTO_NONCE_LEN, NULL) != 1 ||
+            ipc_crypto_channel_set_role(state, role) < 0) {
+        ipc_crypto_state_clear(state);
+        return -1;
     }
 
     return 0;
-
-fail_wipe:
-    secure_memzero(state->send_key, sizeof(state->send_key));
-    secure_memzero(state->recv_key, sizeof(state->recv_key));
-    secure_memzero(state->base_key, sizeof(state->base_key));
-    return -1;
-}
-
-int
-ipc_crypto_channel_set_role(struct ipc_crypto_state *state,
-        enum ipc_crypto_role role) {
-    if (state == NULL)
-        return -1;
-
-    return ipc_crypto_set_directional_keys(state, role);
 }
 
 static void
@@ -589,12 +544,7 @@ seal_internal(struct ipc_crypto_state *state, const uint8_t *plaintext,
             return -1;
     }
 
-    struct __attribute__((__packed__)) ipc_frame_header {
-        uint32_t magic;
-        uint32_t length;
-        uint32_t generation;
-        uint8_t nonce[IPC_CRYPTO_NONCE_LEN];
-    } header;
+    struct ipc_frame_header header;
 
     header.magic = htonl(IPC_CRYPTO_MAGIC);
     header.length = htonl((uint32_t)plaintext_len);
@@ -623,7 +573,7 @@ seal_internal(struct ipc_crypto_state *state, const uint8_t *plaintext,
             break;
         /* AAD includes magic, length, and generation for integrity */
         if (EVP_EncryptUpdate(ctx, NULL, &len, (uint8_t *)&header,
-                    sizeof(header.magic) + sizeof(header.length) + sizeof(header.generation)) != 1)
+                    IPC_FRAME_AAD_LEN) != 1)
             break;
         if (EVP_EncryptUpdate(ctx, ciphertext, &len, plaintext,
                     (int)plaintext_len) != 1)
@@ -648,13 +598,10 @@ ipc_crypto_seal(struct ipc_crypto_state *state, const uint8_t *plaintext,
     if (plaintext_len > INT_MAX)
         return -1;
 
-    size_t overhead = IPC_CRYPTO_HEADER_LEN + IPC_CRYPTO_TAG_LEN;
-    if (overhead < IPC_CRYPTO_HEADER_LEN)
-        return -1; /* overflow */
-    if (plaintext_len > SIZE_MAX - overhead)
+    if (plaintext_len > SIZE_MAX - IPC_CRYPTO_OVERHEAD)
         return -1; /* would overflow total length */
 
-    size_t total_len = overhead + plaintext_len;
+    size_t total_len = IPC_CRYPTO_OVERHEAD + plaintext_len;
     uint8_t *buffer = malloc(total_len);
     if (buffer == NULL)
         return -1;
@@ -677,17 +624,12 @@ ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
     if (state == NULL || frame == NULL || plaintext == NULL || plaintext_len == NULL)
         return -1;
 
-    if (frame_len < IPC_CRYPTO_HEADER_LEN + IPC_CRYPTO_TAG_LEN) {
+    if (frame_len < IPC_CRYPTO_OVERHEAD) {
         ipc_crypto_mask_failure(0);
         return -1;
     }
 
-    struct __attribute__((__packed__)) ipc_frame_header {
-        uint32_t magic;
-        uint32_t length;
-        uint32_t generation;
-        uint8_t nonce[IPC_CRYPTO_NONCE_LEN];
-    } header;
+    struct ipc_frame_header header;
 
     memcpy(&header, frame, sizeof(header));
 
@@ -705,8 +647,7 @@ ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
         return -1;
     }
 
-    size_t expected = IPC_CRYPTO_HEADER_LEN + payload_len + IPC_CRYPTO_TAG_LEN;
-    if (frame_len != expected) {
+    if (frame_len != IPC_CRYPTO_OVERHEAD + payload_len) {
         ipc_crypto_mask_failure(payload_len);
         return -1;
     }
@@ -717,15 +658,8 @@ ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
     const uint8_t *ciphertext = frame + IPC_CRYPTO_HEADER_LEN;
     const uint8_t *tag = frame + IPC_CRYPTO_HEADER_LEN + payload_len;
 
-    uint8_t *output = malloc(payload_len > 0 ? payload_len : 1);
-    if (output == NULL) {
-        ipc_crypto_mask_failure(payload_len);
-        return -1;
-    }
-
     EVP_CIPHER_CTX *ctx = state->open_ctx;
     if (ctx == NULL) {
-        free(output);
         ipc_crypto_mask_failure(payload_len);
         return -1;
     }
@@ -737,22 +671,17 @@ ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
     /* Handle generation mismatch - explicit rekey detection via protocol */
     if (msg_generation < state->recv_generation) {
         /* Message from old generation - replay attack */
-        OPENSSL_cleanse(output, payload_len > 0 ? payload_len : 1);
-        free(output);
         if (ipc_crypto_report_refusal())
             warn("IPC replay attack on channel %s: msg_generation=%u < "
                     "recv_generation=%u",
                     channel_name(state, name), msg_generation,
                     state->recv_generation);
         ipc_crypto_mask_failure(payload_len);
-        errno = EBADMSG;
         return -1;
     }
 
     /* Reject excessive generation gap to prevent DoS via forced rekey loop */
     if (msg_generation - state->recv_generation > IPC_CRYPTO_MAX_GENERATION_GAP) {
-        OPENSSL_cleanse(output, payload_len > 0 ? payload_len : 1);
-        free(output);
         if (ipc_crypto_report_refusal())
             warn("IPC generation gap too large on channel %s: "
                     "msg_generation=%u, recv_generation=%u, gap=%u",
@@ -760,7 +689,27 @@ ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
                     state->recv_generation,
                     msg_generation - state->recv_generation);
         ipc_crypto_mask_failure(payload_len);
-        errno = EBADMSG;
+        return -1;
+    }
+
+    /* Within same generation, enforce strictly monotonic counters; they
+     * start again at 0 in the next one */
+    uint64_t recv_counter = msg_generation == state->recv_generation ?
+            state->recv_counter : 0;
+    if (msg_counter <= recv_counter) {
+        if (ipc_crypto_report_refusal())
+            warn("IPC replay attack on channel %s: msg_counter=%llu <= "
+                    "recv_counter=%llu (generation=%u)",
+                    channel_name(state, name),
+                    (unsigned long long)msg_counter,
+                    (unsigned long long)recv_counter, msg_generation);
+        ipc_crypto_mask_failure(payload_len);
+        return -1;
+    }
+
+    uint8_t *output = malloc(payload_len > 0 ? payload_len : 1);
+    if (output == NULL) {
+        ipc_crypto_mask_failure(payload_len);
         return -1;
     }
 
@@ -772,38 +721,9 @@ ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
     memcpy(saved_recv_key, state->recv_key, sizeof(saved_recv_key));
 
     /* Advance recv_generation to match sender if needed */
-    while (state->recv_generation < msg_generation) {
-        if (ipc_crypto_rekey_recv(state) < 0) {
-            state->recv_generation = saved_recv_generation;
-            state->recv_counter = saved_recv_counter;
-            memcpy(state->recv_key, saved_recv_key, sizeof(state->recv_key));
-            OPENSSL_cleanse(saved_recv_key, sizeof(saved_recv_key));
-            OPENSSL_cleanse(output, payload_len > 0 ? payload_len : 1);
-            free(output);
-            ipc_crypto_mask_failure(payload_len);
-            return -1;
-        }
-    }
-
-    /* Within same generation, enforce strictly monotonic counters */
-    if (msg_counter <= state->recv_counter) {
-        uint64_t recv_counter = state->recv_counter;
-        state->recv_generation = saved_recv_generation;
-        state->recv_counter = saved_recv_counter;
-        memcpy(state->recv_key, saved_recv_key, sizeof(state->recv_key));
-        OPENSSL_cleanse(saved_recv_key, sizeof(saved_recv_key));
-        OPENSSL_cleanse(output, payload_len > 0 ? payload_len : 1);
-        free(output);
-        if (ipc_crypto_report_refusal())
-            warn("IPC replay attack on channel %s: msg_counter=%llu <= "
-                    "recv_counter=%llu (generation=%u)",
-                    channel_name(state, name),
-                    (unsigned long long)msg_counter,
-                    (unsigned long long)recv_counter, msg_generation);
-        ipc_crypto_mask_failure(payload_len);
-        errno = EBADMSG;
-        return -1;
-    }
+    while (state->recv_generation < msg_generation)
+        if (ipc_crypto_rekey_recv(state) < 0)
+            goto done;
 
     do {
         if (EVP_DecryptInit_ex(ctx, NULL, NULL, state->recv_key,
@@ -811,7 +731,7 @@ ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
             break;
         /* AAD includes magic, length, and generation for integrity */
         if (EVP_DecryptUpdate(ctx, NULL, &len, (uint8_t *)&header,
-                    sizeof(header.magic) + sizeof(header.length) + sizeof(header.generation)) != 1)
+                    IPC_FRAME_AAD_LEN) != 1)
             break;
         if (payload_len > 0) {
             if (EVP_DecryptUpdate(ctx, output, &len, ciphertext,
@@ -828,19 +748,19 @@ ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
         ok = 1;
     } while (0);
 
+done:
     if (!ok) {
-        /* AEAD verification failed - restore recv state */
+        /* Refused - restore recv state */
         state->recv_generation = saved_recv_generation;
         state->recv_counter = saved_recv_counter;
         memcpy(state->recv_key, saved_recv_key, sizeof(state->recv_key));
-        OPENSSL_cleanse(saved_recv_key, sizeof(saved_recv_key));
         OPENSSL_cleanse(output, payload_len > 0 ? payload_len : 1);
         free(output);
         ipc_crypto_mask_failure(payload_len);
-        return -1;
     }
-
     OPENSSL_cleanse(saved_recv_key, sizeof(saved_recv_key));
+    if (!ok)
+        return -1;
 
     /* Update recv_counter to enforce monotonicity for next message */
     state->recv_counter = msg_counter;
@@ -867,13 +787,12 @@ ipc_crypto_send_msg(struct ipc_crypto_state *state, int sockfd,
         return -1;
     }
 
-    size_t overhead = IPC_CRYPTO_HEADER_LEN + IPC_CRYPTO_TAG_LEN;
-    if (payload_len > SIZE_MAX - overhead) {
+    if (payload_len > SIZE_MAX - IPC_CRYPTO_OVERHEAD) {
         errno = EMSGSIZE;
         return -1;
     }
 
-    size_t frame_len = overhead + payload_len;
+    size_t frame_len = IPC_CRYPTO_OVERHEAD + payload_len;
 
     if (frame_len > state->send_buf_cap) {
         uint8_t *newbuf = realloc(state->send_buf, frame_len);
@@ -1037,7 +956,7 @@ ipc_crypto_recv_msg(struct ipc_crypto_state *state, int sockfd,
     }
 
     uint32_t frame_len = ntohl(frame_len_net);
-    size_t max_frame = IPC_CRYPTO_HEADER_LEN + max_payload_len + IPC_CRYPTO_TAG_LEN;
+    size_t max_frame = IPC_CRYPTO_OVERHEAD + max_payload_len;
     if (frame_len == 0 || frame_len > max_frame) {
         if (prefix_fd >= 0)
             close(prefix_fd);
