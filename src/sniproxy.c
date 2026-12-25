@@ -1219,19 +1219,13 @@ parse_min_tls_version(const char *value, uint8_t *major, uint8_t *minor) {
  * freshly created file and want it cleaned up. */
 static int
 write_pidfile(const char *path, pid_t pid) {
-    /* Use O_EXCL to prevent opening existing files (hardlink attack protection) */
+    /* O_EXCL refuses an existing file, a hard or symbolic link included */
     int open_flags = O_WRONLY | O_CREAT | O_EXCL;
 #ifdef O_CLOEXEC
     open_flags |= O_CLOEXEC;
 #endif
-#ifdef O_NOFOLLOW
-    open_flags |= O_NOFOLLOW;
-#endif
 
-    int fd = -1;
-    FILE *fp = NULL;
-
-    fd = open(path, open_flags, 0600);
+    int fd = open(path, open_flags, 0600);
     if (fd < 0) {
         if (errno == EEXIST)
             err("PID file %s already exists (possible race or stale file)", path);
@@ -1243,13 +1237,6 @@ write_pidfile(const char *path, pid_t pid) {
     struct stat st;
     if (fstat(fd, &st) != 0) {
         err("fstat PID file: %s", strerror(errno));
-        close(fd);
-        return 0;
-    }
-
-    /* Validate file type and attributes for security */
-    if (!S_ISREG(st.st_mode)) {
-        err("PID file is not a regular file");
         close(fd);
         return 0;
     }
@@ -1269,32 +1256,9 @@ write_pidfile(const char *path, pid_t pid) {
         return 0;
     }
 
-    if (st.st_size != 0) {
-        err("PID file has unexpected size: %lld",
-                (long long)st.st_size);
-        close(fd);
-        return 0;
-    }
-
-    if ((st.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
-        if (fchmod(fd, st.st_mode & ~(S_IWGRP | S_IWOTH)) != 0)
-            warn("fchmod PID file: %s", strerror(errno));
-    }
-
-    fp = fdopen(fd, "w");
-    if (fp == NULL) {
-        err("fdopen PID file: %s", strerror(errno));
-        goto cleanup;
-    }
-
-    if (fprintf(fp, "%d\n", pid) < 0 || fflush(fp) != 0)
+    if (dprintf(fd, "%d\n", (int)pid) < 0)
         err("write PID file %s: %s", path, strerror(errno));
-
-cleanup:
-    if (fp != NULL)
-        fclose(fp);
-    else if (fd >= 0)
-        close(fd);
+    close(fd);
 
     return 0;
 }
