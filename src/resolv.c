@@ -148,9 +148,9 @@ struct ResolverPending {
     struct ResolverPending *next_host;
     struct ResolverPending *next_unsent;
     int unsent;             /* waiting for room on the IPC socket */
-    /* Times on resolver_clock(), or 0 */
-    ev_tstamp abandoned;    /* when the last client cancelled */
-    ev_tstamp sent;         /* when last sent to the child */
+    /* Times on resolver_clock() */
+    ev_tstamp asked;        /* when the first client asked */
+    ev_tstamp answered;     /* when answered early, see resolver_answered */
 };
 
 enum dot_min_tls_version {
@@ -346,18 +346,20 @@ static int resolver_restart_timer_active = 0;
 /* A query no client waits for any more is kept until the child answers
  * it, so that it still counts against the DNS limits. One whose answer
  * never comes, because the child could not deliver it, is given up this
- * long after it was sent, past the time c-ares takes to give up on three
+ * long after it was asked, past the time c-ares takes to give up on three
  * dead servers: new clients would join it, and keep their DNS limits
  * taken, for as long as the hostname is asked for. With the checks this
  * often, its waiting clients get their error before the 60 second idle
  * timeout of their connections. */
 #define RESOLVER_ANSWER_TIMEOUT 50.0
-#define RESOLVER_ABANDONED_CHECK 5.0
-/* An abandoned query never sent, or answered on its first address family
- * only, is dropped this long after it was abandoned */
-#define RESOLVER_ABANDONED_TIMEOUT 60.0
-static struct ev_timer resolver_abandoned_timer;
-static int resolver_abandoned_timer_active = 0;
+#define RESOLVER_OVERDUE_CHECK 5.0
+/* A query answered on its first address family only, whose lookup is never
+ * reported done, is dropped this long after that answer */
+#define RESOLVER_ANSWERED_TIMEOUT 60.0
+static struct ev_timer resolver_overdue_timer;
+static int resolver_overdue_timer_active = 0;
+/* When the child last sent something, or was started */
+static ev_tstamp resolver_heard = 0.0;
 /* Queries answered while the child still looks up their other address
  * family, linked by next_host: kept until it reports the lookup done, so
  * that they still count against the DNS limits */
@@ -409,7 +411,7 @@ static struct ResolverPending *resolver_detach_pending_queries(void);
 static void resolver_cleanup_pending_queries(void);
 static void resolver_free_pending_list(struct ResolverPending *list, int notify_clients);
 static int resolver_pending_wanted(const struct ResolverPending *pending);
-static void resolver_watch_abandoned(void);
+static void resolver_watch_overdue(void);
 static ev_tstamp resolver_clock(void);
 static int resolver_restart(int);
 static void resolver_cancel_scheduled_restart(void);
@@ -724,6 +726,7 @@ resolv_init(struct ev_loop *loop, char **nameservers, char **search, int mode,
 
     resolver_sock = sockets[0];
     resolver_pid = pid;
+    resolver_heard = resolver_clock();
     default_resolv_mode = mode;
 #if defined(__FreeBSD__) && defined(HAVE_CAPSICUM)
     if (resolver_rights_limited)
@@ -757,9 +760,9 @@ resolv_parent_capsicum_limit_rights(void) {
 void
 resolv_shutdown(struct ev_loop *loop) {
     resolver_cancel_scheduled_restart();
-    if (resolver_abandoned_timer_active) {
-        ev_timer_stop(loop, &resolver_abandoned_timer);
-        resolver_abandoned_timer_active = 0;
+    if (resolver_overdue_timer_active) {
+        ev_timer_stop(loop, &resolver_overdue_timer);
+        resolver_overdue_timer_active = 0;
     }
     /* Unconditionally: the socket may already be closed */
     ev_io_stop(loop, &resolver_write_watcher);
@@ -887,7 +890,6 @@ resolv_query(const char *hostname, int mode, uint32_t affinity_seed,
         handle->pending = pending;
         handle->next_client = pending->clients;
         pending->clients = handle;
-        pending->abandoned = 0.0;
         pthread_mutex_unlock(&resolver_queries_lock);
         return handle;
     }
@@ -922,6 +924,7 @@ resolv_query(const char *hostname, int mode, uint32_t affinity_seed,
     new_pending->resolv_mode = requested_mode;
     new_pending->affinity_seed = affinity_seed;
     new_pending->host_hash = host_hash;
+    new_pending->asked = resolver_clock();
     /* id is assigned under resolver_queries_lock below, where uniqueness
      * among in-flight queries can be guaranteed. */
 
@@ -938,7 +941,6 @@ resolv_query(const char *hostname, int mode, uint32_t affinity_seed,
         handle->pending = race;
         handle->next_client = race->clients;
         race->clients = handle;
-        race->abandoned = 0.0;
         pthread_mutex_unlock(&resolver_queries_lock);
         return handle;
     }
@@ -1002,13 +1004,7 @@ resolv_cancel(struct ResolvQuery *handle) {
 
     pthread_mutex_lock(&resolver_queries_lock);
     handle->client_cb = NULL;
-    int wanted = resolver_pending_wanted(handle->pending);
-    if (!wanted && resolver_loop_ref != NULL)
-        handle->pending->abandoned = resolver_clock();
     pthread_mutex_unlock(&resolver_queries_lock);
-
-    if (!wanted)
-        resolver_watch_abandoned();
 }
 
 /* The time on a clock that a change of the wall clock leaves alone */
@@ -1020,10 +1016,10 @@ resolver_clock(void) {
     return (ev_tstamp)ts.tv_sec + (ev_tstamp)ts.tv_nsec * 1e-9;
 }
 
-/* Give up the queries abandoned, or left unanswered, long enough ago, and
- * stop checking once none is left */
+/* Give up the queries left unanswered, or never reported done, for too
+ * long, and stop checking once none is left */
 static void
-resolver_abandoned_cb(struct ev_loop *loop, struct ev_timer *w,
+resolver_overdue_cb(struct ev_loop *loop, struct ev_timer *w,
         int revents __attribute__((unused))) {
     ev_tstamp now = resolver_clock();
     struct ResolverPending *expired = NULL;
@@ -1031,29 +1027,31 @@ resolver_abandoned_cb(struct ev_loop *loop, struct ev_timer *w,
     int remaining = 0;
 
     pthread_mutex_lock(&resolver_queries_lock);
+    /* One that waits to be sent goes when its time is up as well */
+    struct ResolverPending **unsent = &resolver_unsent_head;
+    while (*unsent != NULL) {
+        struct ResolverPending *pending = *unsent;
+
+        if (now - pending->asked >= RESOLVER_ANSWER_TIMEOUT) {
+            *unsent = pending->next_unsent;
+            pending->next_unsent = NULL;
+            pending->unsent = 0;
+        } else {
+            unsent = &pending->next_unsent;
+        }
+    }
+    resolver_unsent_tail = unsent;
     for (size_t i = 0; i < RESOLVER_HOST_BUCKETS; i++) {
         struct ResolverPending *iter = resolver_hosts[i];
 
         while (iter != NULL) {
             struct ResolverPending *next = iter->next_host;
 
-            /* An unsent one is dropped when its turn to be sent comes */
-            if (iter->unsent) {
-                iter = next;
-                continue;
-            }
-            if (iter->sent != 0.0 &&
-                    now - iter->sent >= RESOLVER_ANSWER_TIMEOUT) {
+            if (now - iter->asked >= RESOLVER_ANSWER_TIMEOUT) {
                 resolver_remove_pending(iter);
                 iter->next_host = unanswered;
                 unanswered = iter;
-            } else if (iter->abandoned != 0.0 &&
-                    !resolver_pending_wanted(iter) &&
-                    now - iter->abandoned >= RESOLVER_ABANDONED_TIMEOUT) {
-                resolver_remove_pending(iter);
-                iter->next_host = expired;
-                expired = iter;
-            } else if (iter->sent != 0.0 || iter->abandoned != 0.0) {
+            } else {
                 remaining = 1;
             }
             iter = next;
@@ -1062,7 +1060,7 @@ resolver_abandoned_cb(struct ev_loop *loop, struct ev_timer *w,
     for (struct ResolverPending **iter = &resolver_answered; *iter != NULL;) {
         struct ResolverPending *pending = *iter;
 
-        if (now - pending->abandoned >= RESOLVER_ABANDONED_TIMEOUT) {
+        if (now - pending->answered >= RESOLVER_ANSWERED_TIMEOUT) {
             *iter = pending->next_host;
             pending->next_host = expired;
             expired = pending;
@@ -1078,23 +1076,31 @@ resolver_abandoned_cb(struct ev_loop *loop, struct ev_timer *w,
             pending = pending->next_host)
         warn("No answer from the resolver for %s after %.0f seconds, "
                 "giving up", pending->hostname, RESOLVER_ANSWER_TIMEOUT);
+    int silent = unanswered != NULL &&
+            now - resolver_heard >= RESOLVER_ANSWER_TIMEOUT;
     resolver_free_pending_list(unanswered, 1);
 
     if (!remaining) {
         ev_timer_stop(loop, w);
-        resolver_abandoned_timer_active = 0;
+        resolver_overdue_timer_active = 0;
+    }
+    if (silent) {
+        err("resolver child said nothing for %.0f seconds; replacing it",
+                RESOLVER_ANSWER_TIMEOUT);
+        if (resolver_restart(0) < 0)
+            err("resolver restart failed");
     }
 }
 
 static void
-resolver_watch_abandoned(void) {
-    if (resolver_loop_ref == NULL || resolver_abandoned_timer_active)
+resolver_watch_overdue(void) {
+    if (resolver_loop_ref == NULL || resolver_overdue_timer_active)
         return;
 
-    ev_timer_init(&resolver_abandoned_timer, resolver_abandoned_cb,
-            RESOLVER_ABANDONED_CHECK, RESOLVER_ABANDONED_CHECK);
-    ev_timer_start(resolver_loop_ref, &resolver_abandoned_timer);
-    resolver_abandoned_timer_active = 1;
+    ev_timer_init(&resolver_overdue_timer, resolver_overdue_cb,
+            RESOLVER_OVERDUE_CHECK, RESOLVER_OVERDUE_CHECK);
+    ev_timer_start(resolver_loop_ref, &resolver_overdue_timer);
+    resolver_overdue_timer_active = 1;
 }
 
 static int
@@ -1223,6 +1229,7 @@ resolver_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
             break;
         }
 
+        resolver_heard = resolver_clock();
         uint8_t *plain = NULL;
         size_t plain_len = 0;
         int useful = ipc_crypto_open(&resolver_ipc_crypto, buffer,
@@ -1418,13 +1425,12 @@ resolver_handle_early_result(uint32_t id, const uint8_t *payload,
 
     pthread_mutex_lock(&resolver_queries_lock);
     pending->clients = clients;
-    if (resolver_loop_ref != NULL)
-        pending->abandoned = resolver_clock();
+    pending->answered = resolver_clock();
     pending->next_host = resolver_answered;
     resolver_answered = pending;
     pthread_mutex_unlock(&resolver_queries_lock);
 
-    resolver_watch_abandoned();
+    resolver_watch_overdue();
     return 1;
 }
 
@@ -1465,15 +1471,8 @@ resolver_emit_query(struct ResolverPending *pending) {
     memcpy(payload + sizeof(mode_net) + sizeof(seed_net),
             pending->hostname, hostname_len);
 
-    int rc = resolver_send_message(RESOLVER_CMD_QUERY, pending->id,
+    return resolver_send_message(RESOLVER_CMD_QUERY, pending->id,
             payload, sizeof(mode_net) + sizeof(seed_net) + hostname_len);
-    /* A lost answer would otherwise keep the query, and the DNS limits
-     * of the clients that join it, for good */
-    if (rc == 0 && resolver_loop_ref != NULL) {
-        pending->sent = resolver_clock();
-        resolver_watch_abandoned();
-    }
-    return rc;
 }
 
 static void
@@ -1518,6 +1517,10 @@ resolver_wait_unsent(int use_timer) {
  * for room on the IPC socket. Caller must hold resolver_queries_lock. */
 static int
 resolver_submit_query(struct ResolverPending *pending) {
+    /* A lost answer would otherwise keep the query, and the DNS limits
+     * of the clients that join it, for good */
+    resolver_watch_overdue();
+
     if (resolver_unsent_head == NULL) {
         int rc = resolver_emit_query(pending);
         if (rc <= 0)

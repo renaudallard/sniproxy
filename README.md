@@ -184,7 +184,8 @@ SNIProxy runs as four cooperating processes:
    that twice as long, up to 30 seconds, until a resolver keeps running.
    A resolver that sends more than 1000 frames in a second that answer
    nothing, as a compromised one flooding the main loop would, is
-   replaced the same way.
+   replaced the same way, and so is one that hangs, once it has sent
+   nothing for 50 seconds while a lookup waited.
 
 On Linux these are the process names that `pgrep` and `ps -o comm`
 show, truncated to 15 characters; the command line `ps -ef` shows is
