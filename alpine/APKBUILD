@@ -38,7 +38,7 @@ build() {
 check() {
 	# Unit tests only. The integration tests need perl and curl, which
 	# are not in makedepends.
-	make -C tests check TESTS="address_test buffer_test cfg_tokenizer_test table_test http_test tls_test xmpp_test"
+	make -C tests unit-check
 }
 
 package() {

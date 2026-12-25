@@ -6,7 +6,9 @@
 override_dh_auto_configure:
 	dh_auto_configure -- --enable-seccomp
 
+# The integration tests need perl and curl
 override_dh_auto_test:
+	$(MAKE) -C tests unit-check
 
 # An upgrade is not to fail because the configuration does not load
 override_dh_installinit:

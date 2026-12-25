@@ -4,15 +4,22 @@ AM_LDFLAGS = $(HARDEN_LDFLAGS) $(SANITIZER_LDFLAGS)
 
 .NOTPARALLEL:
 
-TESTS = address_test \
-        buffer_test \
-        cfg_tokenizer_test \
-        table_test \
-        http_test \
-        tls_test \
-        dtls_test \
-        xmpp_test \
-        minecraft_test \
+# These need neither root, a network, perl nor curl
+UNIT_TESTS = address_test \
+             buffer_test \
+             cfg_tokenizer_test \
+             table_test \
+             http_test \
+             tls_test \
+             dtls_test \
+             xmpp_test \
+             minecraft_test \
+             config_test \
+             ipc_crypto_debug_test \
+             ipc_crypto_rekey_test \
+             ipc_crypto_time_rekey_test
+
+TESTS = $(UNIT_TESTS) \
         binder_test \
         seccomp_test
 
@@ -37,12 +44,13 @@ TESTS += functional_test \
          slow_client_test \
          tls_policy_test \
          transparent_proxy_test
-TESTS += config_test \
-         resolv_test \
+TESTS += resolv_test \
          bad_dns_request_test
-TESTS += ipc_crypto_debug_test \
-         ipc_crypto_rekey_test \
-         ipc_crypto_time_rekey_test
+
+# For the builds of packages
+.PHONY: unit-check
+unit-check:
+	$(MAKE) $(AM_MAKEFLAGS) check TESTS="$(UNIT_TESTS)"
 
 # Every test goes through check_output.sh, which also fails it when a
 # helper process crashed or a sanitizer reported something.
