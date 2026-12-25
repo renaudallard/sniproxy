@@ -195,33 +195,6 @@ valid_table(struct Table *table) {
     return 1;
 }
 
-void init_table(struct Table *table) {
-    struct Backend *iter = STAILQ_FIRST(&table->backends);
-
-    while (iter != NULL) {
-        struct Backend *next = STAILQ_NEXT(iter, entries);
-
-        if (!init_backend(iter)) {
-            const char *pattern = iter->pattern != NULL ? iter->pattern : "(null)";
-            char address[ADDRESS_BUFFER_SIZE];
-            const char *address_str = display_address(iter->address, address,
-                    sizeof(address));
-
-            if (address_str != NULL)
-                err("Removing backend \"%s\" %s due to failed regex compilation",
-                        pattern, address_str);
-            else
-                err("Removing backend \"%s\" due to failed regex compilation",
-                        pattern);
-
-            remove_backend(&table->backends, iter);
-        }
-
-        iter = next;
-    }
-    table_cache_clear(table);
-}
-
 void
 free_tables(struct Table_head *tables) {
     struct Table *iter;
@@ -341,9 +314,6 @@ reload_tables(struct Table_head *tables, struct Table_head *new_tables) {
 
     while ((iter = SLIST_FIRST(new_tables)) != NULL) {
         SLIST_REMOVE_HEAD(new_tables, entries);
-
-        /* Initialize table regular expressions */
-        init_table(iter);
 
         struct Table *existing = table_lookup(tables, iter->name);
         if (existing) {

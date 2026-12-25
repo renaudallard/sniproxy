@@ -80,7 +80,6 @@ struct LookupResult table_lookup_server_address(struct Table *,
 void reload_tables(struct Table_head *, struct Table_head *);
 void print_table_config(FILE *, struct Table *);
 int valid_table(struct Table *);
-void init_table(struct Table *);
 void table_ref_put(struct Table *);
 struct Table *table_ref_get(struct Table *);
 void cleanup_table(void *);

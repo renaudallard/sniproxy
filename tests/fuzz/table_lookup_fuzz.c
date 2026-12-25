@@ -11,7 +11,7 @@ finalize_backend(struct Table *table, struct Backend **backend_ptr) {
         return;
 
     struct Backend *backend = *backend_ptr;
-    if (valid_backend(backend) > 0) {
+    if (valid_backend(backend) && init_backend(backend)) {
         add_backend(&table->backends, backend);
     } else {
         free_backend(backend);
@@ -81,7 +81,6 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     finalize_backend(table, &backend);
 
     if (table != NULL) {
-        init_table(table);
         for (int i = 0; i < 4; i++) {
             size_t offset = (size > 0) ? (data[i % size] % size) : 0;
             size_t len = size - offset;

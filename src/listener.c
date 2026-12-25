@@ -857,7 +857,6 @@ init_listener(struct Listener *listener, const struct Table_head *tables,
         err("Table \"%s\" not defined", listener->table_name);
         return -1;
     }
-    init_table(table);
     listener->table = table_ref_get(table);
 
     /* If no port was specified on the fallback address, inherit the address

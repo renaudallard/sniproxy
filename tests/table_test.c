@@ -34,7 +34,7 @@
 
 static void test_empty_table(void);
 static void test_single_entry_table(void);
-static void test_invalid_regex_backend_removed(void);
+static void test_invalid_regex_refused(void);
 static void test_match_error_refused(void);
 static void append_entry(struct Table *, const char *, const char *);
 static void add_new_table(struct Table_head *, const char *, const char **);
@@ -52,7 +52,7 @@ int main(void) {
     test_single_entry_table();
     test_add_table();
     test_tables_reload();
-    test_invalid_regex_backend_removed();
+    test_invalid_regex_refused();
     test_match_error_refused();
     test_table_validation();
     test_literal_hostname();
@@ -72,8 +72,6 @@ test_first_match_wins(void) {
     append_entry(table, "^www\\.example\\.com$", "192.0.2.1");
     append_entry(table, ".*\\.example\\.com$", "192.0.2.2");
     append_entry(table, ".*", "192.0.2.3");
-
-    init_table(table);
 
     static const struct {
         const char *hostname;
@@ -107,8 +105,6 @@ test_pattern_case_insensitive(void) {
 
     append_entry(table, "EXAMPLE.com", "192.0.2.10");
     append_entry(table, "^MAIL\\.example\\.NET$", "192.0.2.20");
-
-    init_table(table);
 
     struct LookupResult result;
 
@@ -152,6 +148,7 @@ append_entry(struct Table *table, const char *pattern, const char *address) {
     accept_backend_arg(backend, address);
     assert(strcmp(pattern, backend->pattern) == 0);
     assert(pattern != backend->pattern);
+    assert(init_backend(backend));
 
     add_backend(&table->backends, backend);
 }
@@ -170,8 +167,6 @@ test_single_entry_table(void) {
     assert(name != table->name);
 
     append_entry(table, "^example\\.com$", "192.0.2.10");
-
-    init_table(table);
 
     const char *server_query = "example.com";
     struct LookupResult result = table_lookup_server_address(table,
@@ -289,33 +284,17 @@ test_tables_reload(void) {
     table_ref_put(bar);
 }
 
+/* A pattern that does not compile is refused, which makes it an error in
+ * the configuration */
 static void
-test_invalid_regex_backend_removed(void) {
-    struct Table *table = new_table();
-    assert(table != NULL);
-
-    table_ref_get(table);
-
-    append_entry(table, "(", "192.0.2.10");
-    append_entry(table, "^example\\.com$", "192.0.2.11");
-
-    init_table(table);
-
-    struct Backend *backend = STAILQ_FIRST(&table->backends);
+test_invalid_regex_refused(void) {
+    struct Backend *backend = new_backend();
     assert(backend != NULL);
-    assert(strcmp("^example\\.com$", backend->pattern) == 0);
-    assert(STAILQ_NEXT(backend, entries) == NULL);
+    accept_backend_arg(backend, "(");
+    accept_backend_arg(backend, "192.0.2.10");
 
-    const char *match = "example.com";
-    struct LookupResult result = table_lookup_server_address(table,
-            match, strlen(match));
-    assert(result.address != NULL);
-
-    const char *no_match = "other.example";
-    result = table_lookup_server_address(table, no_match, strlen(no_match));
-    assert(result.address == NULL);
-
-    table_ref_put(table);
+    assert(init_backend(backend) == 0);
+    free_backend(backend);
 }
 
 /* A name whose match against an entry fails, here on the match limit, is
@@ -331,8 +310,6 @@ test_match_error_refused(void) {
             "^(([a-z0-9]+)-?)+(\\.(([a-z0-9]+)-?)+)*\\.internal\\.example\\.com$",
             "192.0.2.10");
     append_entry(table, ".*", "192.0.2.11");
-
-    init_table(table);
 
     const char *name = "aaaaaaaaaaaaaaaaaaaaaaaa.internal.example.com";
     struct LookupResult result = table_lookup_server_address(table,
@@ -363,8 +340,6 @@ test_literal_hostname(void) {
 
     /* A trailing dot is left out, as the parsers strip it from names */
     append_entry(table, "example.org.", "192.0.2.30");
-
-    init_table(table);
 
     struct LookupResult result;
 
