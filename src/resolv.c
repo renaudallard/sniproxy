@@ -448,11 +448,10 @@ static void resolver_child_cares_io_cb(struct ev_loop *loop, struct ev_io *w, in
 static void resolver_child_process_fd(ares_socket_t read_fd, ares_socket_t write_fd);
 static void resolver_child_sock_state_cb(void *data, ares_socket_t socket_fd, int readable, int writable);
 static void resolver_child_watch_fd(struct ev_loop *loop, ares_socket_t fd, int events);
-static void resolver_child_process_callback(struct ResolverChildQuery *query);
+static void resolver_child_process_callback(struct ResolverChildQuery *query,
+        int family);
 static void resolver_child_maybe_process_callback(struct ResolverChildQuery *query);
-static struct Address *resolver_child_choose_ipv4_first(struct ResolverChildQuery *query);
-static struct Address *resolver_child_choose_ipv6_first(struct ResolverChildQuery *query);
-static struct Address *resolver_child_choose_any(struct ResolverChildQuery *query);
+static int resolver_child_address_family(const struct Address *);
 static int resolver_child_compare_addresses(const void *, const void *);
 static void resolver_child_dns_query_v4_cb(void *arg, int status, int timeouts, struct ares_addrinfo *result);
 static void resolver_child_dns_query_v6_cb(void *arg, int status, int timeouts, struct ares_addrinfo *result);
@@ -2401,7 +2400,7 @@ resolver_child_submit_query(uint32_t id, int mode,
     }
 
     if (query->pending_v4 == 0 && query->pending_v6 == 0) {
-        resolver_child_process_callback(query);
+        resolver_child_maybe_process_callback(query);
         resolver_child_maybe_free_query(query);
         return;
     }
@@ -2814,8 +2813,10 @@ resolver_child_schedule_timeout(struct ev_loop *loop) {
 }
 
 
+/* Answer a query with an address of a family, or with a failure when there
+ * is none (AF_UNSPEC) */
 static void
-resolver_child_process_callback(struct ResolverChildQuery *query) {
+resolver_child_process_callback(struct ResolverChildQuery *query, int family) {
     if (query == NULL) {
         err("resolver child: process_callback called with NULL query");
         return;
@@ -2833,80 +2834,35 @@ resolver_child_process_callback(struct ResolverChildQuery *query) {
     query->callback_completed = 1;
 
     struct Address *best_address = NULL;
+    size_t candidate_count = 0;
+    if (family == AF_INET)
+        candidate_count = query->ipv4_response_count;
+    else if (family == AF_INET6)
+        candidate_count = query->ipv6_response_count;
 
-    if (query->resolv_mode == RESOLV_MODE_IPV4_FIRST)
-        best_address = resolver_child_choose_ipv4_first(query);
-    else if (query->resolv_mode == RESOLV_MODE_IPV6_FIRST)
-        best_address = resolver_child_choose_ipv6_first(query);
-    else
-        best_address = resolver_child_choose_any(query);
+    /* Of several addresses take one at random, which distributes the
+     * connections across DNS round-robin backends, or with backend
+     * affinity (seed != 0) the one the seed picks. */
+    if (candidate_count > 0) {
+        size_t pick = 0;
 
-    /* When multiple addresses are available, select one instead of
-     * always returning the first result.  With backend affinity
-     * (seed != 0) the responses are sorted by IP for deterministic
-     * ordering, then indexed by seed.  Without affinity, a random
-     * index distributes connections across DNS round-robin backends.
-     * Both paths respect the address family preference. */
-    if (query->response_count > 1) {
-        if (query->affinity_seed != 0) {
+        if (candidate_count > 1 && query->affinity_seed != 0) {
             /* Sort so the same set of IPs always produces the
              * same ordering regardless of DNS response order. */
             qsort(query->responses, query->response_count,
                     sizeof(query->responses[0]),
                     resolver_child_compare_addresses);
+            pick = query->affinity_seed % candidate_count;
+        } else if (candidate_count > 1) {
+            pick = arc4random_uniform((uint32_t)candidate_count);
         }
 
-        /* The *_first modes fall back to the other family when the
-         * preferred one has no record, so pick among the family of the
-         * address they chose. */
-        int preferred_family = 0;
-        if (query->resolv_mode == RESOLV_MODE_IPV4_ONLY)
-            preferred_family = AF_INET;
-        else if (query->resolv_mode == RESOLV_MODE_IPV6_ONLY)
-            preferred_family = AF_INET6;
-        else if ((query->resolv_mode == RESOLV_MODE_IPV4_FIRST ||
-                    query->resolv_mode == RESOLV_MODE_IPV6_FIRST) &&
-                best_address != NULL && address_is_sockaddr(best_address))
-            preferred_family = address_sa(best_address)->sa_family;
-
-        /* Count candidates matching the preferred family */
-        size_t candidate_count = 0;
-        for (size_t i = 0; i < query->response_count; i++) {
-            if (query->responses[i] == NULL ||
-                    !address_is_sockaddr(query->responses[i]))
-                continue;
-            const struct sockaddr *sa = address_sa(query->responses[i]);
-            if (sa == NULL)
-                continue;
-            if (preferred_family == 0 || sa->sa_family == preferred_family)
-                candidate_count++;
-        }
-
-        if (candidate_count > 1) {
-            size_t pick;
-            if (query->affinity_seed != 0)
-                pick = query->affinity_seed % candidate_count;
-            else
-                pick = arc4random_uniform((uint32_t)candidate_count);
-
-            size_t seen = 0;
-            for (size_t i = 0; i < query->response_count; i++) {
-                if (query->responses[i] == NULL ||
-                        !address_is_sockaddr(query->responses[i]))
-                    continue;
-                const struct sockaddr *sa = address_sa(query->responses[i]);
-                if (sa == NULL)
-                    continue;
-                if (preferred_family != 0 &&
-                        sa->sa_family != preferred_family)
-                    continue;
-                if (seen == pick) {
-                    best_address = query->responses[i];
-                    break;
-                }
-                seen++;
+        for (size_t i = 0; i < query->response_count; i++)
+            if (resolver_child_address_family(query->responses[i]) == family &&
+                    pick-- == 0) {
+                best_address = query->responses[i];
+                break;
             }
-        }
     }
 
     /* During shutdown, keep queries in the list so cleanup can free them all.
@@ -4119,6 +4075,89 @@ resolver_child_maybe_free_query(struct ResolverChildQuery *query) {
     }
 }
 
+/* Whether this host has a route to an address: connect() on a UDP socket
+ * looks one up and sends nothing. A link-local address from the DNS says
+ * nothing about the interface it is on. */
+static int
+resolver_child_has_route(const struct Address *addr) {
+    struct sockaddr_storage ss;
+    socklen_t len = (socklen_t)address_sa_len(addr);
+    int fd, routed;
+
+    memset(&ss, 0, sizeof(ss));
+    memcpy(&ss, address_sa(addr), len);
+    if (ss.ss_family == AF_INET6) {
+        struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)&ss;
+
+        if (IN6_IS_ADDR_LINKLOCAL(&sin6->sin6_addr))
+            return 0;
+        sin6->sin6_port = htons(9);
+    } else {
+        ((struct sockaddr_in *)&ss)->sin_port = htons(9);
+    }
+
+    fd = socket(ss.ss_family, SOCK_DGRAM, 0);
+    if (fd < 0)
+        return 0;
+    routed = connect(fd, (struct sockaddr *)&ss, len) == 0;
+    close(fd);
+
+    return routed;
+}
+
+static int
+resolver_child_address_family(const struct Address *addr) {
+    return address_sa(addr)->sa_family;
+}
+
+/* Whether the first address of a family that answered can be reached */
+static int
+resolver_child_family_has_route(const struct ResolverChildQuery *query,
+        int family) {
+    for (size_t i = 0; i < query->response_count; i++)
+        if (resolver_child_address_family(query->responses[i]) == family)
+            return resolver_child_has_route(query->responses[i]);
+
+    return 0;
+}
+
+/* The family to take the answer from, or AF_UNSPEC while that depends on a
+ * lookup still running, or when there is no address. The one the mode
+ * prefers, or without a preference the first to answer, unless this host
+ * has no route to it and the other one is of use. */
+static int
+resolver_child_choose_family(const struct ResolverChildQuery *query) {
+    int v6_first = query->resolv_mode == RESOLV_MODE_IPV6_ONLY ||
+            query->resolv_mode == RESOLV_MODE_IPV6_FIRST;
+
+    if (query->resolv_mode == RESOLV_MODE_DEFAULT && query->response_count > 0)
+        v6_first = resolver_child_address_family(query->responses[0]) ==
+                AF_INET6;
+
+    int first = v6_first ? AF_INET6 : AF_INET;
+    int other = v6_first ? AF_INET : AF_INET6;
+    size_t first_count = v6_first ? query->ipv6_response_count :
+            query->ipv4_response_count;
+    size_t other_count = v6_first ? query->ipv4_response_count :
+            query->ipv6_response_count;
+    int first_pending = v6_first ? query->pending_v6 : query->pending_v4;
+    int other_pending = v6_first ? query->pending_v4 : query->pending_v6;
+
+    if (first_count > 0 && ((other_count == 0 && !other_pending) ||
+                resolver_child_family_has_route(query, first)))
+        return first;
+    if (first_pending)
+        return AF_UNSPEC;
+    if (other_count > 0 && (first_count == 0 ||
+                resolver_child_family_has_route(query, other)))
+        return other;
+    if (other_pending)
+        return AF_UNSPEC;
+
+    /* No route to either: connecting to the first will say why */
+    return first_count > 0 ? first : AF_UNSPEC;
+}
+
 static void
 resolver_child_maybe_process_callback(struct ResolverChildQuery *query) {
     if (query == NULL)
@@ -4127,85 +4166,9 @@ resolver_child_maybe_process_callback(struct ResolverChildQuery *query) {
     if (query->callback_completed || query->cancelled)
         return;
 
-    switch (query->resolv_mode) {
-        case RESOLV_MODE_IPV4_ONLY:
-            if (query->pending_v4 == 0)
-                resolver_child_process_callback(query);
-            break;
-        case RESOLV_MODE_IPV6_ONLY:
-            if (query->pending_v6 == 0)
-                resolver_child_process_callback(query);
-            break;
-        case RESOLV_MODE_IPV4_FIRST:
-            if (query->ipv4_response_count > 0)
-                resolver_child_process_callback(query);
-            else if (query->pending_v4 == 0 && query->pending_v6 == 0)
-                resolver_child_process_callback(query);
-            break;
-        case RESOLV_MODE_IPV6_FIRST:
-            if (query->ipv6_response_count > 0)
-                resolver_child_process_callback(query);
-            else if (query->pending_v4 == 0 && query->pending_v6 == 0)
-                resolver_child_process_callback(query);
-            break;
-        default:
-            if (query->response_count > 0)
-                resolver_child_process_callback(query);
-            else if (query->pending_v4 == 0 && query->pending_v6 == 0)
-                resolver_child_process_callback(query);
-            break;
-    }
-}
-
-static struct Address *
-resolver_child_choose_ipv4_first(struct ResolverChildQuery *query) {
-    if (query == NULL || query->responses == NULL)
-        return NULL;
-
-    for (size_t i = 0; i < query->response_count; i++) {
-        if (query->responses[i] == NULL)
-            continue;
-        if (!address_is_sockaddr(query->responses[i]))
-            continue;
-        const struct sockaddr *sa = address_sa(query->responses[i]);
-        if (sa == NULL)
-            continue;
-        if (sa->sa_family == AF_INET)
-            return query->responses[i];
-    }
-
-    return resolver_child_choose_any(query);
-}
-
-static struct Address *
-resolver_child_choose_ipv6_first(struct ResolverChildQuery *query) {
-    if (query == NULL || query->responses == NULL)
-        return NULL;
-
-    for (size_t i = 0; i < query->response_count; i++) {
-        if (query->responses[i] == NULL)
-            continue;
-        if (!address_is_sockaddr(query->responses[i]))
-            continue;
-        const struct sockaddr *sa = address_sa(query->responses[i]);
-        if (sa == NULL)
-            continue;
-        if (sa->sa_family == AF_INET6)
-            return query->responses[i];
-    }
-
-    return resolver_child_choose_any(query);
-}
-
-static struct Address *
-resolver_child_choose_any(struct ResolverChildQuery *query) {
-    if (query == NULL || query->responses == NULL)
-        return NULL;
-
-    if (query->response_count >= 1 && query->responses[0] != NULL)
-        return query->responses[0];
-
-    return NULL;
+    int family = resolver_child_choose_family(query);
+    if (family != AF_UNSPEC || (!query->pending_v4 && !query->pending_v6))
+        resolver_child_process_callback(query, family);
 }
 
 /*

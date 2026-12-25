@@ -511,18 +511,20 @@ Only one \fBresolver\fR block may be given; a second one is a
 configuration error.
 
 Without a \fBmode\fR, or with \fBmode default\fR, A and AAAA records
-are queried at the same time and the first family that answers with
-records is used. Four other modes are supported:
+are queried at the same time and the first family that answers with an
+address this host has a route to is used. Four other modes are supported:
 
 ipv4_only: query for A records only.
 
 ipv6_only: query for AAAA records only.
 
 ipv4_first: query for both A and AAAA records, answer as soon as A
-records arrive, and use AAAA records only when there is no A record.
+records arrive, and use AAAA records only when there is no A record or
+no route to its address.
 
 ipv6_first: query for both A and AAAA records, answer as soon as AAAA
-records arrive, and use A records only when there is no AAAA record.
+records arrive, and use A records only when there is no AAAA record or
+no route to its address.
 
 A query is sent up to five times to each server, waiting at most 2 seconds
 for the first answer and 3 for the later ones, or up to three times,

@@ -381,11 +381,15 @@ Asynchronous DNS resolver for backend addresses specified as hostnames.
 
 **Modes:**
 - `RESOLV_MODE_DEFAULT`: No `mode` configured; A and AAAA are queried in
-  parallel and the first family to answer with records is used
+  parallel and the first family to answer with an address the host has a
+  route to is used
 - `RESOLV_MODE_IPV4_ONLY`: A records only
 - `RESOLV_MODE_IPV6_ONLY`: AAAA records only
 - `RESOLV_MODE_IPV4_FIRST`: Prefer A records, answering as soon as they arrive
 - `RESOLV_MODE_IPV6_FIRST`: Prefer AAAA records, answering as soon as they arrive
+
+In all but the two `_ONLY` modes the other family is used when the host has
+no route to the first address found, which a connect() on a UDP socket tells.
 
 ### Logger
 
