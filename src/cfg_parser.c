@@ -88,6 +88,9 @@ parse_config_depth(void *context, FILE *cfg, const struct Keyword *grammar,
                 return -1;
             case TOKEN_WORD:
                 if (keyword && sub_context && keyword->parse_arg) {
+                    if (keyword->single && keyword_args > 0)
+                        warn("%s takes one argument, using the last one: %s",
+                                keyword->keyword, buffer);
                     result = keyword->parse_arg(sub_context, buffer);
                     if (result <= 0) {
                         /* Free sub_context if it was newly created and parse_arg failed */
@@ -102,6 +105,8 @@ parse_config_depth(void *context, FILE *cfg, const struct Keyword *grammar,
                     if (next_keyword) {
                         if (keyword && sub_context) {
                             /* previous keyword never finalized */
+                            warn("%s without a block before %s is ignored",
+                                    keyword->keyword, buffer);
                             cleanup_keyword_context(keyword, context, sub_context);
                             keyword = NULL;
                             sub_context = NULL;

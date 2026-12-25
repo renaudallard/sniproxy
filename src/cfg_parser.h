@@ -36,6 +36,7 @@ struct Keyword {
     const struct Keyword *const block_grammar;
     int (*const finalize)(void *, void *);
     void (*const cleanup)(void *);
+    const int single; /* takes one argument, the last of several wins */
 };
 
 

@@ -258,22 +258,27 @@ static const struct Keyword resolver_stanza_grammar[] = {
     },
     {
         .keyword="mode",
+        .single=1,
         .parse_arg=kw_parse_accept_resolver_mode,
     },
     {
         .keyword="max_concurrent_queries",
+        .single=1,
         .parse_arg=kw_parse_accept_resolver_max_queries,
     },
     {
         .keyword="max_concurrent_queries_per_client",
+        .single=1,
         .parse_arg=kw_parse_accept_resolver_max_queries_per_client,
     },
     {
         .keyword="dnssec_validation",
+        .single=1,
         .parse_arg=kw_parse_accept_resolver_dnssec_validation,
     },
     {
         .keyword="cache_ttl",
+        .single=1,
         .parse_arg=kw_parse_accept_resolver_cache_ttl,
     },
     {
@@ -308,10 +313,12 @@ static const struct Keyword listener_stanza_grammar[] = {
     },
     {
         .keyword="reuseport",
+        .single=1,
         .parse_arg=kw_parse_accept_listener_reuseport,
     },
     {
         .keyword="ipv6_v6only",
+        .single=1,
         .parse_arg=kw_parse_accept_listener_ipv6_v6only,
     },
     {
@@ -336,6 +343,7 @@ static const struct Keyword listener_stanza_grammar[] = {
     },
     {
         .keyword="acl",
+        .single=1,
         .create=new_listener_acl_builder,
         .parse_arg=kw_parse_accept_listener_acl_policy,
         .block_grammar=listener_acl_stanza_grammar,
@@ -344,10 +352,12 @@ static const struct Keyword listener_stanza_grammar[] = {
     },
     {
         .keyword="bad_requests",
+        .single=1,
         .parse_arg=kw_parse_accept_listener_bad_request_action,
     },
     {
         .keyword="proxy_protocol",
+        .single=1,
         .parse_arg=kw_parse_accept_listener_accept_proxy_protocol,
     },
     {
@@ -358,6 +368,7 @@ static const struct Keyword listener_stanza_grammar[] = {
 static struct Keyword table_stanza_grammar[] = {
     {
         .keyword="backend_affinity",
+        .single=1,
         .parse_arg=kw_parse_accept_table_backend_affinity,
     },
     {
@@ -394,50 +405,62 @@ static struct Keyword global_grammar[] = {
     },
     {
         .keyword="per_ip_connection_rate",
+        .single=1,
         .parse_arg=kw_parse_accept_per_ip_connection_rate,
     },
     {
         .keyword="per_ip_max_connections",
+        .single=1,
         .parse_arg=kw_parse_accept_per_ip_max_connections,
     },
     {
         .keyword="per_ip_ipv6_prefix",
+        .single=1,
         .parse_arg=kw_parse_accept_per_ip_ipv6_prefix,
     },
     {
         .keyword="max_connections",
+        .single=1,
         .parse_arg=kw_parse_accept_max_connections,
     },
     {
         .keyword="io_collect_interval",
+        .single=1,
         .parse_arg=kw_parse_accept_io_collect_interval,
     },
     {
         .keyword="timeout_collect_interval",
+        .single=1,
         .parse_arg=kw_parse_accept_timeout_collect_interval,
     },
     {
         .keyword="connection_buffer_limit",
+        .single=1,
         .parse_arg=kw_parse_accept_connection_buffer_limit,
     },
     {
         .keyword="client_buffer_limit",
+        .single=1,
         .parse_arg=kw_parse_accept_client_buffer_limit,
     },
     {
         .keyword="server_buffer_limit",
+        .single=1,
         .parse_arg=kw_parse_accept_server_buffer_limit,
     },
     {
         .keyword="http_max_headers",
+        .single=1,
         .parse_arg=kw_parse_accept_http_max_headers,
     },
     {
         .keyword="idle_timeout",
+        .single=1,
         .parse_arg=kw_parse_accept_idle_timeout,
     },
     {
         .keyword="tcp_fastopen",
+        .single=1,
         .parse_arg=kw_parse_accept_tcp_fastopen,
     },
     {
@@ -479,6 +502,7 @@ static struct Keyword global_grammar[] = {
     },
     {
         .keyword="backend_acl",
+        .single=1,
         .create=new_listener_acl_builder,
         .parse_arg=kw_parse_accept_backend_acl_policy,
         .block_grammar=listener_acl_stanza_grammar,

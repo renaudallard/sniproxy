@@ -15,7 +15,8 @@ Statements are separated by either a new line or semi-colon.
 A \&# starts a comment that runs to the end of the line wherever it
 appears, even inside a word, unless it is within double quotes.
 The configuration is broken down into stanzas delimited by
-curly braces. Words are separated by spaces or tabs and also end at
+curly braces. A directive that takes one argument uses the last one when
+it is given several, and logs a warning. Words are separated by spaces or tabs and also end at
 \&;, \&#, { or }; enclosing part of a word in double quotes keeps these
 characters in it, and the quotes are removed. A \&\\ escapes the next
 character, inside quotes as well, and is removed. A word may be up to
