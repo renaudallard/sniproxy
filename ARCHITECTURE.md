@@ -672,8 +672,6 @@ buffer assembly, reducing the number of buffer operations required
 - **PROXY protocol**: Single-pass header composition reduces buffer operations
 - **Memory accounting**: Global tracking costs one observer call per buffer
   allocation, resize or free, and shrinks idle buffers under memory pressure
-- **Socket state caching**: Connection callbacks cache socket open state to avoid
-  repeated checks
 
 ## Testing
 

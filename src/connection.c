@@ -136,7 +136,6 @@ static int server_buffer_may_grow(int);
 static void connection_cb(struct ev_loop *, struct ev_io *, int);
 static void resolv_cb(struct Address *, void *);
 static void reactivate_watchers(struct Connection *, struct ev_loop *);
-static void reactivate_watchers_with_state(struct Connection *, struct ev_loop *, int, int);
 static int insert_proxy_v1_header(struct Connection *);
 static int ensure_proxy_header(struct Connection *);
 static int parse_incoming_proxy_header(struct Connection *);
@@ -882,15 +881,13 @@ connection_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
         is_client ? con->client.buffer : con->server.buffer;
     struct Buffer *output_buffer =
         is_client ? con->server.buffer : con->client.buffer;
-        int client_open = client_socket_open(con);
-    int server_open = server_socket_open(con);
-    
+
     /* A full server buffer only has a read pending when
      * reactivate_watcher() allowed it to double: grow it before reading.
      * If that fails, keep this size, so that the backend simply waits for
      * the client instead of the read being retried. */
     if (revents & EV_READ && !is_client && buffer_room(input_buffer) == 0 &&
-            server_buffer_may_grow(client_open) &&
+            server_buffer_may_grow(client_socket_open(con)) &&
             buffer_can_double(input_buffer) &&
             buffer_resize(input_buffer, buffer_size(input_buffer) * 2) < 0) {
         char server[ADDRESS_BUFFER_SIZE];
@@ -928,11 +925,9 @@ connection_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
             if (is_client) {
                 log_client_failed(con, errno);
                 close_client_socket(con, loop);
-                client_open = 0;
             } else {
                 warn_backend_failed(con, strerror(errno));
                 server_failed(con, loop);
-                server_open = 0;
             }
             revents = 0; /* Clear revents so we don't try to send */
         } else if (bytes_received == 0) {
@@ -944,10 +939,8 @@ connection_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
                 con->client_eof = 1;
             else if (con->state == CONNECTED)
                 con->server_eof = 1;
-            else {
+            else
                 close_server_socket(con, loop);
-                server_open = 0;
-            }
             revents = 0;
         }
     }
@@ -975,12 +968,10 @@ connection_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
             if (is_client) {
                 log_client_failed(con, errno);
                 close_client_socket(con, loop);
-                client_open = 0;
             } else {
                 warn_backend_failed(con, strerror(errno));
                 read_server_rest(con, loop);
                 server_failed(con, loop);
-                server_open = 0;
             }
         }
     }
@@ -993,10 +984,8 @@ connection_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
         if (resolve_server_address(con, loop) < 0)
             return;
     }
-    if (is_client && con->state == RESOLVED) {
+    if (is_client && con->state == RESOLVED)
         initiate_server_connect(con, loop);
-        server_open = server_socket_open(con);
-    }
 
 #ifdef USE_SO_SPLICE
     /* Attempt kernel-level splice once both buffers have been flushed,
@@ -1010,27 +999,7 @@ connection_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
     }
 #endif
 
-    connection_pass_eof(con, loop);
-    client_open = client_socket_open(con);
-    server_open = server_socket_open(con);
-
-    /* Close other socket if we have flushed corresponding buffer */
-    if (con->state == SERVER_CLOSED && buffer_len(con->server.buffer) == 0 &&
-            !client_lingers(con, loop)) {
-        close_client_socket(con, loop);
-        client_open = 0;
-    }
-    if (con->state == CLIENT_CLOSED && buffer_len(con->client.buffer) == 0) {
-        close_server_socket(con, loop);
-        server_open = 0;
-    }
-
-    if (con->state == CLOSED) {
-        finish_connection(con, loop);
-        return;
-    }
-
-    reactivate_watchers_with_state(con, loop, client_open, server_open);
+    reactivate_watchers(con, loop);
 }
 
 /*
@@ -1136,43 +1105,35 @@ server_connecting(const struct Connection *con) {
     return 0;
 }
 
+/*
+ * Pass on or close what the last events left finished, which may end the
+ * connection and free it, and watch for the events it needs next
+ */
 static void
 reactivate_watchers(struct Connection *con, struct ev_loop *loop) {
-    reactivate_watchers_with_state(con, loop,
-            client_socket_open(con),
-            server_socket_open(con));
-}
-
-static void
-reactivate_watchers_with_state(struct Connection *con, struct ev_loop *loop,
-        int client_open, int server_open) {
     struct ev_io *client_watcher = &con->client.watcher;
     struct ev_io *server_watcher = &con->server.watcher;
 
     connection_pass_eof(con, loop);
-    client_open = client_open && client_socket_open(con);
-    server_open = server_open && server_socket_open(con);
 
     /* Close other socket if we have flushed corresponding buffer.
      * This handles protocols with no abort message (e.g. Minecraft)
      * where abort_connection leaves the server buffer empty. Without
      * this check, calls from outside connection_cb (e.g. resolv_cb)
      * would leave the connection with no active watchers. */
-    if (con->state == SERVER_CLOSED && buffer_len(con->server.buffer) == 0
-            && client_open && !client_lingers(con, loop)) {
+    if (con->state == SERVER_CLOSED && buffer_len(con->server.buffer) == 0 &&
+            !client_lingers(con, loop))
         close_client_socket(con, loop);
-        client_open = 0;
-    }
-    if (con->state == CLIENT_CLOSED && buffer_len(con->client.buffer) == 0
-            && server_open) {
+    if (con->state == CLIENT_CLOSED && buffer_len(con->client.buffer) == 0)
         close_server_socket(con, loop);
-        server_open = 0;
-    }
 
     if (con->state == CLOSED) {
         finish_connection(con, loop);
         return;
     }
+
+    int client_open = client_socket_open(con);
+    int server_open = server_socket_open(con);
 
     /* Reactivate watchers */
     if (client_open)
