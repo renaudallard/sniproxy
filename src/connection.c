@@ -4219,6 +4219,8 @@ new_connection(struct ev_loop *loop) {
     con->idle_timer.data = con;
     con->idle_timeout = connection_idle_timeout;
     ev_timer_init(&con->header_timer, connection_header_timeout_cb, 0.0, 0.0);
+    /* After the requests that wait to be read */
+    ev_set_priority(&con->header_timer, EV_MINPRI);
     con->header_timer.data = con;
 
     con->client.buffer = new_buffer(CLIENT_BUFFER_INITIAL_SIZE, loop);

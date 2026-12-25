@@ -658,6 +658,8 @@ udp_session_create(struct Listener *listener,
     s->server_watcher.data = s;
 
     ev_init(&s->idle_timer, udp_session_idle_cb);
+    /* After the datagrams that wait to be read */
+    ev_set_priority(&s->idle_timer, EV_MINPRI);
     s->idle_timer.repeat = UDP_DEFAULT_IDLE_TIMEOUT;
     s->idle_timer.data = s;
     ev_timer_again(loop, &s->idle_timer);
