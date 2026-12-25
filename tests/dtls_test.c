@@ -295,6 +295,52 @@ static struct test_case tests[] = {
     },
 };
 
+/* A ClientHello that is sound but for one byte of its handshake header */
+static int
+test_handshake_header(void) {
+    static const struct {
+        const char *what;
+        size_t offset;
+        unsigned char value;
+        int result;
+    } cases[] = {
+        { "a ServerHello", 13, 0x02, -5 },
+        { "a later fragment", 21, 0x01, -2 },
+        { "a fragment shorter than the hello", 24, 0x22, -2 },
+    };
+    int failures = 0;
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char data[sizeof(dtls12_sni_localhost)];
+        char *hostname = NULL;
+
+        memcpy(data, dtls12_sni_localhost, sizeof(data));
+        data[cases[i].offset] = (char)cases[i].value;
+        int result = dtls_protocol->parse_packet(data, sizeof(data),
+                &hostname);
+        if (result != cases[i].result || hostname != NULL) {
+            fprintf(stderr, "FAIL: %s gave %d\n", cases[i].what, result);
+            failures++;
+        }
+        free(hostname);
+    }
+
+    /* A fragment longer than its record */
+    char data[sizeof(dtls12_sni_localhost)];
+    char *hostname = NULL;
+    memcpy(data, dtls12_sni_localhost, sizeof(data));
+    data[16]++;
+    data[24]++;
+    int result = dtls_protocol->parse_packet(data, sizeof(data), &hostname);
+    if (result != -5 || hostname != NULL) {
+        fprintf(stderr, "FAIL: a fragment past its record gave %d\n", result);
+        failures++;
+    }
+    free(hostname);
+
+    return failures;
+}
+
 /* The random of a ClientHello is read from an epoch 0 handshake record
  * that holds it, be it only the first fragment, and from nothing else */
 static int
@@ -332,6 +378,23 @@ test_client_hello_random(void) {
     if (dtls_client_hello_random((const char *)epoch1, sizeof(epoch1),
                 random) != 0) {
         fprintf(stderr, "FAIL: a later epoch has no random\n");
+        failures++;
+    }
+
+    /* A later fragment, and a first one too short to hold it all */
+    unsigned char fragment[sizeof(dtls12_sni_localhost)];
+    memcpy(fragment, dtls12_sni_localhost, sizeof(fragment));
+    fragment[21] = 40;
+    if (dtls_client_hello_random((const char *)fragment, sizeof(fragment),
+                random) != 0) {
+        fprintf(stderr, "FAIL: a later fragment has no random\n");
+        failures++;
+    }
+    fragment[21] = 0;
+    fragment[24] = 33;
+    if (dtls_client_hello_random((const char *)fragment, sizeof(fragment),
+                random) != 0) {
+        fprintf(stderr, "FAIL: a fragment of 33 bytes has no whole random\n");
         failures++;
     }
 
@@ -402,6 +465,7 @@ test_extension_cap(void) {
 
 int main(void) {
     int failures = test_client_hello_random();
+    failures += test_handshake_header();
     failures += test_extension_cap();
 
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {

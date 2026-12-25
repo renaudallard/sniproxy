@@ -264,6 +264,13 @@ static const char *bad[] = {
     "GET / HTTP/1.1\r\n"
         "Host: *\r\n"
         "\r\n",
+    /* No IPv6 address, an empty label, one that ends with '-' and one of
+     * 64 characters */
+    "GET / HTTP/1.1\r\nHost: [abc]\r\n\r\n",
+    "GET / HTTP/1.1\r\nHost: www..example.com\r\n\r\n",
+    "GET / HTTP/1.1\r\nHost: a-.example.com\r\n\r\n",
+    "GET / HTTP/1.1\r\nHost: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example.com\r\n\r\n",
     "",
     "G",
     "GET ",
@@ -419,6 +426,105 @@ build_large_http2_request(unsigned char *buf, size_t token_len,
     }
 
     return pos;
+}
+
+/* Append a frame of stream 1, or 0 for SETTINGS and PING */
+static size_t
+put_http2_frame(unsigned char *out, size_t pos, unsigned char type,
+        unsigned char flags, const void *payload, size_t len) {
+    out[pos++] = (unsigned char)(len >> 16);
+    out[pos++] = (unsigned char)(len >> 8);
+    out[pos++] = (unsigned char)len;
+    out[pos++] = type;
+    out[pos++] = flags;
+    out[pos++] = 0;
+    out[pos++] = 0;
+    out[pos++] = 0;
+    out[pos++] = type == 0x4 || type == 0x6 ? 0 : 1;
+    if (len > 0)
+        memcpy(out + pos, payload, len);
+    return pos + len;
+}
+
+static void
+check_http2(const unsigned char *data, size_t len, const char *expected) {
+    char *hostname = NULL;
+    int result = http_protocol->parse_packet((const char *)data, len,
+            &hostname);
+
+    if (expected == NULL) {
+        assert(result < -1);
+        assert(hostname == NULL);
+        return;
+    }
+    assert(result == (int)strlen(expected));
+    assert(hostname != NULL && strcmp(hostname, expected) == 0);
+    free(hostname);
+}
+
+/* Requests in the forms real clients send them, and the limits on frames */
+static void
+test_http2_frames(void) {
+    static unsigned char buf[40000];
+    static unsigned char block[16385];
+    const size_t start = sizeof(http2_preface) - 1;
+    /* RFC 7541 C.4.1, :authority www.example.com Huffman coded as curl
+     * does, then x: y, and that field again from the dynamic table */
+    static const unsigned char huffman[] =
+        "\x82\x86\x84\x41\x8c\xf1\xe3\xc2\xe5\xf2\x3a\x6b\xa0\xab\x90\xf4\xff"
+        "\x40\x01x\x01y" "\xbe";
+    /* 5 bytes of padding, and a priority */
+    static const unsigned char padded[] =
+        "\x05" "\x00\x00\x00\x00\x10"
+        "\x82\x86\x84\x41\x09localhost" "\0\0\0\0\0";
+    static const unsigned char plain[] = "\x82\x86\x84\x41\x09localhost";
+    const size_t plain_len = sizeof(plain) - 1;
+    size_t len;
+
+    memcpy(buf, http2_preface, start);
+
+    len = put_http2_frame(buf, start, 0x1, 0x5, huffman, sizeof(huffman) - 1);
+    check_http2(buf, len, "www.example.com");
+
+    len = put_http2_frame(buf, start, 0x1, 0x2d, padded, sizeof(padded) - 1);
+    check_http2(buf, len, "localhost");
+
+    /* A frame of 16384 bytes and one of 16385, filled by a field x */
+    memcpy(block, plain, plain_len);
+    for (size_t size = 16384; size <= 16385; size++) {
+        size_t value = size - plain_len - 6;
+
+        memcpy(block + plain_len, "\x00\x01x\x7f", 4);
+        block[plain_len + 4] = (unsigned char)(0x80 | ((value - 127) & 0x7f));
+        block[plain_len + 5] = (unsigned char)((value - 127) >> 7);
+        memset(block + plain_len + 6, 'a', value);
+        len = put_http2_frame(buf, start, 0x1, 0x5, block, size);
+        check_http2(buf, len, size == 16384 ? "localhost" : NULL);
+    }
+
+    /* PING frames before the request */
+    for (size_t pings = HTTP2_DEFAULT_MAX_FRAMES_PER_CONNECTION - 1;
+            pings <= HTTP2_DEFAULT_MAX_FRAMES_PER_CONNECTION; pings++) {
+        len = start;
+        for (size_t i = 0; i < pings; i++)
+            len = put_http2_frame(buf, len, 0x6, 0x0, "12345678", 8);
+        len = put_http2_frame(buf, len, 0x1, 0x5, plain, plain_len);
+        check_http2(buf, len,
+                pings < HTTP2_DEFAULT_MAX_FRAMES_PER_CONNECTION ?
+                "localhost" : NULL);
+    }
+
+    /* A header block in many CONTINUATION frames */
+    for (size_t more = HTTP2_DEFAULT_MAX_CONTINUATION_FRAMES;
+            more <= HTTP2_DEFAULT_MAX_CONTINUATION_FRAMES + 1; more++) {
+        len = put_http2_frame(buf, start, 0x1, 0x1, plain, 1);
+        for (size_t i = 1; i < more; i++)
+            len = put_http2_frame(buf, len, 0x9, 0x0, NULL, 0);
+        len = put_http2_frame(buf, len, 0x9, 0x4, plain + 1, plain_len - 1);
+        check_http2(buf, len,
+                more == HTTP2_DEFAULT_MAX_CONTINUATION_FRAMES ?
+                "localhost" : NULL);
+    }
 }
 
 int main(void) {
@@ -610,35 +716,6 @@ int main(void) {
     assert(http_protocol->request_may_complete(post, sizeof(post) - 1,
             sizeof(post) - 5) == 0);
 
-    size_t oversized_payload = HTTP2_MAX_HEADER_BLOCK_SIZE + 1;
-    size_t oversized_total = sizeof(http2_preface) - 1 + 9 + oversized_payload;
-    unsigned char *oversized = malloc(oversized_total);
-    assert(oversized != NULL);
-
-    size_t pos = 0;
-    memcpy(oversized + pos, http2_preface, sizeof(http2_preface) - 1);
-    pos += sizeof(http2_preface) - 1;
-
-    oversized[pos++] = (unsigned char)((oversized_payload >> 16) & 0xFF);
-    oversized[pos++] = (unsigned char)((oversized_payload >> 8) & 0xFF);
-    oversized[pos++] = (unsigned char)(oversized_payload & 0xFF);
-    oversized[pos++] = 0x01; /* HEADERS */
-    oversized[pos++] = 0x04; /* END_HEADERS */
-    oversized[pos++] = 0x00;
-    oversized[pos++] = 0x00;
-    oversized[pos++] = 0x00;
-    oversized[pos++] = 0x01; /* Stream ID 1 */
-    memset(oversized + pos, 0x00, oversized_payload);
-    pos += oversized_payload;
-
-    assert(pos == oversized_total);
-
-    hostname = NULL;
-    result = http_protocol->parse_packet((const char *)oversized, oversized_total, &hostname);
-    assert(result < 0);
-    assert(hostname == NULL);
-    free(oversized);
-
     for (i = 0; i < sizeof(bad) / sizeof(const char *); i++) {
         hostname = NULL;
 
@@ -648,6 +725,8 @@ int main(void) {
 
         assert(hostname == NULL);
     }
+
+    test_http2_frames();
 
     /* A PROXY header the client sent itself is not a request line: the
      * request is invalid, whatever its Host header says */

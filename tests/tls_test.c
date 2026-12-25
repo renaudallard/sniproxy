@@ -33,6 +33,7 @@
 struct test_packet {
     const char *packet;
     size_t len;
+    int result;
 };
 
 const unsigned char good_data_1[] = {
@@ -659,25 +660,28 @@ const unsigned char bad_data_7[] = {
 };
 
 static struct test_packet good[] = {
-    { (char *)good_data_1, sizeof(good_data_1) },
-    { (char *)good_data_2, sizeof(good_data_2) },
-    { (char *)good_data_3, sizeof(good_data_3) },
-    { (char *)good_data_4, sizeof(good_data_4) },
-    { (char *)good_data_5, sizeof(good_data_5) },
-    { (char *)good_data_6, sizeof(good_data_6) },
-    { (char *)good_data_7, sizeof(good_data_7) },
-    { (char *)good_data_8, sizeof(good_data_8) }
+    { (char *)good_data_1, sizeof(good_data_1), 9 },
+    { (char *)good_data_2, sizeof(good_data_2), 9 },
+    { (char *)good_data_3, sizeof(good_data_3), 9 },
+    { (char *)good_data_4, sizeof(good_data_4), 9 },
+    { (char *)good_data_5, sizeof(good_data_5), 9 },
+    { (char *)good_data_6, sizeof(good_data_6), 9 },
+    { (char *)good_data_7, sizeof(good_data_7), 9 },
+    { (char *)good_data_8, sizeof(good_data_8), 9 }
 };
 
 static struct test_packet bad[] = {
-    { (char *)ssl30_request, sizeof(ssl30_request) },
-    { (char *)ssl20_client_hello, sizeof(ssl20_client_hello) },
-    { (char *)bad_data_1, sizeof(bad_data_1) },
-    { (char *)bad_data_2, sizeof(bad_data_2) },
-    { (char *)bad_data_3, sizeof(bad_data_3) },
-    { (char *)bad_data_5, sizeof(bad_data_5) },
-    { (char *)bad_data_6, sizeof(bad_data_6) },
-    { (char *)bad_data_7, sizeof(bad_data_7) }
+    { (char *)ssl30_request, sizeof(ssl30_request),
+        TLS_ERR_UNSUPPORTED_CLIENT_HELLO },
+    { (char *)ssl20_client_hello, sizeof(ssl20_client_hello),
+        TLS_ERR_UNSUPPORTED_CLIENT_HELLO },
+    { (char *)bad_data_1, sizeof(bad_data_1),
+        TLS_ERR_UNSUPPORTED_CLIENT_HELLO },
+    { (char *)bad_data_2, sizeof(bad_data_2), -1 },
+    { (char *)bad_data_3, sizeof(bad_data_3), -1 },
+    { (char *)bad_data_5, sizeof(bad_data_5), TLS_ERR_CLIENT_RENEGOTIATION },
+    { (char *)bad_data_6, sizeof(bad_data_6), TLS_ERR_CLIENT_RENEGOTIATION },
+    { (char *)bad_data_7, sizeof(bad_data_7), -5 }
 };
 
 /* legacy_version 3.3 with supported_versions [0x0a0a GREASE, TLS 1.2] and
@@ -986,6 +990,62 @@ test_no_extensions(void) {
     tls_set_min_client_hello_version(3, 3);
 }
 
+/* Handshake records that cannot carry a ClientHello in full */
+static void
+test_records(void) {
+    static const struct {
+        unsigned char data[16];
+        size_t len;
+        int result;
+    } records[] = {
+        /* A ServerHello */
+        { "\x16\x03\x03\x00\x04\x02\x00\x00\x00", 9, -5 },
+        /* A ClientHello of 65535 bytes, header included, may still come,
+         * one of 65537 is refused */
+        { "\x16\x03\x03\x00\x04\x01\x00\xff\xfb", 9, -1 },
+        { "\x16\x03\x03\x00\x04\x01\x00\xff\xfd", 9,
+            TLS_ERR_UNSUPPORTED_CLIENT_HELLO },
+        /* The rest of the hello in an empty record, in one of another type */
+        { "\x16\x03\x03\x00\x01\x01\x16\x03\x03\x00\x00", 11,
+            TLS_ERR_UNSUPPORTED_CLIENT_HELLO },
+        { "\x16\x03\x03\x00\x01\x01\x15\x03\x03\x00\x01", 11,
+            TLS_ERR_UNSUPPORTED_CLIENT_HELLO },
+    };
+
+    for (size_t i = 0; i < sizeof(records) / sizeof(records[0]); i++) {
+        char *hostname = NULL;
+
+        assert(tls_protocol->parse_packet((const char *)records[i].data,
+                    records[i].len, &hostname) == records[i].result);
+        assert(hostname == NULL);
+    }
+
+    /* A sound hello in a record of version 2.1 */
+    char old_record[sizeof(good_data_1)];
+    char *name = NULL;
+    memcpy(old_record, good_data_1, sizeof(old_record));
+    old_record[1] = 0x02;
+    assert(tls_protocol->parse_packet(old_record, sizeof(old_record),
+                &name) == TLS_ERR_UNSUPPORTED_CLIENT_HELLO);
+    assert(name == NULL);
+
+    /* A hello of 256 bytes, one in each record: no more than 128 records
+     * are read */
+    unsigned char pieces[128 * 6];
+    for (size_t i = 0; i < 128; i++)
+        memcpy(pieces + i * 6, "\x16\x03\x03\x00\x01\x00", 6);
+    pieces[5] = 0x01;
+    pieces[2 * 6 + 5] = 0x01;
+    for (size_t count = 127; count <= 128; count++) {
+        char *hostname = NULL;
+
+        assert(tls_protocol->parse_packet((const char *)pieces,
+                    count * 6, &hostname) ==
+                (count == 127 ? -1 : TLS_ERR_UNSUPPORTED_CLIENT_HELLO));
+        assert(hostname == NULL);
+    }
+}
+
 int main(void) {
     unsigned int i;
     int result;
@@ -993,17 +1053,15 @@ int main(void) {
     static unsigned char padded[8192];
     static unsigned char split[8192];
     size_t padded_len, split_len;
-    struct test_packet legacy_tls10 = { (char *)tls10_client_hello, sizeof(tls10_client_hello) };
+    struct test_packet legacy_tls10 = { (char *)tls10_client_hello,
+        sizeof(tls10_client_hello), TLS_ERR_UNSUPPORTED_CLIENT_HELLO };
 
     for (i = 0; i < sizeof(good) / sizeof(struct test_packet); i++) {
         hostname = NULL;
 
         result = tls_protocol->parse_packet(good[i].packet, good[i].len, &hostname);
 
-        if (i == 0)
-            assert(result == 9);
-        else
-            assert(result >= 0);
+        assert(result == good[i].result);
 
         assert(NULL != hostname);
 
@@ -1110,7 +1168,7 @@ int main(void) {
 
     hostname = NULL;
     result = tls_protocol->parse_packet(legacy_tls10.packet, legacy_tls10.len, &hostname);
-    assert(result < 0);
+    assert(result == legacy_tls10.result);
     assert(hostname == NULL);
 
     tls_set_min_client_hello_version(3, 1);
@@ -1229,20 +1287,13 @@ int main(void) {
 
         result = tls_protocol->parse_packet(bad[i].packet, bad[i].len, &hostname);
 
-        /* None of these may give a hostname, not even a wrong one */
-        assert(result < 0);
+        /* The number decides whether the fallback gets the hello */
+        assert(result == bad[i].result);
         assert(hostname == NULL);
-        /* The renegotiation after a server_name without host_name is seen,
-         * and a second server_name extension refused */
-        if (bad[i].packet == (char *)bad_data_6)
-            assert(result == TLS_ERR_CLIENT_RENEGOTIATION);
-        if (bad[i].packet == (char *)bad_data_7)
-            assert(result == -5);
-
-        free(hostname);
     }
 
     test_no_extensions();
+    test_records();
 
     return 0;
 }

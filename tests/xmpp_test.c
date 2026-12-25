@@ -131,6 +131,11 @@ static const struct xmpp_test_case good[] = {
         "<STREAM:stream to=\"example.com\">",
         "example.com"
     },
+    /* of up to 64 characters */
+    {
+        "<aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:stream to=\"example.com\">",
+        "example.com"
+    },
 };
 
 /* Cases that should return -1 (incomplete) */
@@ -283,15 +288,22 @@ int main(void) {
 
     /* Test oversized input */
     printf("Testing oversized input...\n");
-    char *oversized = malloc(5000);
-    assert(oversized != NULL);
-    memset(oversized, 'x', 4999);
-    oversized[4999] = '\0';
-    hostname = NULL;
-    result = xmpp_protocol->parse_packet(oversized, 4999, &hostname);
-    assert(result < 0);
-    assert(hostname == NULL);
-    free(oversized);
+    /* A stream header of 4096 bytes, and one of 4097 */
+    for (size_t size = 4096; size <= 4097; size++) {
+        static const char end[] = "' to='example.com'>";
+        char *stream = malloc(size);
+
+        assert(stream != NULL);
+        memset(stream, 'x', size);
+        memcpy(stream, "<stream:stream id='", 19);
+        memcpy(stream + size - (sizeof(end) - 1), end, sizeof(end) - 1);
+        hostname = NULL;
+        result = xmpp_protocol->parse_packet(stream, size, &hostname);
+        assert(size == 4096 ? result == 11 : result < -1);
+        assert(size == 4096 ? hostname != NULL : hostname == NULL);
+        free(hostname);
+        free(stream);
+    }
 
     /* Test exact boundary: "<stream:stream" is 14 chars, need 15 to check delimiter */
     printf("Testing boundary conditions...\n");
