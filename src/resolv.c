@@ -321,6 +321,10 @@ static int resolver_saved_dnssec_mode = DEFAULT_DNSSEC_VALIDATION_MODE;
 static unsigned int resolver_saved_cache_ttl;
 static int resolver_saved_mode = RESOLV_MODE_IPV4_ONLY;
 
+/* Frames of the resolver that did nothing, and the second they came in */
+static ev_tstamp useless_second;
+static unsigned int useless_frames;
+
 static int resolver_restart_in_progress = 0;
 static pthread_mutex_t resolver_restart_lock = PTHREAD_MUTEX_INITIALIZER;
 /* Delay before retrying a restart that was throttled or that failed. The
@@ -607,6 +611,7 @@ resolv_init(struct ev_loop *loop, char **nameservers, char **search, int mode,
 #endif
 
     resolver_loop_ref = loop;
+    useless_frames = 0;
     /* Fresh per-instance key salt before the parent derives keys and forks, so
      * the parent and child match and a restarted resolver never reuses the
      * previous instance's (key, nonce) stream. */
@@ -1234,16 +1239,14 @@ resolver_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
  * were too many of them in the last second */
 static int
 resolver_frame_useless(struct ev_loop *loop) {
-    static ev_tstamp second;
-    static unsigned int frames;
     ev_tstamp now = ev_now(loop);
 
-    if (now < second || now - second >= 1.0) {
-        second = now;
-        frames = 0;
+    if (now < useless_second || now - useless_second >= 1.0) {
+        useless_second = now;
+        useless_frames = 0;
     }
 
-    return ++frames > RESOLVER_USELESS_FRAMES_PER_SECOND;
+    return ++useless_frames > RESOLVER_USELESS_FRAMES_PER_SECOND;
 }
 
 static int
