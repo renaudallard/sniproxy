@@ -1084,6 +1084,19 @@ error:
     return rc;
 }
 
+static void
+warn_refused_name(const struct Listener *listener, const char *reason,
+        const char *name, size_t name_len) {
+    static ev_tstamp last_logged;
+
+    /* The source of a datagram may be forged */
+    if (listener->protocol->sock_type == SOCK_DGRAM &&
+            !log_due(&last_logged, ev_time()))
+        return;
+
+    warn("%s %.*s in client request", reason, (int)name_len, name);
+}
+
 /*
  * Allocate a new server address trying:
  *      1. lookup name in table for hostname or socket address
@@ -1126,8 +1139,7 @@ listener_lookup_server_address(const struct Listener *listener,
         /* Wildcard table entry, create a new address from hostname */
         struct Address *new_addr = new_address(name);
         if (new_addr == NULL) {
-            warn("Invalid hostname %.*s in client request",
-                    (int)name_len, name);
+            warn_refused_name(listener, "Invalid hostname", name, name_len);
 
             return (struct LookupResult){
                 .address = listener->fallback_address,
@@ -1135,8 +1147,9 @@ listener_lookup_server_address(const struct Listener *listener,
             };
         } else if (address_is_sockaddr(new_addr) ||
                 hostname_last_label_numeric(name, name_len)) {
-            warn("Refusing to proxy to socket address literal %.*s in request",
-                    (int)name_len, name);
+            warn_refused_name(listener,
+                    "Refusing to proxy to socket address literal",
+                    name, name_len);
             free(new_addr);
 
             return (struct LookupResult){

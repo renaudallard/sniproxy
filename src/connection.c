@@ -535,8 +535,7 @@ accept_connection(struct Listener *listener, struct ev_loop *loop) {
     if (backend_socket_find(&con->client.addr, con->client.addr_len, sockfd)) {
         static ev_tstamp last_logged;
 
-        /* A last time later than now means the wall clock went back */
-        if (now < last_logged || now - last_logged >= 1.0) {
+        if (log_due(&last_logged, now)) {
             char addrbuf[INET6_ADDRSTRLEN + 8];
             char listener_buf[ADDRESS_BUFFER_SIZE];
 
@@ -547,7 +546,6 @@ accept_connection(struct Listener *listener, struct ev_loop *loop) {
                             addrbuf, sizeof(addrbuf)),
                     display_address(listener->address, listener_buf,
                             sizeof(listener_buf)));
-            last_logged = now;
         }
         /* Reset it, whether its request has arrived yet or not, so that
          * the connection it comes from sees a backend that failed, and

@@ -203,8 +203,6 @@ udp_recv_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
             break;
 }
 
-/* Read and handle one datagram from a listener socket. Returns 0 when
- * there was none to read. */
 /* Whether a datagram carries the ClientHello the session began with, or
  * none when the first datagram had none */
 static int
@@ -219,6 +217,8 @@ udp_session_same_hello(const struct UDPSession *session, const char *buf,
     return !set || memcmp(random, session->hello_random, sizeof(random)) == 0;
 }
 
+/* Read and handle one datagram from a listener socket. Returns 0 when
+ * there was none to read. */
 static int
 udp_recv_one(struct ev_loop *loop, struct Listener *listener, int fd) {
     char buf[UDP_MAX_DGRAM];
@@ -275,9 +275,7 @@ udp_recv_one(struct ev_loop *loop, struct Listener *listener, int fd) {
         case UDP_CONNECTED:
             if (udp_session_came_back(session, &msg)) {
                 static ev_tstamp last_logged;
-                /* A last time later than now means the wall clock went back */
-                if (ev_now(loop) < last_logged ||
-                        ev_now(loop) - last_logged >= 1.0) {
+                if (log_due(&last_logged, ev_now(loop))) {
                     char client[INET6_ADDRSTRLEN + 8];
                     warn("UDP: dropping a datagram that came back to the "
                             "session of %s for %.*s, as if its backend "
@@ -287,7 +285,6 @@ udp_recv_one(struct ev_loop *loop, struct Listener *listener, int fd) {
                                     client, sizeof(client)),
                             (int)session->hostname_len,
                             session->hostname ? session->hostname : "");
-                    last_logged = ev_now(loop);
                 }
                 break;
             }
@@ -318,15 +315,13 @@ udp_recv_one(struct ev_loop *loop, struct Listener *listener, int fd) {
 
     if (udp_backend_find(&client_addr, addr_len)) {
         static ev_tstamp last_logged;
-        /* A last time later than now means the wall clock went back */
-        if (ev_now(loop) < last_logged || ev_now(loop) - last_logged >= 1.0) {
+        if (log_due(&last_logged, ev_now(loop))) {
             char client[INET6_ADDRSTRLEN + 8];
             warn("UDP: refusing a session from %s, the address of a "
                     "backend socket of sniproxy: a '*' entry leads back to a dtls "
                     "listener, or a NAT on this host gave a client that address",
                     display_sockaddr(&client_addr, addr_len,
                             client, sizeof(client)));
-            last_logged = ev_now(loop);
         }
         return 1;
     }
@@ -776,10 +771,12 @@ udp_parse_and_resolve(struct UDPSession *session, const char *data,
         /* As on TCP: a renegotiation hello cannot start a session, so
          * the fallback would only get a handshake it cannot finish. */
         char client[INET6_ADDRSTRLEN + 8];
-        notice("UDP: client %s attempted DTLS renegotiation, dropping",
-                display_sockaddr(&session->client_addr,
-                        session->client_addr_len,
-                        client, sizeof(client)));
+        static ev_tstamp last_logged;
+        if (log_due(&last_logged, ev_now(loop)))
+            notice("UDP: client %s attempted DTLS renegotiation, dropping",
+                    display_sockaddr(&session->client_addr,
+                            session->client_addr_len,
+                            client, sizeof(client)));
         udp_session_destroy(session, loop);
         return;
     }
@@ -818,11 +815,13 @@ udp_parse_and_resolve(struct UDPSession *session, const char *data,
 
     if (lookup.address == NULL) {
         char client[INET6_ADDRSTRLEN + 8];
-        notice("UDP: no backend for %s from %s",
-                session->hostname ? session->hostname : "(no SNI)",
-                display_sockaddr(&session->client_addr,
-                        session->client_addr_len,
-                        client, sizeof(client)));
+        static ev_tstamp last_logged;
+        if (log_due(&last_logged, ev_now(loop)))
+            notice("UDP: no backend for %s from %s",
+                    session->hostname ? session->hostname : "(no SNI)",
+                    display_sockaddr(&session->client_addr,
+                            session->client_addr_len,
+                            client, sizeof(client)));
         udp_session_destroy(session, loop);
         return;
     }
@@ -906,9 +905,11 @@ udp_parse_and_resolve(struct UDPSession *session, const char *data,
                 connections_dns_query_acquire_addr(&session->client_addr, 1,
                         &cb_data->dns_client_usage);
         if (dns_status != DNS_ACQUIRE_OK) {
-            notice("UDP: DNS query for %s rejected: %s limit reached", hn,
-                    dns_status == DNS_ACQUIRE_GLOBAL_LIMIT ? "global"
-                            : "per-client");
+            static ev_tstamp last_logged;
+            if (log_due(&last_logged, ev_now(loop)))
+                notice("UDP: DNS query for %s rejected: %s limit reached", hn,
+                        dns_status == DNS_ACQUIRE_GLOBAL_LIMIT ? "global"
+                                : "per-client");
             free(cb_data->address);
             free(cb_data);
             udp_session_destroy(session, loop);
@@ -963,7 +964,9 @@ udp_resolv_cb(struct Address *result, void *data) {
 
     if (result == NULL) {
         const char *hn = address_hostname(cb_data->address);
-        notice("UDP: unable to resolve %s", hn ? hn : "(unknown)");
+        static ev_tstamp last_logged;
+        if (log_due(&last_logged, ev_now(loop)))
+            notice("UDP: unable to resolve %s", hn ? hn : "(unknown)");
         udp_session_destroy(session, loop);
         return;
     }
@@ -1037,15 +1040,17 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
     if (sockaddr_is_multicast(&session->server_addr)) {
         char server[INET6_ADDRSTRLEN + 8];
         char client[INET6_ADDRSTRLEN + 8];
-        warn("UDP: refusing multicast backend address %s for %.*s from %s",
-                display_sockaddr(&session->server_addr,
-                    session->server_addr_len,
-                    server, sizeof(server)),
-                (int)session->hostname_len,
-                session->hostname ? session->hostname : "",
-                display_sockaddr(&session->client_addr,
-                    session->client_addr_len,
-                    client, sizeof(client)));
+        static ev_tstamp last_logged;
+        if (log_due(&last_logged, ev_now(loop)))
+            warn("UDP: refusing multicast backend address %s for %.*s from %s",
+                    display_sockaddr(&session->server_addr,
+                        session->server_addr_len,
+                        server, sizeof(server)),
+                    (int)session->hostname_len,
+                    session->hostname ? session->hostname : "",
+                    display_sockaddr(&session->client_addr,
+                        session->client_addr_len,
+                        client, sizeof(client)));
         udp_session_destroy(session, loop);
         return;
     }
@@ -1055,13 +1060,15 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
      * listeners, so such an entry is only refused here. */
     if (session->server_addr.ss_family == AF_UNIX) {
         char client[INET6_ADDRSTRLEN + 8];
-        warn("UDP: dtls sessions cannot use the unix socket backend of %.*s, "
-                "refusing %s",
-                (int)session->hostname_len,
-                session->hostname ? session->hostname : "",
-                display_sockaddr(&session->client_addr,
-                    session->client_addr_len,
-                    client, sizeof(client)));
+        static ev_tstamp last_logged;
+        if (log_due(&last_logged, ev_now(loop)))
+            warn("UDP: dtls sessions cannot use the unix socket backend of %.*s, "
+                    "refusing %s",
+                    (int)session->hostname_len,
+                    session->hostname ? session->hostname : "",
+                    display_sockaddr(&session->client_addr,
+                        session->client_addr_len,
+                        client, sizeof(client)));
         udp_session_destroy(session, loop);
         return;
     }
@@ -1069,15 +1076,17 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
     if (!backend_acl_allows(&session->server_addr)) {
         char server[INET6_ADDRSTRLEN + 8];
         char client[INET6_ADDRSTRLEN + 8];
-        warn("UDP: backend ACL denied connection to %s for %.*s from %s",
-                display_sockaddr(&session->server_addr,
-                    session->server_addr_len,
-                    server, sizeof(server)),
-                (int)session->hostname_len,
-                session->hostname ? session->hostname : "",
-                display_sockaddr(&session->client_addr,
-                    session->client_addr_len,
-                    client, sizeof(client)));
+        static ev_tstamp last_logged;
+        if (log_due(&last_logged, ev_now(loop)))
+            warn("UDP: backend ACL denied connection to %s for %.*s from %s",
+                    display_sockaddr(&session->server_addr,
+                        session->server_addr_len,
+                        server, sizeof(server)),
+                    (int)session->hostname_len,
+                    session->hostname ? session->hostname : "",
+                    display_sockaddr(&session->client_addr,
+                        session->client_addr_len,
+                        client, sizeof(client)));
         udp_session_destroy(session, loop);
         return;
     }
@@ -1086,14 +1095,12 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
      * so that sessions cannot use up the descriptors it leaves. */
     if (!connections_udp_socket_acquire()) {
         static ev_tstamp last_logged;
-        /* A last time later than now means the wall clock went back */
-        if (ev_now(loop) < last_logged || ev_now(loop) - last_logged >= 1.0) {
+        if (log_due(&last_logged, ev_now(loop))) {
             char client[INET6_ADDRSTRLEN + 8];
             notice("UDP: connection limit reached, dropping session from %s",
                     display_sockaddr(&session->client_addr,
                             session->client_addr_len,
                             client, sizeof(client)));
-            last_logged = ev_now(loop);
         }
         udp_session_destroy(session, loop);
         return;
@@ -1146,7 +1153,9 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
             return;
         }
         if (bind(fd, (struct sockaddr *)&source, source_len) < 0) {
-            err("UDP: bind transparent source: %s", strerror(errno));
+            static ev_tstamp last_logged;
+            if (log_due(&last_logged, ev_now(loop)))
+                err("UDP: bind transparent source: %s", strerror(errno));
             close(fd);
             udp_session_destroy(session, loop);
             return;
@@ -1155,7 +1164,9 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
     } else if (session->listener->source_address != NULL) {
         if (bind(fd, address_sa(session->listener->source_address),
                 address_sa_len(session->listener->source_address)) < 0) {
-            err("UDP: bind source address: %s", strerror(errno));
+            static ev_tstamp last_logged;
+            if (log_due(&last_logged, ev_now(loop)))
+                err("UDP: bind source address: %s", strerror(errno));
             close(fd);
             udp_session_destroy(session, loop);
             return;
@@ -1165,7 +1176,9 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
     /* Connect to server (for UDP this sets the default destination) */
     if (connect(fd, (struct sockaddr *)&session->server_addr,
             session->server_addr_len) < 0) {
-        err("UDP: connect(): %s", strerror(errno));
+        static ev_tstamp last_logged;
+        if (log_due(&last_logged, ev_now(loop)))
+            err("UDP: connect(): %s", strerror(errno));
         close(fd);
         udp_session_destroy(session, loop);
         return;

@@ -39,6 +39,17 @@
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #endif
 
+/* Whether to log a message a peer can cause as often as it likes: once a
+ * second for each last, which starts at zero */
+static inline int
+log_due(double *last, double now) {
+    /* A last time later than now means the wall clock went back */
+    if (now >= *last && now - *last < 1.0)
+        return 0;
+    *last = now;
+    return 1;
+}
+
 /* Zero memory in a way the compiler cannot remove as a dead store */
 static inline void
 secure_memzero(void *ptr, size_t len) {
