@@ -130,7 +130,8 @@ static TAILQ_HEAD(, UDPSession) validating_sessions =
 static uint64_t udp_hash_key;
 
 static struct UDPSession *udp_session_lookup(const struct sockaddr_storage *addr,
-        uint32_t hash, const struct Listener *listener);
+        uint32_t hash, const struct Listener *listener,
+        const struct sockaddr_storage *local_addr, socklen_t local_addr_len);
 static struct UDPSession *udp_session_create(struct Listener *listener,
         const struct sockaddr_storage *addr, socklen_t addr_len,
         uint32_t hash, struct ev_loop *loop);
@@ -242,8 +243,10 @@ udp_recv_one(struct ev_loop *loop, struct Listener *listener, int fd) {
     socklen_t addr_len = msg.msg_namelen;
 
     uint32_t hash = sockaddr_hash_addr_port(&client_addr, udp_hash_key);
+    struct sockaddr_storage local_addr;
+    socklen_t local_addr_len = udp_datagram_dst(&msg, &local_addr);
     struct UDPSession *session = udp_session_lookup(&client_addr, hash,
-            listener);
+            listener, &local_addr, local_addr_len);
 
     if (session != NULL) {
         /* Only a repeat of the held ClientHello ends validation, so that a
@@ -256,8 +259,8 @@ udp_recv_one(struct ev_loop *loop, struct Listener *listener, int fd) {
             if (dtls_client_hello_random(buf, (size_t)n,
                         session->hello_random)) {
                 session->hello_random_set = 1;
-                session->local_addr_len = udp_datagram_dst(&msg,
-                        &session->local_addr);
+                session->local_addr = local_addr;
+                session->local_addr_len = local_addr_len;
             }
             debug("UDP: dropping a datagram from %s that does not repeat "
                     "the ClientHello held for its session",
@@ -377,7 +380,8 @@ udp_recv_one(struct ev_loop *loop, struct Listener *listener, int fd) {
     session = udp_session_create(listener, &client_addr, addr_len, hash, loop);
     if (session == NULL)
         return 1;
-    session->local_addr_len = udp_datagram_dst(&msg, &session->local_addr);
+    session->local_addr = local_addr;
+    session->local_addr_len = local_addr_len;
     session->hello_random_set = listener->protocol == dtls_protocol &&
         dtls_client_hello_random(buf, (size_t)n, session->hello_random);
 
@@ -615,7 +619,8 @@ udp_send_from(int fd, const void *buf, size_t len,
 
 static struct UDPSession *
 udp_session_lookup(const struct sockaddr_storage *addr, uint32_t hash,
-        const struct Listener *listener) {
+        const struct Listener *listener,
+        const struct sockaddr_storage *local_addr, socklen_t local_addr_len) {
     uint32_t bucket = hash & (UDP_SESSION_BUCKETS - 1);
     struct UDPSession *s = session_table[bucket];
 
@@ -625,7 +630,9 @@ udp_session_lookup(const struct sockaddr_storage *addr, uint32_t hash,
          * DTLS listener must not reuse another listener's session, backend or
          * routing policy. */
         if (s->addr_hash == hash && s->listener == listener &&
-                sockaddr_addr_port_equal(&s->client_addr, addr))
+                sockaddr_addr_port_equal(&s->client_addr, addr) &&
+                (s->transparent || (s->local_addr_len == local_addr_len &&
+                memcmp(&s->local_addr, local_addr, local_addr_len) == 0)))
             return s;
         s = s->next;
     }
