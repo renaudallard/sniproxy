@@ -3488,6 +3488,15 @@ parse_client_request(struct Connection *con, struct ev_loop *loop) {
             if (con->listener->log_bad_requests)
                 log_bad_request(con, payload, payload_len, result);
             fatal_parse_error = 1;
+        } else if (result == -4) {
+            /* The name, which may have a backend of its own, or the
+             * version of a ClientHello is not known, so the fallback must
+             * not get it */
+            warn("Out of memory for the request from %s, rejecting",
+                    display_sockaddr(&con->client.addr,
+                        con->client.addr_len,
+                        client, sizeof(client)));
+            fatal_parse_error = 1;
         } else if (result == -2) {
             warn("Request from %s did not include a hostname",
                     display_sockaddr(&con->client.addr,

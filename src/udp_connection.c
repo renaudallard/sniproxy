@@ -785,6 +785,14 @@ udp_parse_and_resolve(struct UDPSession *session, const char *data,
         return;
     }
 
+    if (result == -4) {
+        /* The name may have a backend of its own, so the fallback must
+         * not get the session */
+        warn("UDP: out of memory, dropping a session");
+        udp_session_destroy(session, loop);
+        return;
+    }
+
     if (result > 0) {
         session->hostname = hostname;
         session->hostname_len = (size_t)result;
