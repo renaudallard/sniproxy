@@ -701,9 +701,10 @@ reopen_loggers(void) {
         if (sink->type == LOG_SINK_SYSLOG) {
             if (logger_process_enabled) {
                 if (send_logger_reopen(sink, -1) < 0) {
+                    int saved_errno = errno;
                     disable_logger_process();
                     err("failed to reopen syslog sink: %s",
-                            strerror(errno));
+                            strerror(saved_errno));
                 }
             } else {
                 closelog();
@@ -1845,8 +1846,10 @@ logger_process_shutdown(void) {
 static int
 send_logger_message(const struct logger_ipc_header *header,
         const void *payload, size_t payload_len, int fd_to_send) {
-    if (logger_sock < 0)
+    if (logger_sock < 0) {
+        errno = EPIPE;
         return -1;
+    }
 
     size_t total = sizeof(*header) + payload_len;
     uint8_t stack_buf[sizeof(*header) + 1024];
