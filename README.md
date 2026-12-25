@@ -128,7 +128,7 @@ fuzzing, and active maintenance.
 | TLS 1.0&ndash;1.3 | SNI extension in ClientHello | TLS 1.2+ enforced by default; `-T 1.0/1.1/1.2/1.3` overrides |
 | DTLS | SNI extension in UDP ClientHello | Session held until a second datagram repeating the same ClientHello arrives from the same source; a ClientHello fragmented over several datagrams goes to the fallback, while a renegotiation hello or a DTLS record other than an epoch 0 handshake drops the session; unix socket backends and fallbacks are refused |
 | HTTP/1.x | `Host:` request header, or the host of an absolute-form or CONNECT target, which `Host:` must then name | Header count capped by `http_max_headers` (default 100) |
-| HTTP/2 | HPACK `:authority` pseudo-header of the first request | Bounded HPACK table (per-conn 64 KiB / global 4 MiB); later requests are not searched; a cleartext client that waits for the server's SETTINGS first, as most gRPC clients do, cannot be routed |
+| HTTP/2 | HPACK `:authority` pseudo-header of the first request | Bounded HPACK table (64 KiB, freed after each parse); later requests are not searched; a cleartext client that waits for the server's SETTINGS first, as most gRPC clients do, cannot be routed |
 | XMPP | `to` attribute on `<stream:stream>` | STARTTLS negotiation passes through untouched |
 | Minecraft (Java Edition) | Server address in handshake packet | FML and BungeeCord NUL-delimited trailers ignored when routing, forwarded unchanged |
 
@@ -767,9 +767,9 @@ afterthought.
   arc4random as well.
 - **Bounded parsers**: TLS rejects SSL 2.0/3.0 ClientHellos and NUL
   bytes in server names; HTTP caps headers (default 100); TLS extension
-  count is capped at 64 on every code path; HTTP/2 HPACK is bounded per
-  connection (64 KiB) and globally (4 MiB), and a request header block
-  that is larger, or whose fields decode to more, is routed on the
+  count is capped at 64 on every code path; the HTTP/2 HPACK table
+  is bounded (64 KiB) and freed after each parse, and a request header
+  block that is larger, or whose fields decode to more, is routed on the
   fields that fit in the first 64 KiB. A server name, `:authority`,
   XMPP `to` or Minecraft address ending in white space is refused rather
   than trimmed, so that sniproxy routes on the name the backend gets; an

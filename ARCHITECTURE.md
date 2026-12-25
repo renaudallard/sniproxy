@@ -334,8 +334,7 @@ Protocol handlers parse application-layer headers to extract hostnames.
    - Security limits:
      - Header block: only its first 64KB is decoded; a larger block is
        routed on the fields found there
-     - Max dynamic table size per connection: 64KB
-     - Max aggregate dynamic table size: 4MB
+     - Max dynamic table size: 64KB; the table is freed after each parse
      - Prevents memory exhaustion attacks
 
 5. **XMPP**: Extracts `to` attribute from stream opening

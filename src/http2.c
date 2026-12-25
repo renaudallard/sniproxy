@@ -172,34 +172,10 @@ static int decode_integer(const unsigned char *data, size_t data_len, unsigned i
 static int hpack_decode_string(const unsigned char *data, size_t data_len, size_t *consumed,
         char **out, size_t *out_len);
 
-static size_t hpack_global_dynamic_usage;
-
-static int hpack_global_try_reserve(size_t size);
-static void hpack_global_release(size_t size);
 static void hpack_drop_last_entry(struct hpack_decoder *decoder);
 
 static void header_block_free(struct header_block *block);
 static int header_block_append(struct header_block *block, const unsigned char *data, size_t len);
-
-static int
-hpack_global_try_reserve(size_t size) {
-    if (size > HTTP2_MAX_AGGREGATE_DYNAMIC_TABLE_SIZE)
-        return 0;
-
-    if (hpack_global_dynamic_usage > HTTP2_MAX_AGGREGATE_DYNAMIC_TABLE_SIZE - size)
-        return 0;
-
-    hpack_global_dynamic_usage += size;
-    return 1;
-}
-
-static void
-hpack_global_release(size_t size) {
-    if (size > hpack_global_dynamic_usage)
-        hpack_global_dynamic_usage = 0;
-    else
-        hpack_global_dynamic_usage -= size;
-}
 
 static void
 hpack_drop_last_entry(struct hpack_decoder *decoder) {
@@ -214,7 +190,6 @@ hpack_drop_last_entry(struct hpack_decoder *decoder) {
     else
         decoder->dynamic_size = 0;
 
-    hpack_global_release(entry->total_size);
     secure_free(entry->name, entry->name_len + 1);
     secure_free(entry->value, entry->value_len + 1);
     decoder->dynamic_count--;
@@ -769,15 +744,11 @@ hpack_add_entry(struct hpack_decoder *decoder, const char *name, size_t name_len
     if (name_len > SIZE_MAX - 1 || value_len > SIZE_MAX - 1)
         return 0;
 
-    if (!hpack_global_try_reserve(entry_size))
-        return 0;
-
     char *new_name = malloc(name_len + 1);
     char *new_value = malloc(value_len + 1);
     if (new_name == NULL || new_value == NULL) {
         free(new_name);
         free(new_value);
-        hpack_global_release(entry_size);
         return 0;
     }
 

@@ -34,16 +34,10 @@
 
 /*
  * Largest dynamic table a size update in a header block may ask for, which
- * bounds the memory an attacker can make the proxy allocate.
+ * bounds the memory an attacker can make the proxy allocate. A table only
+ * lives for one call of the parser, so there is never more than one.
  */
 #define HTTP2_MAX_DYNAMIC_TABLE_SIZE (1U << 16)
-
-/*
- * Bound total HPACK dynamic table memory consumed across all HTTP/2 connections.
- * Attackers can open numerous connections to multiply per-connection limits, so
- * enforce a global budget to prevent unbounded heap usage.
- */
-#define HTTP2_MAX_AGGREGATE_DYNAMIC_TABLE_SIZE (4U << 20)
 
 /*
  * Limit total frames parsed per connection to prevent CPU exhaustion from
