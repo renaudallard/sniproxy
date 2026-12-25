@@ -91,13 +91,12 @@ parse_xmpp_stream(const char *data, size_t data_len, char **hostname) {
     if (data_len == 0)
         return -1;
 
-    if (data_len > xmpp_max_header_len)
-        return -5;
-
-    stream_tag = find_stream_tag(data, data_len, &tag_len);
+    /* Only the header counts, not what the client sent right behind it */
+    stream_tag = find_stream_tag(data, data_len < xmpp_max_header_len ?
+            data_len : xmpp_max_header_len, &tag_len);
     if (stream_tag == NULL) {
         /* tag_len == 1 signals error (non-stream tag found) */
-        if (tag_len == 1)
+        if (tag_len == 1 || data_len > xmpp_max_header_len)
             return -5;
         /* tag_len == 0 means incomplete */
         return -1;
