@@ -1126,6 +1126,7 @@ jobs:
           STAGING="sniproxy-${VERSION}-macos-${ARCH}"
           mkdir -p "${STAGING}/bin" "${STAGING}/share/man/man5" "${STAGING}/share/man/man8"
           cp src/sniproxy "${STAGING}/bin/"
+          cp COPYING COPYING.huffman "${STAGING}/"
           cp man/sniproxy.8 "${STAGING}/share/man/man8/"
           cp man/sniproxy.conf.5 "${STAGING}/share/man/man5/"
           tar czf "${STAGING}.tar.gz" "${STAGING}"
@@ -1179,6 +1180,7 @@ jobs:
                      "${STAGING}/share/man/man5" \
                      "${STAGING}/share/man/man8"
             cp src/sniproxy "${STAGING}/sbin/"
+            cp COPYING COPYING.huffman "${STAGING}/"
             cp man/sniproxy.8 "${STAGING}/share/man/man8/"
             cp man/sniproxy.conf.5 "${STAGING}/share/man/man5/"
             cp scripts/sniproxy.rc "${STAGING}/etc/rc.d/sniproxy"

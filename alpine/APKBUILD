@@ -48,5 +48,9 @@ package() {
 		"$pkgdir"/etc/sniproxy.conf
 	install -D -m 644 scripts/sniproxy.logrotate \
 		"$pkgdir"/etc/logrotate.d/$pkgname
+	install -D -m 644 COPYING \
+		"$pkgdir"/usr/share/licenses/$pkgname/COPYING
+	install -D -m 644 COPYING.huffman \
+		"$pkgdir"/usr/share/licenses/$pkgname/COPYING.huffman
 	install -d -m 750 -o root -g daemon "$pkgdir"/var/log/$pkgname
 }

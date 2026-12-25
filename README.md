@@ -1244,7 +1244,9 @@ run automatically on every push and pull request.
 - **Architecture**: [ARCHITECTURE.md](ARCHITECTURE.md)
 - **Sanitizers**: [SANITIZERS.md](SANITIZERS.md)
 - **Issues**: GitHub Issues
-- **License**: BSD 2-Clause, see [COPYING](COPYING)
+- **License**: BSD 2-Clause, see [COPYING](COPYING); the HTTP/2
+  Huffman code is under the MIT license, see
+  [COPYING.huffman](COPYING.huffman)
 - **Donate**: [PayPal](https://www.paypal.me/RenaudAllard)
 
 ## Credits

@@ -4,3 +4,5 @@ SUBDIRS = src \
           man \
           tests \
           scripts
+
+EXTRA_DIST = COPYING.huffman
