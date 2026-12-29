@@ -37,11 +37,13 @@
 #include <pwd.h>
 #include <unistd.h>
 #include "binder.h"
+#include "failing_ipc_crypto.h"
 
 static int test_binder(int);
 static int test_binder_reuseport(int);
 static int test_binder_allowlist_bound(int);
 static int test_binder_no_descriptor(int);
+static int test_binder_no_memory_to_answer(int);
 
 /* A loopback port nothing is bound to right now, so the test does not
  * depend on fixed ports being free. */
@@ -100,6 +102,7 @@ int main(void) {
         fprintf(stderr, "binder_test needs a nobody user; skipping\n");
         return 77;
     }
+    failing_sends_init();
     start_binder(pw->pw_uid, pw->pw_gid, 0);
     for (i = 0; i < 5; i++)
         test_binder(free_port());
@@ -116,9 +119,26 @@ int main(void) {
         test_binder(free_port());
     test_binder(lost);
 
+    test_binder_no_memory_to_answer(free_port());
+
     test_binder_allowlist_bound(free_port());
 
     stop_binder();
+
+    return 0;
+}
+
+/* An answer the kernel has no memory for at first must arrive later, from the
+ * same binder: one started after the privilege drop has no root. */
+static int
+test_binder_no_memory_to_answer(int port) {
+    pid_t binder = last_helper();
+
+    fail_sends(FAIL_HELPER, 40);
+    test_binder(port);
+    assert(failed_sends() > 0);
+    fail_sends(FAIL_HELPER, 0);
+    assert(last_helper() == binder);
 
     return 0;
 }

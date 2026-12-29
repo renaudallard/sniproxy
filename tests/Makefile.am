@@ -142,9 +142,10 @@ minecraft_test_SOURCES = minecraft_test.c \
                          ../src/minecraft.c
 
 binder_test_SOURCES = binder_test.c \
+                      failing_ipc_crypto.c \
+                      failing_ipc_crypto.h \
                       ../src/binder.c \
                       ../src/logger.c \
-                      ../src/ipc_crypto.c \
                       ../src/seccomp.c \
                       ../src/capsicum.c
 

@@ -732,7 +732,7 @@ binder_main(int sockfd) {
 
         /* The answer is what went wrong, or a zero byte, which the socket
          * of a bind comes with */
-        rc = ipc_crypto_send_msg(&binder_crypto_child, sockfd, error,
+        rc = ipc_crypto_send_answer(&binder_crypto_child, sockfd, error,
                 error[0] != '\0' ? strlen(error) : 1, frame, sizeof(frame),
                 fd);
         /* The main process would wait for the answer until its timeout */

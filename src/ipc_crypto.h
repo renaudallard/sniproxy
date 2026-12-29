@@ -82,6 +82,11 @@ int ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
 int ipc_crypto_send_msg(struct ipc_crypto_state *state, int sockfd,
         const void *payload, size_t payload_len, uint8_t *frame,
         size_t frame_size, int fd_to_send);
+/* The same for a helper that owes the main process an answer: while the kernel
+ * has no memory for it, try again for a tenth of a second. */
+int ipc_crypto_send_answer(struct ipc_crypto_state *state, int sockfd,
+        const void *payload, size_t payload_len, uint8_t *frame,
+        size_t frame_size, int fd_to_send);
 /* Returns 1 for a message, 0 when the peer is gone and -1 on failure. Only
  * with errno EBADMSG, the message was refused, or EMFILE, there was no
  * descriptor left for the one it came with, was the message read to its end.
