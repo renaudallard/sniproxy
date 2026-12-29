@@ -42,7 +42,9 @@
 static int test_binder(int);
 static int test_binder_reuseport(int);
 static int test_binder_allowlist_bound(int);
+#ifndef __FreeBSD__
 static int test_binder_no_descriptor(int);
+#endif
 static int test_binder_no_memory_to_answer(int);
 
 /* A loopback port nothing is bound to right now, so the test does not
@@ -114,7 +116,9 @@ int main(void) {
     test_binder_reuseport(free_port());
 
     int lost = free_port();
+#ifndef __FreeBSD__
     test_binder_no_descriptor(lost);
+#endif
     for (i = 0; i < 8; i++)
         test_binder(free_port());
     test_binder(lost);
@@ -220,8 +224,10 @@ test_binder(int port) {
     return 0;
 }
 
+#ifndef __FreeBSD__
 /* A socket the main process has no descriptor left for is lost, but the
- * binder's next answers must still go to their own requests */
+ * binder's next answers must still go to their own requests. The kernel of
+ * FreeBSD 15 loops forever here, and the process cannot be killed. */
 static int
 test_binder_no_descriptor(int port) {
     struct sockaddr_in addr = {
@@ -251,6 +257,7 @@ test_binder_no_descriptor(int port) {
 
     return 0;
 }
+#endif
 
 /* The allowlist stops growing at some point, and what it holds can still
  * be registered again and bound */

@@ -97,7 +97,9 @@ next_descriptor(void) {
     return fd;
 }
 
-/* Only the message whose descriptor finds no room is lost */
+#ifndef __FreeBSD__
+/* Only the message whose descriptor finds no room is lost. The kernel of
+ * FreeBSD 15 loops forever here, and the process cannot be killed. */
 static void
 test_no_descriptor_left(void) {
     struct rlimit limit, none;
@@ -130,6 +132,7 @@ test_no_descriptor_left(void) {
     expect("third", 0);
     close_channel();
 }
+#endif
 
 /* A frame that does not open is read to its end, whatever its length, and
  * the descriptor it came with is closed */
@@ -211,7 +214,9 @@ int
 main(void) {
     assert(ipc_crypto_system_init() == 0);
 
+#ifndef __FreeBSD__
     test_no_descriptor_left();
+#endif
     test_refused();
     test_out_of_step();
     test_too_long();

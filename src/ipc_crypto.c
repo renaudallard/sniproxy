@@ -894,7 +894,10 @@ ipc_crypto_drain_fds(const struct msghdr *msg, int *out_fd) {
 /* Fill buf from the socket, and take the descriptor that comes with it. On
  * the BSDs a read fails when there is no descriptor left for that one: it is
  * gone then, but not the data, which the next read returns. Linux returns
- * the data at once, flagged. *lost tells of both. */
+ * the data at once, flagged. *lost tells of both. The kernel of FreeBSD 15
+ * loops forever if more data is queued, so one has to be free there: the
+ * caller of bind_socket() has just closed a socket, and the logger has only
+ * its logs open. */
 static ssize_t
 ipc_crypto_recv_all(int sockfd, void *buf, size_t len, int *fd, int *lost) {
     for (;;) {
