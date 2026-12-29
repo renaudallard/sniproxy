@@ -132,6 +132,12 @@ parse_http_header(const char* data, size_t data_len, char **hostname) {
     if (method_len == 0 || data[method_len] != ' ')
         return -5;
 
+    /* Only the end of the request line may hold a CR, see get_header() */
+    const char *line_end = memchr(data, '\n', data_len);
+    if (line_end != NULL &&
+            memchr(data, '\r', (size_t)(line_end - data) - 1) != NULL)
+        return -5;
+
     static const char host_header[] = "Host:";
     char *host = NULL;
     result = get_header(host_header, sizeof(host_header) - 1, data, data_len, &host);
@@ -285,6 +291,15 @@ get_header(const char *header, size_t header_len, const char *data, size_t data_
             return -5;
         }
         header_count++;
+
+        /* Some servers end a line at a bare CR, or skip white space ahead of
+         * the first header, and would find a Host header there that is not
+         * seen here. Neither is valid (RFC 9112 2.2). */
+        if (memchr(data, '\r', len) != NULL ||
+                (header_count == 1 && isblank((unsigned char)data[0]))) {
+            free(found_value);
+            return -5;
+        }
 
         /* No white space may come between the name and the colon (RFC 9112
          * 5.1), but some servers accept it: they would take the line as

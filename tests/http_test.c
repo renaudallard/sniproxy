@@ -265,6 +265,17 @@ static const struct http_request_case good[] = {
         "\r\n",
         "example.com"
     },
+    /* A folded header, and a body with what no header may hold */
+    {
+        "POST / HTTP/1.1\r\n"
+        "X-Pad: a\r\n"
+        " b\r\n"
+        "Host: localhost\r\n"
+        "Content-Length: 20\r\n"
+        "\r\n"
+        " a\rHost: example.com",
+        "localhost"
+    },
 };
 static const char *bad[] = {
     "GET / HTTP/1.0\r\n"
@@ -281,6 +292,27 @@ static const char *bad[] = {
     "GET http://localhost/ HTTP/1.1\r\n"
         "Host\t:localhost\r\n"
         "\r\n",
+    /* A bare CR, which some servers take as the end of a line */
+    "GET / HTTP/1.1\r\n"
+        "X-Pad: a\rHost: example.com\r\n"
+        "Host: localhost\r\n"
+        "\r\n",
+    "GET / HTTP/1.1\r\n"
+        "Host: localhost\r\n"
+        "X-Pad: a\r\r\n"
+        "\r\n",
+    "GET / HTTP/1.1\rHost: example.com\r\n"
+        "Host: localhost\r\n"
+        "\r\n",
+    /* White space ahead of the first header, which some servers skip */
+    "GET / HTTP/1.1\r\n"
+        " Host: example.com\r\n"
+        "Host: localhost\r\n"
+        "\r\n",
+    "GET / HTTP/1.1\n"
+        "\tX-Pad: a\n"
+        "Host: localhost\n"
+        "\n",
     /* A wildcard table entry would take "*" as its own wildcard */
     "GET / HTTP/1.1\r\n"
         "Host: *\r\n"

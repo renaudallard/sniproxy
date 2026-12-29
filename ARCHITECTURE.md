@@ -317,6 +317,8 @@ Protocol handlers parse application-layer headers to extract hostnames.
    - Case-insensitive header matching
    - Rejects a second Host header, and one with white space ahead of its
      colon, and strips a port from the value
+   - Rejects a bare CR within a line, and white space ahead of the first
+     header
    - Enforces a header count limit (0.9.6), `HTTP_DEFAULT_MAX_HEADERS` (100)
      unless `http_max_headers` sets another value from 1 to 4096, to prevent
      CPU exhaustion from adversarial header floods
