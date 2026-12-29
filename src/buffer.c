@@ -287,7 +287,8 @@ buffer_send(struct Buffer *buffer, int sockfd, int flags, struct ev_loop *loop) 
  * Coalesce a buffer into a single continuous region, optionally returning a
  * pointer to that region.
  *
- * Returns the size of the buffer contents
+ * Returns the size of the buffer contents, or of their first part when there
+ * is no memory to join the two
  */
 size_t
 buffer_coalesce(struct Buffer *buffer, const void **dst) {

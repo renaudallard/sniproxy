@@ -2872,6 +2872,10 @@ parse_client_request(struct Connection *con, struct ev_loop *loop) {
         result = -1;
     else
         result = con->protocol->parse_packet(payload, payload_len, &hostname);
+    /* Without memory to join the parts of a request that wraps around the end
+     * of the buffer, only the first one was parsed */
+    if (result == -1 && payload_len < buffer_len(con->client.buffer))
+        result = -4;
     if (result < 0) {
         char client[INET6_ADDRSTRLEN + 8];
         int fatal_parse_error = 0;
