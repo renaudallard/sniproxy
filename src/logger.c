@@ -2457,10 +2457,9 @@ logger_child_main(int sockfd) {
     logger_set_process_title_fallback("sniproxy-logger");
 #endif
 
-    /* The logger child is forked during init_config(), before main()
-     * sets signal(SIGPIPE, SIG_IGN).  On platforms without MSG_NOSIGNAL
-     * (e.g. macOS), writing to the IPC socket after the parent closes
-     * it would deliver SIGPIPE and kill the child. */
+    /* On platforms without MSG_NOSIGNAL (e.g. macOS), writing to the IPC
+     * socket after the parent closes it would deliver SIGPIPE and kill the
+     * child. */
     signal(SIGPIPE, SIG_IGN);
 
     /* The logger is also forked before daemonize() detaches the main

@@ -536,6 +536,10 @@ main(int argc, char **argv) {
         fatal("Unable to initialize libev main loop");
     }
 
+    /* ignore SIGPIPE, or it will kill us. init_config() starts the logger,
+     * which may already be gone when the next message goes to it. */
+    signal(SIGPIPE, SIG_IGN);
+
     config = init_config(config_file, loop, 1);
     if (config == NULL) {
         err("Unable to load %s", config_file);
@@ -679,9 +683,6 @@ main(int argc, char **argv) {
         logger_parent_notify_pledged();
     }
 #endif
-
-    /* ignore SIGPIPE, or it will kill us */
-    signal(SIGPIPE, SIG_IGN);
 
     if (background_flag) {
         if (config->pidfile != NULL &&
