@@ -79,9 +79,10 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                     remaining -= chunk_len;
                 }
 
-                uint8_t *frame = NULL;
-                size_t frame_len = 0;
-                if (ipc_crypto_seal(&state, plaintext, chunk_len, &frame, &frame_len) == 0) {
+                size_t frame_len = IPC_CRYPTO_OVERHEAD + chunk_len;
+                uint8_t *frame = malloc(frame_len);
+                if (frame != NULL && ipc_crypto_seal(&state, plaintext,
+                            chunk_len, frame, frame_len, &frame_len) == 0) {
                     free(last_frame);
                     last_frame = frame;
                     last_frame_len = frame_len;
@@ -100,18 +101,21 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                 ptr += blob_len;
                 remaining -= blob_len;
 
-                uint8_t *plaintext = NULL;
+                uint8_t *plaintext = malloc(4096);
                 size_t plaintext_len = 0;
-                ipc_crypto_open(&state, blob, blob_len, 4096, &plaintext, &plaintext_len);
+                if (plaintext != NULL)
+                    ipc_crypto_open(&state, blob, blob_len, plaintext, 4096,
+                            &plaintext_len);
                 free(plaintext);
             }
             break;
         case 5: /* decrypt last frame if any */
             if (state_ready && last_frame != NULL) {
-                uint8_t *plaintext = NULL;
+                uint8_t *plaintext = malloc(4096);
                 size_t plaintext_len = 0;
-                ipc_crypto_open(&state, last_frame, last_frame_len, 4096, &plaintext,
-                        &plaintext_len);
+                if (plaintext != NULL)
+                    ipc_crypto_open(&state, last_frame, last_frame_len,
+                            plaintext, 4096, &plaintext_len);
                 if (plaintext_len > 0 && plaintext != NULL)
                     plaintext[0] = (uint8_t)(plaintext[0] ^ op);
                 free(plaintext);

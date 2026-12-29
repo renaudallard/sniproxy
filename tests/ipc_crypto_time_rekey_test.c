@@ -30,16 +30,13 @@ static void test_time_based_rekey(void) {
     /* Send a few normal messages first to establish non-zero counters */
     for (int i = 0; i < 10; i++) {
         const uint8_t msg[] = "setup message";
-        uint8_t *setup_frame = NULL;
+        uint8_t setup_frame[1024];
         size_t setup_frame_len = 0;
-        uint8_t *setup_plaintext = NULL;
+        uint8_t setup_plaintext[1024];
         size_t setup_plaintext_len = 0;
 
-        assert(ipc_crypto_seal(&parent_state, msg, sizeof(msg), &setup_frame, &setup_frame_len) == 0);
-        assert(ipc_crypto_open(&child_state, setup_frame, setup_frame_len, 1024, &setup_plaintext, &setup_plaintext_len) == 0);
-
-        free(setup_frame);
-        free(setup_plaintext);
+        assert(ipc_crypto_seal(&parent_state, msg, sizeof(msg), setup_frame, sizeof(setup_frame), &setup_frame_len) == 0);
+        assert(ipc_crypto_open(&child_state, setup_frame, setup_frame_len, setup_plaintext, sizeof(setup_plaintext), &setup_plaintext_len) == 0);
     }
 
     /* Verify counters are now at 10 */
@@ -51,10 +48,10 @@ static void test_time_based_rekey(void) {
 
     /* Send a message - should trigger time-based rekey */
     const uint8_t test_msg[] = "test message after one week";
-    uint8_t *frame = NULL;
+    uint8_t frame[1024];
     size_t frame_len = 0;
 
-    assert(ipc_crypto_seal(&parent_state, test_msg, sizeof(test_msg), &frame, &frame_len) == 0);
+    assert(ipc_crypto_seal(&parent_state, test_msg, sizeof(test_msg), frame, sizeof(frame), &frame_len) == 0);
 
     /* Check that send rekey happened due to time */
     assert(parent_state.send_generation == 1);
@@ -69,17 +66,15 @@ static void test_time_based_rekey(void) {
            parent_state.send_key_timestamp <= now + 2);
 
     /* Child should be able to receive - generation is explicit in protocol header */
-    uint8_t *plaintext = NULL;
+    uint8_t plaintext[1024];
     size_t plaintext_len = 0;
 
-    assert(ipc_crypto_open(&child_state, frame, frame_len, 1024, &plaintext, &plaintext_len) == 0);
+    assert(ipc_crypto_open(&child_state, frame, frame_len, plaintext, sizeof(plaintext), &plaintext_len) == 0);
     assert(plaintext_len == sizeof(test_msg));
     assert(memcmp(plaintext, test_msg, sizeof(test_msg)) == 0);
     assert(child_state.recv_generation == 1); /* Recv side auto-rekeyed based on protocol generation */
     assert(child_state.recv_counter == 1); /* Counter reset during rekey, then updated to msg counter */
 
-    free(frame);
-    free(plaintext);
     ipc_crypto_state_clear(&parent_state);
     ipc_crypto_state_clear(&child_state);
 
@@ -98,22 +93,20 @@ static void test_dual_trigger(void) {
     /* Test counter trigger */
     parent_state.send_counter = ((uint64_t)1 << 63);
     const uint8_t test_msg1[] = "counter trigger";
-    uint8_t *frame1 = NULL;
+    uint8_t frame1[1024];
     size_t frame_len1 = 0;
 
-    assert(ipc_crypto_seal(&parent_state, test_msg1, sizeof(test_msg1), &frame1, &frame_len1) == 0);
+    assert(ipc_crypto_seal(&parent_state, test_msg1, sizeof(test_msg1), frame1, sizeof(frame1), &frame_len1) == 0);
     assert(parent_state.send_generation == 1);
-    free(frame1);
 
     /* Test time trigger on next generation */
     parent_state.send_key_timestamp = time(NULL) - (7 * 24 * 60 * 60);
     const uint8_t test_msg2[] = "time trigger";
-    uint8_t *frame2 = NULL;
+    uint8_t frame2[1024];
     size_t frame_len2 = 0;
 
-    assert(ipc_crypto_seal(&parent_state, test_msg2, sizeof(test_msg2), &frame2, &frame_len2) == 0);
+    assert(ipc_crypto_seal(&parent_state, test_msg2, sizeof(test_msg2), frame2, sizeof(frame2), &frame_len2) == 0);
     assert(parent_state.send_generation == 2);
-    free(frame2);
 
     ipc_crypto_state_clear(&parent_state);
 
@@ -135,15 +128,13 @@ static void test_no_premature_rekey(void) {
         parent_state.send_key_timestamp = time(NULL) - (day * 24 * 60 * 60);
 
         const uint8_t test_msg[] = "test message";
-        uint8_t *frame = NULL;
+        uint8_t frame[1024];
         size_t frame_len = 0;
 
-        assert(ipc_crypto_seal(&parent_state, test_msg, sizeof(test_msg), &frame, &frame_len) == 0);
+        assert(ipc_crypto_seal(&parent_state, test_msg, sizeof(test_msg), frame, sizeof(frame), &frame_len) == 0);
 
         /* Should not have rekeyed yet */
         assert(parent_state.send_generation == 0);
-
-        free(frame);
     }
 
     ipc_crypto_state_clear(&parent_state);

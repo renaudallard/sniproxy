@@ -29,10 +29,10 @@ static void test_rekey_at_threshold(void) {
 
     /* Send a message - should trigger rekey */
     const uint8_t test_msg[] = "test message";
-    uint8_t *frame = NULL;
+    uint8_t frame[1024];
     size_t frame_len = 0;
 
-    assert(ipc_crypto_seal(&parent_state, test_msg, sizeof(test_msg), &frame, &frame_len) == 0);
+    assert(ipc_crypto_seal(&parent_state, test_msg, sizeof(test_msg), frame, sizeof(frame), &frame_len) == 0);
 
     /* Check that send rekey happened */
     assert(parent_state.send_generation == 1);
@@ -44,18 +44,17 @@ static void test_rekey_at_threshold(void) {
 
     /* Child should be able to receive - generation is explicit in protocol,
      * so child will automatically rekey to match sender's generation */
-    uint8_t *plaintext = NULL;
+    uint8_t plaintext[1024];
     size_t plaintext_len = 0;
 
-    assert(ipc_crypto_open(&child_state, frame, frame_len, 1024, &plaintext, &plaintext_len) == 0);
+    assert(ipc_crypto_open(&child_state, frame, frame_len,
+                plaintext, sizeof(plaintext), &plaintext_len) == 0);
     assert(plaintext_len == sizeof(test_msg));
     assert(memcmp(plaintext, test_msg, sizeof(test_msg)) == 0);
     assert(child_state.recv_generation == 1); /* Recv side auto-rekeyed based on protocol generation */
     assert(child_state.recv_counter == 1); /* Counter was reset and updated to message counter */
     assert(child_state.send_generation == 0); /* Send side unchanged */
 
-    free(frame);
-    free(plaintext);
     ipc_crypto_state_clear(&parent_state);
     ipc_crypto_state_clear(&child_state);
 
@@ -77,10 +76,10 @@ static void test_generation_overflow_protection(void) {
 
     /* Try to seal - should fail due to generation overflow */
     const uint8_t test_msg[] = "test";
-    uint8_t *frame = NULL;
+    uint8_t frame[1024];
     size_t frame_len = 0;
 
-    int result = ipc_crypto_seal(&state, test_msg, sizeof(test_msg), &frame, &frame_len);
+    int result = ipc_crypto_seal(&state, test_msg, sizeof(test_msg), frame, sizeof(frame), &frame_len);
     assert(result < 0); /* Should fail */
 
     ipc_crypto_state_clear(&state);
@@ -102,20 +101,18 @@ static void test_normal_operation(void) {
     /* Send multiple messages - should not trigger rekey */
     for (int i = 0; i < 100; i++) {
         const uint8_t test_msg[] = "test message";
-        uint8_t *frame = NULL;
+        uint8_t frame[1024];
         size_t frame_len = 0;
 
-        assert(ipc_crypto_seal(&parent_state, test_msg, sizeof(test_msg), &frame, &frame_len) == 0);
+        assert(ipc_crypto_seal(&parent_state, test_msg, sizeof(test_msg), frame, sizeof(frame), &frame_len) == 0);
 
-        uint8_t *plaintext = NULL;
+        uint8_t plaintext[1024];
         size_t plaintext_len = 0;
 
-        assert(ipc_crypto_open(&child_state, frame, frame_len, 1024, &plaintext, &plaintext_len) == 0);
+        assert(ipc_crypto_open(&child_state, frame, frame_len,
+                    plaintext, sizeof(plaintext), &plaintext_len) == 0);
         assert(plaintext_len == sizeof(test_msg));
         assert(memcmp(plaintext, test_msg, sizeof(test_msg)) == 0);
-
-        free(frame);
-        free(plaintext);
     }
 
     /* Should not have rekeyed */
@@ -151,12 +148,12 @@ static void test_context_reuse(void) {
 
     for (size_t round = 0; round < 50; round++) {
         size_t len = 1 + (round * 37) % sizeof(msg);
-        uint8_t *frame = NULL;
+        uint8_t frame[1024];
         size_t frame_len = 0;
-        uint8_t *plaintext = NULL;
+        uint8_t plaintext[1024];
         size_t plaintext_len = 0;
 
-        assert(ipc_crypto_seal(&parent_state, msg, len, &frame, &frame_len) == 0);
+        assert(ipc_crypto_seal(&parent_state, msg, len, frame, sizeof(frame), &frame_len) == 0);
 
         if (round % 5 == 2) {
             /* A forged copy first: refused, and the genuine one opens */
@@ -164,27 +161,57 @@ static void test_context_reuse(void) {
             assert(forged != NULL);
             memcpy(forged, frame, frame_len);
             forged[frame_len - 1] ^= 0x01;
-            assert(ipc_crypto_open(&child_state, forged, frame_len, 1024,
-                        &plaintext, &plaintext_len) < 0);
+            assert(ipc_crypto_open(&child_state, forged, frame_len,
+                        plaintext, sizeof(plaintext), &plaintext_len) < 0);
             free(forged);
-            plaintext = NULL;
         }
 
-        assert(ipc_crypto_open(&child_state, frame, frame_len, 1024,
-                    &plaintext, &plaintext_len) == 0);
+        assert(ipc_crypto_open(&child_state, frame, frame_len,
+                    plaintext, sizeof(plaintext), &plaintext_len) == 0);
         assert(plaintext_len == len);
         assert(memcmp(plaintext, msg, len) == 0);
 
         /* And the other way */
-        free(frame);
-        free(plaintext);
-        assert(ipc_crypto_seal(&child_state, msg, len, &frame, &frame_len) == 0);
-        assert(ipc_crypto_open(&parent_state, frame, frame_len, 1024,
-                    &plaintext, &plaintext_len) == 0);
+        assert(ipc_crypto_seal(&child_state, msg, len, frame, sizeof(frame), &frame_len) == 0);
+        assert(ipc_crypto_open(&parent_state, frame, frame_len,
+                    plaintext, sizeof(plaintext), &plaintext_len) == 0);
         assert(plaintext_len == len && memcmp(plaintext, msg, len) == 0);
-        free(frame);
-        free(plaintext);
     }
+
+    ipc_crypto_state_clear(&parent_state);
+    ipc_crypto_state_clear(&child_state);
+
+    printf("  PASSED\n");
+}
+
+/* What does not fit is refused, and the message still opens after it */
+static void test_room(void) {
+    struct ipc_crypto_state parent_state;
+    struct ipc_crypto_state child_state;
+    const uint8_t msg[] = "room";
+    uint8_t frame[IPC_CRYPTO_OVERHEAD + sizeof(msg)];
+    uint8_t plaintext[sizeof(msg)];
+    size_t frame_len = 0, plaintext_len = 0;
+
+    printf("Test: Room for frame and plaintext...\n");
+
+    assert(ipc_crypto_system_init() == 0);
+    assert(ipc_crypto_channel_init(&parent_state, 0x54455354, IPC_CRYPTO_ROLE_PARENT) == 0);
+    assert(ipc_crypto_channel_init(&child_state, 0x54455354, IPC_CRYPTO_ROLE_CHILD) == 0);
+
+    assert(ipc_crypto_seal(&parent_state, msg, sizeof(msg), frame, 0, &frame_len) < 0);
+    assert(ipc_crypto_seal(&parent_state, msg, sizeof(msg), frame,
+                sizeof(frame) - 1, &frame_len) < 0);
+    assert(ipc_crypto_seal(&parent_state, msg, sizeof(msg), frame,
+                sizeof(frame), &frame_len) == 0);
+    assert(frame_len == sizeof(frame));
+
+    assert(ipc_crypto_open(&child_state, frame, frame_len, plaintext,
+                sizeof(plaintext) - 1, &plaintext_len) < 0);
+    assert(ipc_crypto_open(&child_state, frame, frame_len, plaintext,
+                sizeof(plaintext), &plaintext_len) == 0);
+    assert(plaintext_len == sizeof(msg));
+    assert(memcmp(plaintext, msg, sizeof(msg)) == 0);
 
     ipc_crypto_state_clear(&parent_state);
     ipc_crypto_state_clear(&child_state);
@@ -201,24 +228,19 @@ static void test_generation_gap(void) {
         struct ipc_crypto_state parent_state;
         struct ipc_crypto_state child_state;
         const uint8_t msg[] = "gap";
-        uint8_t *frame = NULL, *plaintext = NULL;
+        uint8_t frame[1024], plaintext[1024];
         size_t frame_len = 0, plaintext_len = 0;
 
         assert(ipc_crypto_channel_init(&parent_state, 0x54455354, IPC_CRYPTO_ROLE_PARENT) == 0);
         assert(ipc_crypto_channel_init(&child_state, 0x54455354, IPC_CRYPTO_ROLE_CHILD) == 0);
         for (unsigned int i = 0; i < gap; i++) {
-            free(frame);
-            frame = NULL;
             parent_state.send_counter = ((uint64_t)1 << 63);
-            assert(ipc_crypto_seal(&parent_state, msg, sizeof(msg), &frame, &frame_len) == 0);
+            assert(ipc_crypto_seal(&parent_state, msg, sizeof(msg), frame, sizeof(frame), &frame_len) == 0);
         }
         assert(parent_state.send_generation == gap);
-        int result = ipc_crypto_open(&child_state, frame, frame_len, 1024,
-                &plaintext, &plaintext_len);
+        int result = ipc_crypto_open(&child_state, frame, frame_len,
+                plaintext, sizeof(plaintext), &plaintext_len);
         assert(gap <= 2 ? result == 0 : result < 0);
-        free(frame);
-        if (result == 0)
-            free(plaintext);
         ipc_crypto_state_clear(&parent_state);
         ipc_crypto_state_clear(&child_state);
     }
@@ -229,6 +251,7 @@ int main(void) {
     printf("IPC Crypto Rekey Tests\n");
     printf("======================\n\n");
 
+    test_room();
     test_generation_gap();
     test_normal_operation();
     test_rekey_at_threshold();

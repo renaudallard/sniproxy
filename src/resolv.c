@@ -955,10 +955,10 @@ resolver_send_message(uint32_t type, uint32_t id, const void *payload, size_t pa
     if (payload_len > 0 && payload != NULL)
         memcpy(plain + sizeof(header), payload, payload_len);
 
-    uint8_t *frame = NULL;
-    size_t frame_len = 0;
+    uint8_t frame[RESOLVER_IPC_MAX_FRAME];
+    size_t frame_len;
     if (ipc_crypto_seal(&resolver_ipc_crypto, plain, sizeof(header) + payload_len,
-            &frame, &frame_len) < 0) {
+            frame, sizeof(frame), &frame_len) < 0) {
         err("resolver crypto seal failed");
         return -1;
     }
@@ -969,13 +969,10 @@ resolver_send_message(uint32_t type, uint32_t id, const void *payload, size_t pa
         written = send(resolver_sock, frame, frame_len, resolver_send_flags);
     } while (written < 0 && errno == EINTR);
 
-    if (written == (ssize_t)frame_len) {
-        free(frame);
+    if (written == (ssize_t)frame_len)
         return 0;
-    }
 
     int send_errno = errno;
-    free(frame);
 
     if (written >= 0) {
         /* Partial write should never happen with SOCK_SEQPACKET/DGRAM. */
@@ -1048,14 +1045,11 @@ resolver_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
         }
 
         resolver_heard = monotonic_now();
-        uint8_t *plain = NULL;
-        size_t plain_len = 0;
+        uint8_t plain[sizeof(struct resolver_ipc_header) + RESOLVER_IPC_MAX_PAYLOAD];
+        size_t plain_len;
         int useful = ipc_crypto_open(&resolver_ipc_crypto, buffer,
-                    (size_t)len,
-                    sizeof(struct resolver_ipc_header) + RESOLVER_IPC_MAX_PAYLOAD,
-                    &plain, &plain_len) == 0 &&
+                    (size_t)len, plain, sizeof(plain), &plain_len) == 0 &&
                 resolver_process_datagram(plain, (ssize_t)plain_len);
-        free(plain);
 
         if (!useful && resolver_frame_useless(loop)) {
             err("resolver child sent more than %d frames in a second that "
@@ -1978,17 +1972,14 @@ resolver_child_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
             break;
         }
 
-        uint8_t *plain = NULL;
-        size_t plain_len = 0;
+        uint8_t plain[sizeof(struct resolver_ipc_header) + RESOLVER_IPC_MAX_PAYLOAD];
+        size_t plain_len;
         if (ipc_crypto_open(&resolver_ipc_crypto, buffer, (size_t)len,
-                    sizeof(struct resolver_ipc_header) + RESOLVER_IPC_MAX_PAYLOAD,
-                    &plain, &plain_len) < 0)
+                    plain, sizeof(plain), &plain_len) < 0)
             continue;
 
-        if (plain_len < sizeof(struct resolver_ipc_header)) {
-            free(plain);
+        if (plain_len < sizeof(struct resolver_ipc_header))
             continue;
-        }
 
         struct resolver_ipc_header header;
         memcpy(&header, plain, sizeof(header));
@@ -1997,15 +1988,11 @@ resolver_child_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
         uint32_t id = ntohl(header.id);
         uint32_t payload_len = ntohl(header.payload_len);
 
-        if (payload_len > RESOLVER_IPC_MAX_PAYLOAD) {
-            free(plain);
+        if (payload_len > RESOLVER_IPC_MAX_PAYLOAD)
             continue;
-        }
 
-        if ((ssize_t)payload_len != (ssize_t)plain_len - (ssize_t)sizeof(header)) {
-            free(plain);
+        if ((ssize_t)payload_len != (ssize_t)plain_len - (ssize_t)sizeof(header))
             continue;
-        }
 
         const uint8_t *payload = plain + sizeof(header);
 
@@ -2032,8 +2019,6 @@ resolver_child_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
             default:
                 break;
         }
-
-        free(plain);
     }
 }
 
@@ -2160,10 +2145,10 @@ resolver_child_send(uint32_t type, uint32_t id, const uint8_t *payload,
     if (payload_len > 0)
         memcpy(buffer + sizeof(header), payload, payload_len);
 
-    uint8_t *frame = NULL;
-    size_t frame_len = 0;
+    uint8_t frame[RESOLVER_IPC_MAX_FRAME];
+    size_t frame_len;
     if (ipc_crypto_seal(&resolver_ipc_crypto, buffer,
-            sizeof(header) + payload_len, &frame, &frame_len) < 0) {
+            sizeof(header) + payload_len, frame, sizeof(frame), &frame_len) < 0) {
         err("resolver child: crypto seal failed");
         return -1;
     }
@@ -2220,13 +2205,10 @@ resolver_child_send(uint32_t type, uint32_t id, const uint8_t *payload,
         polled = 1;
     }
 
-    if (written == (ssize_t)frame_len) {
-        free(frame);
+    if (written == (ssize_t)frame_len)
         return 0;
-    }
 
     int send_errno = errno;
-    free(frame);
 
     if (written >= 0)
         send_errno = EIO;

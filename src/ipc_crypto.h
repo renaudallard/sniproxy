@@ -71,10 +71,14 @@ int ipc_crypto_channel_init(struct ipc_crypto_state *state, uint32_t channel_id,
         enum ipc_crypto_role role);
 int ipc_crypto_channel_set_role(struct ipc_crypto_state *state,
         enum ipc_crypto_role role);
+/* The caller brings the memory for the result, so that no message is lost for
+ * want of it; only a rekey allocates. A frame takes IPC_CRYPTO_OVERHEAD bytes
+ * more than its plaintext. */
 int ipc_crypto_seal(struct ipc_crypto_state *state, const uint8_t *plaintext,
-        size_t plaintext_len, uint8_t **frame, size_t *frame_len);
+        size_t plaintext_len, uint8_t *frame, size_t frame_size,
+        size_t *frame_len);
 int ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
-        size_t frame_len, size_t max_payload_len, uint8_t **plaintext,
+        size_t frame_len, uint8_t *plaintext, size_t plaintext_size,
         size_t *plaintext_len);
 int ipc_crypto_send_msg(struct ipc_crypto_state *state, int sockfd,
         const void *payload, size_t payload_len, int fd_to_send);

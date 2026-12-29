@@ -591,35 +591,28 @@ seal_internal(struct ipc_crypto_state *state, const uint8_t *plaintext,
 
 int
 ipc_crypto_seal(struct ipc_crypto_state *state, const uint8_t *plaintext,
-        size_t plaintext_len, uint8_t **frame, size_t *frame_len) {
+        size_t plaintext_len, uint8_t *frame, size_t frame_size,
+        size_t *frame_len) {
     if (state == NULL || plaintext == NULL || frame == NULL || frame_len == NULL)
         return -1;
 
-    if (plaintext_len > INT_MAX)
+    if (plaintext_len > INT_MAX || frame_size < IPC_CRYPTO_OVERHEAD ||
+            plaintext_len > frame_size - IPC_CRYPTO_OVERHEAD)
         return -1;
-
-    if (plaintext_len > SIZE_MAX - IPC_CRYPTO_OVERHEAD)
-        return -1; /* would overflow total length */
 
     size_t total_len = IPC_CRYPTO_OVERHEAD + plaintext_len;
-    uint8_t *buffer = malloc(total_len);
-    if (buffer == NULL)
-        return -1;
-
-    if (seal_internal(state, plaintext, plaintext_len, buffer) < 0) {
-        secure_memzero(buffer, total_len);
-        free(buffer);
+    if (seal_internal(state, plaintext, plaintext_len, frame) < 0) {
+        secure_memzero(frame, total_len);
         return -1;
     }
 
-    *frame = buffer;
     *frame_len = total_len;
     return 0;
 }
 
 int
 ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
-        size_t frame_len, size_t max_payload_len, uint8_t **plaintext,
+        size_t frame_len, uint8_t *plaintext, size_t plaintext_size,
         size_t *plaintext_len) {
     if (state == NULL || frame == NULL || plaintext == NULL || plaintext_len == NULL)
         return -1;
@@ -641,8 +634,8 @@ ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
     uint32_t payload_len = ntohl(header.length);
     uint32_t msg_generation = ntohl(header.generation);
 
-    /* Validate payload_len against maximum and INT_MAX (OpenSSL API limit) */
-    if (payload_len > max_payload_len || payload_len > INT_MAX) {
+    /* Validate payload_len against the room and INT_MAX (OpenSSL API limit) */
+    if (payload_len > plaintext_size || payload_len > INT_MAX) {
         ipc_crypto_mask_failure(payload_len);
         return -1;
     }
@@ -707,12 +700,6 @@ ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
         return -1;
     }
 
-    uint8_t *output = malloc(payload_len > 0 ? payload_len : 1);
-    if (output == NULL) {
-        ipc_crypto_mask_failure(payload_len);
-        return -1;
-    }
-
     /* Save recv state before speculative rekey so we can roll back
      * if AEAD verification fails (e.g. corrupted or forged message) */
     uint8_t saved_recv_key[32];
@@ -734,7 +721,7 @@ ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
                     IPC_FRAME_AAD_LEN) != 1)
             break;
         if (payload_len > 0) {
-            if (EVP_DecryptUpdate(ctx, output, &len, ciphertext,
+            if (EVP_DecryptUpdate(ctx, plaintext, &len, ciphertext,
                         (int)payload_len) != 1)
                 break;
         } else {
@@ -743,7 +730,7 @@ ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
         if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_SET_TAG,
                     IPC_CRYPTO_TAG_LEN, (void *)tag) != 1)
             break;
-        if (EVP_DecryptFinal_ex(ctx, output + len, &len) != 1)
+        if (EVP_DecryptFinal_ex(ctx, plaintext + len, &len) != 1)
             break;
         ok = 1;
     } while (0);
@@ -754,8 +741,7 @@ done:
         state->recv_generation = saved_recv_generation;
         state->recv_counter = saved_recv_counter;
         memcpy(state->recv_key, saved_recv_key, sizeof(state->recv_key));
-        OPENSSL_cleanse(output, payload_len > 0 ? payload_len : 1);
-        free(output);
+        OPENSSL_cleanse(plaintext, payload_len);
         ipc_crypto_mask_failure(payload_len);
     }
     OPENSSL_cleanse(saved_recv_key, sizeof(saved_recv_key));
@@ -765,7 +751,6 @@ done:
     /* Update recv_counter to enforce monotonicity for next message */
     state->recv_counter = msg_counter;
 
-    *plaintext = output;
     *plaintext_len = payload_len;
     return 0;
 }
@@ -1036,8 +1021,11 @@ ipc_crypto_recv_msg(struct ipc_crypto_state *state, int sockfd,
         fd_received = frame_fd;
     }
 
-    if (ipc_crypto_open(state, cipher, frame_len, max_payload_len,
-                plaintext, plaintext_len) < 0) {
+    /* More than the plaintext needs, and never 0 */
+    uint8_t *plain = malloc(frame_len);
+    if (plain == NULL || ipc_crypto_open(state, cipher, frame_len,
+                plain, frame_len, plaintext_len) < 0) {
+        free(plain);
         free(cipher);
         if (fd_received >= 0)
             close(fd_received);
@@ -1051,6 +1039,7 @@ ipc_crypto_recv_msg(struct ipc_crypto_state *state, int sockfd,
         close(fd_received);
 
     free(cipher);
+    *plaintext = plain;
     return 1;
 }
 
