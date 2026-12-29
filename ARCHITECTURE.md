@@ -442,7 +442,8 @@ Abstraction for network addresses supporting both IP addresses and hostnames.
 3. **Lookup**: Find backend for hostname
    - Queries listener's routing table
    - Evaluates backend patterns in order
-   - Uses fallback address if no match
+   - Uses fallback address if no match, and refuses the client when memory
+     runs out
    - Records whether to use a PROXY header, and then puts it in front of the
      buffered client data
 

@@ -620,10 +620,11 @@ listener [::]:443 {
     # matching backend's name fails to resolve, the connection is closed
     # instead, as it is when the -T check refuses or cannot read the
     # ClientHello, for a renegotiation hello, a first TLS record other
-    # than a handshake, a ClientHello larger than the client buffer, and
-    # a hostname whose match against a pattern fails. A dtls listener
-    # drops a session whose ClientHello attempts a renegotiation, or
-    # whose datagram is a DTLS record other than an epoch 0 handshake.
+    # than a handshake, a ClientHello larger than the client buffer, a
+    # hostname whose match against a pattern fails, and when memory runs
+    # out. A dtls listener drops a session whose ClientHello attempts a
+    # renegotiation, or whose datagram is a DTLS record other than an
+    # epoch 0 handshake.
     fallback 192.0.2.50:443
     fallback proxy_protocol
     # ...or v2:

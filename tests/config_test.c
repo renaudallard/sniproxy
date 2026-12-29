@@ -24,6 +24,7 @@
  * POSSIBILITY OF SUCH DAMAGE.
  */
 
+#include <errno.h>
 #include <ev.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,7 +37,25 @@
 #include "config.h"
 #include "connection.h"
 #include "listener.h"
+#include "table.h"
 #include "util.h"
+
+/* address.c is built in here, with a malloc() that can be made to fail */
+static int malloc_fails;
+
+static void *
+test_malloc(size_t size) {
+    if (malloc_fails) {
+        errno = ENOMEM;
+        return NULL;
+    }
+
+    return malloc(size);
+}
+
+#define malloc(size) test_malloc(size)
+#include "../src/address.c"
+#undef malloc
 
 static char *generated_log_path;
 
@@ -563,6 +582,65 @@ test_resolver_cache_ttl(void) {
     return 0;
 }
 
+/* A name with an entry in the table is refused when there is no memory for
+ * the address of its server, and does not go to the fallback */
+static int
+test_lookup_out_of_memory(void) {
+    static const struct {
+        const char *name;
+        int has_entry;
+    } cases[] = {
+        { "portless.example", 1 },
+        { "www.wildcard.example", 1 },
+        { "other.example", 0 },
+    };
+    struct Config *config = load_test_config(
+            "listen 127.0.0.1 8080 {\n"
+            "    proto http\n"
+            "    fallback 192.0.2.1:80\n"
+            "}\n"
+            "table {\n"
+            "    portless.example 192.0.2.2\n"
+            "    .*\\\\.wildcard\\\\.example$ *\n"
+            "}\n");
+    if (config == NULL) {
+        fprintf(stderr, "Failed to parse config with a fallback\n");
+        return 1;
+    }
+
+    struct Listener *listener = SLIST_FIRST(&config->listeners);
+    listener->table = table_ref_get(table_lookup(&config->tables,
+                listener->table_name));
+
+    int failed = 0;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        const char *name = cases[i].name;
+
+        for (malloc_fails = 0; malloc_fails < 2; malloc_fails++) {
+            struct LookupResult result = listener_lookup_server_address(
+                    listener, name, strlen(name));
+            int is_fallback = result.address == listener->fallback_address;
+            int is_refused = result.address == NULL && result.refused;
+
+            if (is_fallback != !cases[i].has_entry ||
+                    is_refused != (cases[i].has_entry && malloc_fails)) {
+                fprintf(stderr, "Lookup of %s %s memory: fallback %d, "
+                        "refused %d\n", name,
+                        malloc_fails ? "without" : "with",
+                        is_fallback, is_refused);
+                failed = 1;
+            }
+            if (result.caller_free_address)
+                free((void *)result.address);
+        }
+    }
+    malloc_fails = 0;
+
+    free_config(config, EV_DEFAULT);
+
+    return failed;
+}
+
 int main(int argc, char **argv) {
     const char *config_file = NULL;
     char *generated = NULL;
@@ -626,6 +704,9 @@ int main(int argc, char **argv) {
         return 1;
 
     if (test_config_permissions() != 0)
+        return 1;
+
+    if (test_lookup_out_of_memory() != 0)
         return 1;
 
     return 0;

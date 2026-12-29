@@ -696,7 +696,9 @@ not used when the address of a matching table entry fails to resolve;
 that connection is closed instead, as is one without a complete request
 after 5 seconds, a ClientHello refused by the
 TLS version policy or one that attempts a renegotiation, and a DTLS
-session whose ClientHello attempts one is dropped. A datagram that is a
+session whose ClientHello attempts one is dropped. Nor is it used when
+memory runs out, as the hostname may have an entry of its own.
+A datagram that is a
 DTLS record other than an epoch 0 handshake opens no session, and does
 not count against the per-IP session rate, and one that is parsed for a
 session drops it: the record belongs to an association whose session

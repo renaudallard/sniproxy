@@ -162,7 +162,6 @@ config_test_SOURCES = config_test.c \
                       ../src/config.c \
                       ../src/cfg_parser.c \
                       ../src/cfg_tokenizer.c \
-                      ../src/address.c \
                       ../src/backend.c \
                       ../src/table.c \
                       ../src/listener.c \

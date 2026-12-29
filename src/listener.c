@@ -962,7 +962,8 @@ warn_refused_name(const struct Listener *listener, const char *reason,
  * address made from the name when that entry's target is '*', or the
  * fallback when none matches or the name cannot be such an address. The
  * result is refused, with no address, when a pattern could not be
- * matched. The caller frees the address when caller_free_address is set.
+ * matched, or when memory runs out, as the name has an entry then. The
+ * caller frees the address when caller_free_address is set.
  */
 struct LookupResult
 listener_lookup_server_address(const struct Listener *listener,
@@ -971,6 +972,7 @@ listener_lookup_server_address(const struct Listener *listener,
         .address = listener->fallback_address,
         .use_proxy_header = listener->fallback_use_proxy_header,
     };
+    const struct LookupResult refused = { .refused = 1 };
 
     if (name == NULL || name_len == 0)
         return fallback;
@@ -985,8 +987,13 @@ listener_lookup_server_address(const struct Listener *listener,
         return fallback;
     } else if (address_is_wildcard(table_result.address)) {
         /* Wildcard table entry, create a new address from hostname */
+        errno = 0;
         struct Address *new_addr = new_address(name);
-        if (new_addr == NULL) {
+        if (new_addr == NULL && errno == ENOMEM) {
+            warn_refused_name(listener, "Out of memory for", name, name_len);
+
+            return refused;
+        } else if (new_addr == NULL) {
             warn_refused_name(listener, "Invalid hostname", name, name_len);
 
             return fallback;
@@ -1019,12 +1026,9 @@ listener_lookup_server_address(const struct Listener *listener,
         struct Address *new_addr = copy_address(table_result.address);
 
         if (new_addr == NULL) {
-            err("Failed to copy backend address for %.*s: %s",
-                    (int)name_len,
-                    name,
-                    strerror(errno));
+            warn_refused_name(listener, "Out of memory for", name, name_len);
 
-            return fallback;
+            return refused;
         }
 
         address_set_port(new_addr, address_port(listener->address));
