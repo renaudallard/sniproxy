@@ -88,7 +88,7 @@ struct LogSink {
 struct ChildSink {
     uint32_t id;
     int type;
-    FILE *file;
+    int fd;             /* written to directly, a stream needs memory */
     char *filepath;
     int dirfd;
     char *file_basename;
@@ -313,7 +313,7 @@ static void child_sink_free(struct ChildSink_head *, struct ChildSink *);
 #ifdef __OpenBSD__
 static void logger_child_unveil(void);
 #endif
-static FILE *logger_child_open_file(const char *filepath, int dirfd,
+static int logger_child_open_file(const char *filepath, int dirfd,
         const char *file_basename);
 static void logger_resend_sinks(void);
 static void logger_health_check_cb(struct ev_loop *, struct ev_timer *, int);
@@ -2080,8 +2080,8 @@ child_sink_lookup(struct ChildSink_head *head, uint32_t id) {
 static void
 child_sink_free(struct ChildSink_head *head, struct ChildSink *sink) {
     SLIST_REMOVE(head, sink, ChildSink, entries);
-    if (sink->type == LOG_SINK_FILE && sink->file != NULL)
-        fclose(sink->file);
+    if (sink->type == LOG_SINK_FILE && sink->fd >= 0)
+        close(sink->fd);
     else if (sink->type == LOG_SINK_SYSLOG && !logger_child_syslog_pinned)
         closelog();
     if (sink->dirfd >= 0)
@@ -2129,7 +2129,7 @@ logger_child_restrict_mode(int fd, mode_t mode) {
         (void)fchmod(fd, (mode & 07777) & ~log_file_forbidden_mode());
 }
 
-static FILE *
+static int
 logger_child_open_file(const char *filepath, int dirfd,
         const char *file_basename) {
     int fd;
@@ -2139,12 +2139,23 @@ logger_child_open_file(const char *filepath, int dirfd,
         fd = log_file_open(dirfd, file_basename, &st, NULL);
     else
         fd = log_file_open(-1, filepath, &st, NULL);
-    if (fd < 0)
-        return NULL;
+    if (fd >= 0)
+        logger_child_restrict_mode(fd, st.st_mode);
 
-    logger_child_restrict_mode(fd, st.st_mode);
+    return fd;
+}
 
-    return log_file_stream(fd);
+static void
+logger_child_write(int fd, const char *text, size_t len) {
+    while (len > 0) {
+        ssize_t n = write(fd, text, len);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            break;
+        text += n;
+        len -= (size_t)n;
+    }
 }
 
 static void
@@ -2213,24 +2224,21 @@ logger_child_handle_message(int sockfd, struct logger_ipc_header *header,
 
     switch (header->type) {
         case LOGGER_CMD_NEW_SINK:
+            /* Without the sink its lines would be dropped, and nobody would
+             * know. The main process replaces a logger that exits, and
+             * hands over its sinks again. */
             sink = calloc(1, sizeof(*sink));
-            if (sink == NULL) {
-                if (received_fd >= 0)
-                    close(received_fd);
-                break;
+            if (sink == NULL || (payload != NULL &&
+                    (sink->filepath = strdup(payload)) == NULL)) {
+                fprintf(stderr, "logger: cannot add a log: %s\n",
+                        strerror(errno));
+                logger_child_exit(EXIT_FAILURE);
             }
             sink->id = header->sink_id;
             sink->type = (int)header->arg0;
+            sink->fd = -1;
             sink->dirfd = -1;
             SLIST_INSERT_HEAD(&child_sink_head, sink, entries);
-
-            if (payload != NULL &&
-                    (sink->filepath = strdup(payload)) == NULL) {
-                if (received_fd >= 0)
-                    close(received_fd);
-                child_sink_free(&child_sink_head, sink);
-                break;
-            }
 
             if (sink->type == LOG_SINK_FILE) {
 #if defined(__FreeBSD__) && defined(HAVE_CAPSICUM)
@@ -2238,12 +2246,12 @@ logger_child_handle_message(int sockfd, struct logger_ipc_header *header,
                     logger_child_sink_init_dirfd(sink);
 #endif
                 if (received_fd >= 0)
-                    sink->file = log_file_stream(received_fd);
+                    sink->fd = received_fd;
                 else if (sink->filepath != NULL)
-                    sink->file = logger_child_open_file(sink->filepath,
+                    sink->fd = logger_child_open_file(sink->filepath,
                             sink->dirfd, sink->file_basename);
                 /* The main process has said so */
-                if (sink->file == NULL)
+                if (sink->fd < 0)
                     child_sink_free(&child_sink_head, sink);
             } else if (sink->type == LOG_SINK_SYSLOG) {
                 if (received_fd >= 0)
@@ -2268,10 +2276,10 @@ logger_child_handle_message(int sockfd, struct logger_ipc_header *header,
                         payload[plen - 2] = '\0';
                     syslog((int)header->arg1 | (int)header->arg0, "%s", payload);
                 }
-            } else if (sink->file != NULL && payload != NULL &&
+            } else if (sink->fd >= 0 && payload != NULL &&
                     header->payload_len > 0) {
-                size_t write_len = header->payload_len - 1;
-                (void)fwrite(payload, 1, write_len, sink->file);
+                logger_child_write(sink->fd, payload,
+                        header->payload_len - 1);
             }
             break;
         case LOGGER_CMD_REOPEN:
@@ -2282,23 +2290,22 @@ logger_child_handle_message(int sockfd, struct logger_ipc_header *header,
                 break;
             }
             if (sink->type == LOG_SINK_FILE) {
-                FILE *file = NULL;
+                int fd = received_fd;
                 if (received_fd >= 0) {
                     struct stat st;
                     if (fstat(received_fd, &st) == 0)
                         logger_child_restrict_mode(received_fd, st.st_mode);
-                    file = log_file_stream(received_fd);
                 } else if (sink->filepath != NULL) {
-                    file = logger_child_open_file(sink->filepath,
+                    fd = logger_child_open_file(sink->filepath,
                             sink->dirfd, sink->file_basename);
                 }
                 /* Only swap if reopen actually produced a new file -
                  * otherwise we would close the working sink and leave
-                 * NULL behind, silently disabling logging. */
-                if (file != NULL) {
-                    if (sink->file != NULL)
-                        fclose(sink->file);
-                    sink->file = file;
+                 * none behind, silently disabling logging. */
+                if (fd >= 0) {
+                    if (sink->fd >= 0)
+                        close(sink->fd);
+                    sink->fd = fd;
                 }
             } else if (sink->type == LOG_SINK_SYSLOG) {
                 if (received_fd >= 0)
