@@ -222,8 +222,10 @@ binder_send_register(const struct sockaddr *addr, size_t addr_len) {
     req->address_len = addr_len;
     memcpy(&req->address, addr, addr_len);
 
-    if (binder_pid <= 0 || binder_sock < 0)
+    if (binder_pid <= 0 || binder_sock < 0) {
+        errno = EPIPE;
         return -1;
+    }
 
     if (binder_send_request(buffer.bytes, sizeof(*req) + addr_len) < 0) {
         /* A partial frame desyncs the stream. Drop the channel so the next
@@ -235,6 +237,7 @@ binder_send_register(const struct sockaddr *addr, size_t addr_len) {
                     "dropping it");
             close(binder_sock);
             binder_sock = -1;
+            errno = EPIPE;
         }
         return -1;
     }
@@ -242,12 +245,16 @@ binder_send_register(const struct sockaddr *addr, size_t addr_len) {
     uint8_t reply[BINDER_IPC_MAX_PAYLOAD];
     size_t reply_len = 0;
     int rc = binder_recv_reply(reply, sizeof(reply), &reply_len, NULL);
-    if (rc < 0)
-        binder_drop_unanswered();
+    if (rc == 0 || (rc < 0 && binder_drop_unanswered()))
+        errno = EPIPE;
     if (rc <= 0)
         return -1;
 
-    return reply_len == 1 && reply[0] == 0 ? 0 : -1;
+    if (reply_len != 1 || reply[0] != 0) {
+        errno = EACCES;
+        return -1;
+    }
+    return 0;
 }
 
 /* The binder's answer to a request. The messages it logged meanwhile come
@@ -350,7 +357,16 @@ binder_register_allowed_address(const struct sockaddr *addr, size_t addr_len) {
     if (rc <= 0)
         return rc;
 
-    return binder_send_register(addr, addr_len);
+    if (binder_send_register(addr, addr_len) == 0)
+        return 0;
+
+    /* A binder that is gone leaves the list to the one started next. One
+     * that goes on without the address has to be told again: forget it, so
+     * that the next reload does. */
+    if (errno != EPIPE && errno != ECONNRESET)
+        parent_allowed_count--;
+
+    return -1;
 }
 
 static int
@@ -526,7 +542,13 @@ binder_restart_child(void) {
                 "bind privileged ports or unix sockets in root's "
                 "directories");
 
-    return binder_sync_allowlist_to_child();
+    /* One that knows only part of the list would never learn the rest */
+    if (binder_sync_allowlist_to_child() < 0) {
+        binder_cleanup_child(0);
+        return -1;
+    }
+
+    return 0;
 }
 
 int
