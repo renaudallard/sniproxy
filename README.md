@@ -786,8 +786,9 @@ afterthought.
   HTTP/1 `Host` header may still end in spaces and tabs, as HTTP allows.
   An HTTP/1 request with a second `Host` header is invalid. So is one
   with white space between `Host` and the colon or ahead of the first
-  header, or with a carriage return within a line, as some servers would
-  find another `Host` header there.
+  header, with a carriage return within a line, or with a `Host` header
+  continued on the next line, as some servers would find another host
+  there.
 - **Regex DoS mitigation**: PCRE2 match limits scale with the lengths
   of the hostname and of the pattern, so a crafted SNI cannot trigger
   catastrophic backtracking while large alternations still match. A

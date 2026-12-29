@@ -281,6 +281,7 @@ get_header(const char *header, size_t header_len, const char *data, size_t data_
     char *found_value = NULL;
     size_t found_len = 0;
     int found = 0;
+    int after_host = 0;
     size_t header_count = 0;
 
     /* loop through headers stopping at first blank line */
@@ -294,12 +295,16 @@ get_header(const char *header, size_t header_len, const char *data, size_t data_
 
         /* Some servers end a line at a bare CR, or skip white space ahead of
          * the first header, and would find a Host header there that is not
-         * seen here. Neither is valid (RFC 9112 2.2). */
+         * seen here. Neither is valid (RFC 9112 2.2). A line led by white
+         * space continues the header before it: many servers would add it
+         * to the host (RFC 9112 5.2). */
         if (memchr(data, '\r', len) != NULL ||
-                (header_count == 1 && isblank((unsigned char)data[0]))) {
+                ((header_count == 1 || after_host) &&
+                isspace((unsigned char)data[0]))) {
             free(found_value);
             return -5;
         }
+        after_host = 0;
 
         /* No white space may come between the name and the colon (RFC 9112
          * 5.1), but some servers accept it: they would take the line as
@@ -344,6 +349,7 @@ get_header(const char *header, size_t header_len, const char *data, size_t data_
             found_value[value_len] = '\0';
             found_len = value_len;
             found = 1;
+            after_host = 1;
         }
     }
 

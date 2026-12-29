@@ -313,6 +313,25 @@ static const char *bad[] = {
         "\tX-Pad: a\n"
         "Host: localhost\n"
         "\n",
+    /* A Host header continued on the next line, which many servers join */
+    "GET / HTTP/1.1\r\n"
+        "Host: localhost\r\n"
+        " .example.com\r\n"
+        "\r\n",
+    "GET / HTTP/1.1\n"
+        "X-Pad: a\n"
+        "Host: localhost\n"
+        "\texample.com\n"
+        "\n",
+    /* HTTP::Daemon takes any white space for that */
+    "GET / HTTP/1.1\r\n"
+        "Host: localhost\r\n"
+        "\vexample.com\r\n"
+        "\r\n",
+    "GET / HTTP/1.1\r\n"
+        "\fHost: example.com\r\n"
+        "Host: localhost\r\n"
+        "\r\n",
     /* A wildcard table entry would take "*" as its own wildcard */
     "GET / HTTP/1.1\r\n"
         "Host: *\r\n"

@@ -103,8 +103,8 @@ sub hosts_seen($$) {
     return $answer =~ /^X-Hosts: (.*?)\r?$/mi ? split(/\|/, $1) : ();
 }
 
-# Requests for good.test with evil.test where a server may find it when it
-# gives the byte a meaning it should not have
+# Requests for good.test with evil.test where a server may take it for the
+# host, or part of it, when it gives the byte a meaning it should not have
 sub odd_requests($) {
     my $byte = shift;
 
@@ -122,10 +122,11 @@ sub odd_requests($) {
         "$line\r\n${good}X-Pad: a$byte$evil\r\n",
         "$line\r\n${good}X-Pad: a\r\n$byte$evil\r\n",
         "$line\r\nHost: good.test$byte$evil\r\n",
+        "$line\r\n${good}${byte}evil.test\r\n\r\n",
     );
 }
 
-# Exits with 1 when the server found evil.test in a request sniproxy sent it
+# Exits with 1 when the server found another host in a request sniproxy sent it
 sub compare($$$) {
     my ($name, $server_port, $proxy_port) = @_;
 
@@ -143,10 +144,11 @@ sub compare($$$) {
     # A letter or a digit has no meaning of its own anywhere
     for my $byte (grep { !/[A-Za-z0-9]/ } map { chr } 0 .. 255) {
         for my $request (odd_requests($byte)) {
-            next unless grep { $_ eq 'evil.test' }
+            my @others = grep { $_ ne 'good.test' }
                     hosts_seen($proxy_port, $request);
+            next unless @others;
             (my $shown = $request) =~ s/([^ -~])/sprintf('\\x%02x', ord($1))/ge;
-            print STDERR "$name found evil.test in: $shown\n";
+            print STDERR "$name found '@others' in: $shown\n";
             $failed = 1;
         }
     }

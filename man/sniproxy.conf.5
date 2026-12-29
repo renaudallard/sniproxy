@@ -614,8 +614,8 @@ and port of a CONNECT request, on the host of that target, which servers
 use instead of the Host header: a request whose Host header names
 another host is then invalid. So is an HTTP/1 request with more than one
 Host header, with white space between Host and the colon or ahead of the
-first header, or with a carriage return within a line: some servers would
-find another Host header there.
+first header, with a carriage return within a line, or with a Host header
+continued on the next line: some servers would find another host there.
 The dtls protocol proxies DTLS (TLS over UDP) connections by extracting
 the SNI extension from the DTLS ClientHello, enabling proxying by
 hostname without decryption of DTLS protocols whose clients send SNI,
