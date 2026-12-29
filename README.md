@@ -934,8 +934,10 @@ afterthought.
   be pinged. The main process writes the log files itself in the
   meantime, unless the logger stopped answering, as when the file system
   of a log file hangs: the lines are then dropped, and counted, until that
-  logger is gone and another one runs. Lines the lost logger had been sent
-  but not written yet are lost without being counted. Every process
+  logger is gone and another one runs. A line is also dropped, and counted,
+  when the logger does not keep up or the kernel has no memory to pass it
+  on. Lines the lost logger had been sent but not written yet are lost
+  without being counted. Every process
   is also made non-dumpable, so that another process of the same user,
   a compromised helper included, cannot read or write its memory through
   `/proc`; as a consequence no core file is written.

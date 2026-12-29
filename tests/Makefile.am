@@ -21,6 +21,7 @@ UNIT_TESTS = address_test \
 
 TESTS = $(UNIT_TESTS) \
         binder_test \
+        logger_send_test \
         seccomp_test
 
 TESTS += functional_test \
@@ -110,7 +111,8 @@ check_PROGRAMS = http_test \
                  seccomp_test \
                  ipc_crypto_msg_test \
                  ipc_crypto_rekey_test \
-                 ipc_crypto_time_rekey_test
+                 ipc_crypto_time_rekey_test \
+                 logger_send_test
 
 http_test_SOURCES = http_test.c \
                     ../src/http.c \
@@ -230,6 +232,15 @@ ipc_crypto_time_rekey_test_SOURCES = ipc_crypto_time_rekey_test.c \
 
 ipc_crypto_time_rekey_test_LDADD = $(LIBCRYPTO_LIBS) $(LIBBSD_LIBS)
 
+logger_send_test_SOURCES = logger_send_test.c \
+                           failing_ipc_crypto.c \
+                           failing_ipc_crypto.h \
+                           ../src/logger.c \
+                           ../src/seccomp.c \
+                           ../src/capsicum.c
+
+logger_send_test_LDADD = $(LIBCRYPTO_LIBS) $(LIBSECCOMP_LIBS)
+
 http_test_CPPFLAGS = $(AM_CPPFLAGS)
 tls_test_CPPFLAGS = $(AM_CPPFLAGS)
 dtls_test_CPPFLAGS = $(AM_CPPFLAGS)
@@ -246,3 +257,4 @@ seccomp_test_CPPFLAGS = $(AM_CPPFLAGS)
 ipc_crypto_msg_test_CPPFLAGS = $(AM_CPPFLAGS)
 ipc_crypto_rekey_test_CPPFLAGS = $(AM_CPPFLAGS)
 ipc_crypto_time_rekey_test_CPPFLAGS = $(AM_CPPFLAGS)
+logger_send_test_CPPFLAGS = $(AM_CPPFLAGS)

@@ -225,7 +225,8 @@ static int logger_parent_pledged = 0;
  * so that a helper process compromised from the network, which runs as
  * the same user, cannot read what every other client did. */
 static int log_files_write_only = 0;
-/* Messages dropped because the logger's socket was full */
+/* Messages dropped because the logger's socket was full, or for want of
+ * kernel memory */
 static unsigned long logger_dropped = 0;
 /* Messages dropped because standard error took no more */
 static unsigned long stderr_dropped = 0;
@@ -246,6 +247,7 @@ static int logger_priv_recorded = 0;
 #define LOGGER_HEALTH_CHECK_TIMEOUT 5.0
 #define LOGGER_CONTROL_TIMEOUT_MS 1000
 #define LOGGER_CONTROL_RETRY_MS 10
+#define LOGGER_CONTROL_NOMEM_TRIES 10
 /* What the messages of one reload have waited, together */
 static int logger_control_waited_ms = 0;
 static struct ev_timer logger_health_timer;
@@ -1098,13 +1100,13 @@ vlog_msg(struct Logger *logger, int priority, const char *format, va_list args) 
             logger->sink->type != LOG_SINK_STDERR) {
         if (send_logger_log(logger, priority, buffer, payload_len) == 0) {
             report_dropped(&logger_dropped,
-                    "the logger process could not keep up");
+                    "the logger process could not take them");
             return;
         }
 
-        if (errno == EAGAIN || errno == EWOULDBLOCK) {
-            /* Socket buffer temporarily full under heavy logging.
-             * Drop this message rather than permanently killing the
+        if (ipc_crypto_send_may_retry(errno)) {
+            /* Socket buffer temporarily full under heavy logging, or no
+             * kernel memory. Drop this message rather than killing the
              * logger child process, and count it. */
             logger_dropped++;
             return;
@@ -1874,16 +1876,17 @@ send_logger_message(const struct logger_ipc_header *header,
 }
 
 /* Messages that change what the logger does cannot be dropped like log
- * lines when its socket is full, or the logger would keep writing to a
- * rotated file, or miss a sink. Give it a second to make room; a logger
- * that cannot is stuck, and errno is then ETIMEDOUT. */
+ * lines when its socket is full or the kernel has no memory, or the logger
+ * would keep writing to a rotated file, or miss a sink. Give the logger a
+ * second to make room, and the kernel a tenth of one; after that errno is
+ * ETIMEDOUT. */
 static int
 send_logger_control(const struct logger_ipc_header *header,
         const void *payload, size_t payload_len, int fd_to_send) {
     for (;;) {
         int rc = send_logger_message(header, payload, payload_len,
                 fd_to_send);
-        if (rc >= 0 || (errno != EAGAIN && errno != EWOULDBLOCK))
+        if (rc >= 0 || !ipc_crypto_send_may_retry(errno))
             return rc;
 
         if (logger_control_waited_ms >= LOGGER_CONTROL_TIMEOUT_MS) {
@@ -1892,10 +1895,16 @@ send_logger_control(const struct logger_ipc_header *header,
         }
 
         /* Linux calls the socket writable only once three quarters of it
-         * are free, so try again before that */
-        struct pollfd pfd = { .fd = logger_sock, .events = POLLOUT };
+         * are free, so try again before that. Without kernel memory it is
+         * writable all along: just wait, but not as long, as this may last
+         * and all clients wait as well. */
+        int full = errno == EAGAIN || errno == EWOULDBLOCK;
+        struct pollfd pfd = {
+            .fd = logger_sock, .events = full ? POLLOUT : 0
+        };
         (void)poll(&pfd, 1, LOGGER_CONTROL_RETRY_MS);
-        logger_control_waited_ms += LOGGER_CONTROL_RETRY_MS;
+        logger_control_waited_ms += full ? LOGGER_CONTROL_RETRY_MS :
+                LOGGER_CONTROL_TIMEOUT_MS / LOGGER_CONTROL_NOMEM_TRIES;
     }
 }
 
@@ -2431,7 +2440,7 @@ logger_child_handle_message(int sockfd, struct logger_ipc_header *header,
                     .payload_len = 0,
                 };
                 uint8_t frame[IPC_CRYPTO_OVERHEAD + sizeof(pong)];
-                (void)ipc_crypto_send_msg(&logger_crypto_child, sockfd,
+                (void)ipc_crypto_send_answer(&logger_crypto_child, sockfd,
                         &pong, sizeof(pong), frame, sizeof(frame), -1);
             }
             break;
@@ -2826,6 +2835,9 @@ logger_health_check_cb(struct ev_loop *loop, struct ev_timer *w, int revents) {
      * slow one still makes room for some messages. */
     if (logger_send_ping() < 0) {
         int blocked = errno == EAGAIN || errno == EWOULDBLOCK;
+        /* No kernel memory, which says nothing about the logger */
+        if (!blocked && ipc_crypto_send_may_retry(errno))
+            return;
         if (blocked &&
                 (!logger_ping_blocked || logger_sent != logger_sent_at_block)) {
             logger_ping_blocked = 1;

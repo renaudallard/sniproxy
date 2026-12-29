@@ -828,8 +828,8 @@ ipc_crypto_send_msg(struct ipc_crypto_state *state, int sockfd,
         return -1;
 
     /* A partial write leaves a half-frame in the stream, desyncing the
-     * channel.  Report a non-EAGAIN error so the caller tears the channel
-     * down rather than treating it as a transient, droppable failure. */
+     * channel. Report EPROTO so the caller tears the channel down
+     * rather than treating it as a transient, droppable failure. */
     if ((size_t)sent != sizeof(frame_len_net) + frame_len) {
         errno = EPROTO;
         return -1;
@@ -838,10 +838,8 @@ ipc_crypto_send_msg(struct ipc_crypto_state *state, int sockfd,
     return 0;
 }
 
-/* Whether a send that failed with this errno sent nothing, for want of room or
- * of kernel memory, so that the channel goes on and a later one may succeed */
-static int
-send_may_retry(int error) {
+int
+ipc_crypto_send_may_retry(int error) {
     return error == EAGAIN || error == EWOULDBLOCK || error == ENOBUFS ||
             error == ENOMEM;
 }
@@ -857,7 +855,7 @@ ipc_crypto_send_answer(struct ipc_crypto_state *state, int sockfd,
     for (int tries = 1; ; tries++) {
         int rc = ipc_crypto_send_msg(state, sockfd, payload, payload_len,
                 frame, frame_size, fd_to_send);
-        if (rc == 0 || !send_may_retry(errno) ||
+        if (rc == 0 || !ipc_crypto_send_may_retry(errno) ||
                 tries == IPC_CRYPTO_ANSWER_TRIES)
             return rc;
         nanosleep(&pause, NULL);

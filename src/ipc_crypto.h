@@ -87,6 +87,9 @@ int ipc_crypto_send_msg(struct ipc_crypto_state *state, int sockfd,
 int ipc_crypto_send_answer(struct ipc_crypto_state *state, int sockfd,
         const void *payload, size_t payload_len, uint8_t *frame,
         size_t frame_size, int fd_to_send);
+/* Whether a send that failed with this errno sent nothing, for want of room or
+ * of kernel memory: the channel goes on, and a later one may succeed. */
+int ipc_crypto_send_may_retry(int error);
 /* Returns 1 for a message, 0 when the peer is gone and -1 on failure. Only
  * with errno EBADMSG, the message was refused, or EMFILE, there was no
  * descriptor left for the one it came with, was the message read to its end.

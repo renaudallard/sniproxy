@@ -8,6 +8,7 @@ http_test
 ipc_crypto_msg_test
 ipc_crypto_rekey_test
 ipc_crypto_time_rekey_test
+logger_send_test
 minecraft_test
 resolv_test
 seccomp_test
@@ -17,3 +18,4 @@ xmpp_test
 *.log
 *.trs
 *.pcap
+logger_send_test.out*
