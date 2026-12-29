@@ -286,6 +286,16 @@ get_header(const char *header, size_t header_len, const char *data, size_t data_
         }
         header_count++;
 
+        /* No white space may come between the name and the colon (RFC 9112
+         * 5.1), but some servers accept it: they would take the line as
+         * another Host header */
+        if (len >= header_len &&
+                strncasecmp(header, data, header_len - 1) == 0 &&
+                isspace((unsigned char)data[header_len - 1])) {
+            free(found_value);
+            return -5;
+        }
+
         if (len >= header_len && strncasecmp(header, data, header_len) == 0) {
             size_t value_start = header_len;
 

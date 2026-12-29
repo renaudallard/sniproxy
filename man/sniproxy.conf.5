@@ -612,7 +612,9 @@ An http request is routed on its Host header, or, when its target is in
 absolute form, as in GET http://example.com/ HTTP/1.1, or is the host
 and port of a CONNECT request, on the host of that target, which servers
 use instead of the Host header: a request whose Host header names
-another host is then invalid.
+another host is then invalid. So is an HTTP/1 request with more than one
+Host header, or with white space between Host and the colon, which some
+servers accept.
 The dtls protocol proxies DTLS (TLS over UDP) connections by extracting
 the SNI extension from the DTLS ClientHello, enabling proxying by
 hostname without decryption of DTLS protocols whose clients send SNI,

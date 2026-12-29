@@ -775,6 +775,8 @@ afterthought.
   XMPP `to` or Minecraft address ending in white space is refused rather
   than trimmed, so that sniproxy routes on the name the backend gets; an
   HTTP/1 `Host` header may still end in spaces and tabs, as HTTP allows.
+  An HTTP/1 request with a second `Host` header, or with white space
+  between `Host` and the colon, which some servers accept, is invalid.
 - **Regex DoS mitigation**: PCRE2 match limits scale with the lengths
   of the hostname and of the pattern, so a crafted SNI cannot trigger
   catastrophic backtracking while large alternations still match. A

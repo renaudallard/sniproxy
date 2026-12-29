@@ -216,6 +216,15 @@ static const struct http_request_case good[] = {
         "\r\n",
         "[2001:db8::1]"
     },
+    /* Other headers may start with the same name */
+    {
+        "GET / HTTP/1.1\r\n"
+        "Hostname : example.com\r\n"
+        "X-Host : example.com\r\n"
+        "Host: localhost\r\n"
+        "\r\n",
+        "localhost"
+    },
     /* An absolute-form target names the host, which the Host header
      * must agree with when there is one */
     {
@@ -259,6 +268,18 @@ static const struct http_request_case good[] = {
 };
 static const char *bad[] = {
     "GET / HTTP/1.0\r\n"
+        "\r\n",
+    /* White space ahead of the colon, which some servers accept */
+    "GET / HTTP/1.1\r\n"
+        "Host: localhost\r\n"
+        "Host : example.com\r\n"
+        "\r\n",
+    "GET / HTTP/1.1\r\n"
+        "hOST \t : example.com\r\n"
+        "Host: localhost\r\n"
+        "\r\n",
+    "GET http://localhost/ HTTP/1.1\r\n"
+        "Host\t:localhost\r\n"
         "\r\n",
     /* A wildcard table entry would take "*" as its own wildcard */
     "GET / HTTP/1.1\r\n"
