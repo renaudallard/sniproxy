@@ -57,8 +57,6 @@ struct ipc_crypto_state {
     enum ipc_crypto_role role;
     EVP_CIPHER_CTX *seal_ctx;    /* Cached context for seal operations */
     EVP_CIPHER_CTX *open_ctx;    /* Cached context for open operations */
-    uint8_t *send_buf;           /* Cached buffer for send operations */
-    size_t send_buf_cap;         /* Capacity of send_buf */
 };
 
 int ipc_crypto_system_init(void);
@@ -80,11 +78,18 @@ int ipc_crypto_seal(struct ipc_crypto_state *state, const uint8_t *plaintext,
 int ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
         size_t frame_len, uint8_t *plaintext, size_t plaintext_size,
         size_t *plaintext_len);
+/* Messages over a stream socket. frame is room for the encrypted message. */
 int ipc_crypto_send_msg(struct ipc_crypto_state *state, int sockfd,
-        const void *payload, size_t payload_len, int fd_to_send);
+        const void *payload, size_t payload_len, uint8_t *frame,
+        size_t frame_size, int fd_to_send);
+/* Returns 1 for a message, 0 when the peer is gone and -1 on failure. Only
+ * with errno EBADMSG, the message was refused, or EMFILE, there was no
+ * descriptor left for the one it came with, was the message read to its end.
+ * After anything else the next read may start within a message, and the
+ * channel must not be used any more. */
 int ipc_crypto_recv_msg(struct ipc_crypto_state *state, int sockfd,
-        size_t max_payload_len, uint8_t **plaintext, size_t *plaintext_len,
-        int *received_fd);
+        uint8_t *frame, size_t frame_size, uint8_t *plaintext,
+        size_t plaintext_size, size_t *plaintext_len, int *received_fd);
 void ipc_crypto_state_clear(struct ipc_crypto_state *state);
 
 #endif /* IPC_CRYPTO_H */

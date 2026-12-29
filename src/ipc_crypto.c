@@ -488,8 +488,6 @@ ipc_crypto_channel_init(struct ipc_crypto_state *state, uint32_t channel_id,
         return -1;
 
     state->channel_id = channel_id;
-    state->send_buf = NULL;
-    state->send_buf_cap = 0;
     state->seal_ctx = EVP_CIPHER_CTX_new();
     state->open_ctx = EVP_CIPHER_CTX_new();
     if (state->seal_ctx == NULL || state->open_ctx == NULL ||
@@ -758,41 +756,27 @@ done:
 
 int
 ipc_crypto_send_msg(struct ipc_crypto_state *state, int sockfd,
-        const void *payload, size_t payload_len, int fd_to_send) {
+        const void *payload, size_t payload_len, uint8_t *frame,
+        size_t frame_size, int fd_to_send) {
+    size_t frame_len;
+
     /* Callers distinguish a droppable failure from one that requires
      * tearing the channel down by inspecting errno, so every failure
      * path here has to set it rather than leave a stale value behind. */
-    if (state == NULL || (payload_len > 0 && payload == NULL)) {
+    if (state == NULL || frame == NULL || payload == NULL) {
         errno = EINVAL;
         return -1;
     }
 
-    if (payload_len > INT_MAX) {
+    if (frame_size < IPC_CRYPTO_OVERHEAD ||
+            payload_len > frame_size - IPC_CRYPTO_OVERHEAD ||
+            payload_len > INT_MAX) {
         errno = EMSGSIZE;
         return -1;
     }
 
-    if (payload_len > SIZE_MAX - IPC_CRYPTO_OVERHEAD) {
-        errno = EMSGSIZE;
-        return -1;
-    }
-
-    size_t frame_len = IPC_CRYPTO_OVERHEAD + payload_len;
-
-    if (frame_len > state->send_buf_cap) {
-        uint8_t *newbuf = realloc(state->send_buf, frame_len);
-        if (newbuf == NULL) {
-            errno = ENOMEM;
-            return -1;
-        }
-        state->send_buf = newbuf;
-        state->send_buf_cap = frame_len;
-    }
-
-    if (seal_internal(state, payload, payload_len, state->send_buf) < 0) {
-        /* Wipe any partial ciphertext written before the failure so it
-         * does not linger in the cached buffer until the next send. */
-        secure_memzero(state->send_buf, frame_len);
+    if (ipc_crypto_seal(state, payload, payload_len, frame, frame_size,
+                &frame_len) < 0) {
         errno = EPROTO;
         return -1;
     }
@@ -801,7 +785,7 @@ ipc_crypto_send_msg(struct ipc_crypto_state *state, int sockfd,
     struct iovec iov[2];
     iov[0].iov_base = &frame_len_net;
     iov[0].iov_len = sizeof(frame_len_net);
-    iov[1].iov_base = state->send_buf;
+    iov[1].iov_base = frame;
     iov[1].iov_len = frame_len;
 
     struct msghdr msg;
@@ -879,168 +863,100 @@ ipc_crypto_drain_fds(const struct msghdr *msg, int *out_fd) {
     }
 }
 
+/* Fill buf from the socket, and take the descriptor that comes with it. On
+ * the BSDs a read fails when there is no descriptor left for that one: it is
+ * gone then, but not the data, which the next read returns. Linux returns
+ * the data at once, flagged. *lost tells of both. */
+static ssize_t
+ipc_crypto_recv_all(int sockfd, void *buf, size_t len, int *fd, int *lost) {
+    for (;;) {
+        struct iovec iov = { .iov_base = buf, .iov_len = len };
+        union ipc_fd_control control_buf;
+        struct msghdr msg;
+        memset(&msg, 0, sizeof(msg));
+        msg.msg_iov = &iov;
+        msg.msg_iovlen = 1;
+        msg.msg_control = control_buf.buf;
+        msg.msg_controllen = sizeof(control_buf.buf);
+
+        ssize_t ret = recvmsg(sockfd, &msg, MSG_WAITALL);
+        if (ret < 0 && errno == EINTR)
+            continue;
+        if (ret < 0 && (errno == EMSGSIZE || errno == EMFILE) && !*lost) {
+            *lost = 1;
+            continue;
+        }
+        /* On error the control buffer is garbage */
+        if (ret > 0) {
+            ipc_crypto_drain_fds(&msg, fd);
+            if (msg.msg_flags & (MSG_TRUNC | MSG_CTRUNC))
+                *lost = 1;
+        }
+        return ret;
+    }
+}
+
 int
 ipc_crypto_recv_msg(struct ipc_crypto_state *state, int sockfd,
-        size_t max_payload_len, uint8_t **plaintext, size_t *plaintext_len,
-        int *received_fd) {
-    if (state == NULL || plaintext == NULL || plaintext_len == NULL)
-        return -1;
+        uint8_t *frame, size_t frame_size, uint8_t *plaintext,
+        size_t plaintext_size, size_t *plaintext_len, int *received_fd) {
+    uint32_t frame_len_net = 0;
+    int fd = -1;
+    int lost = 0;
 
-    /* Read the 4-byte frame length prefix using recvmsg() so that any
-     * SCM_RIGHTS ancillary data sent alongside it is not discarded.
-     * The sender packs prefix + frame + fd into a single sendmsg(). */
-    uint32_t frame_len_net;
-    int prefix_fd = -1;
-    {
-        struct iovec prefix_iov;
-        prefix_iov.iov_base = &frame_len_net;
-        prefix_iov.iov_len = sizeof(frame_len_net);
-
-        union ipc_fd_control prefix_control;
-        struct msghdr prefix_msg;
-        memset(&prefix_msg, 0, sizeof(prefix_msg));
-        prefix_msg.msg_iov = &prefix_iov;
-        prefix_msg.msg_iovlen = 1;
-        prefix_msg.msg_control = prefix_control.buf;
-        prefix_msg.msg_controllen = sizeof(prefix_control.buf);
-
-        ssize_t prefix_ret;
-        do {
-            prefix_ret = recvmsg(sockfd, &prefix_msg, MSG_WAITALL);
-        } while (prefix_ret < 0 && errno == EINTR);
-
-        /* Extract any fd from ancillary data before error checks.
-         * The kernel delivers SCM_RIGHTS with the first bytes, so
-         * even a short read may have transferred an fd to us.
-         * Only check on positive return: on error the kernel does
-         * not update the msghdr and the control buffer is garbage. */
-        if (prefix_ret > 0)
-            ipc_crypto_drain_fds(&prefix_msg, &prefix_fd);
-
-        if (prefix_ret <= 0) {
-            if (prefix_fd >= 0)
-                close(prefix_fd);
-            return (int)prefix_ret;
-        }
-
-        /* Reject truncated payload or ancillary data; the second recvmsg
-         * (frame body) does the same check on its own msg_flags. */
-        if (prefix_msg.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) {
-            if (prefix_fd >= 0)
-                close(prefix_fd);
-            errno = EMSGSIZE;
-            return -1;
-        }
-
-        if ((size_t)prefix_ret != sizeof(frame_len_net)) {
-            if (prefix_fd >= 0)
-                close(prefix_fd);
-            errno = EIO;
-            return -1;
-        }
-    }
-
-    uint32_t frame_len = ntohl(frame_len_net);
-    size_t max_frame = IPC_CRYPTO_OVERHEAD + max_payload_len;
-    if (frame_len == 0 || frame_len > max_frame) {
-        if (prefix_fd >= 0)
-            close(prefix_fd);
-        errno = EMSGSIZE;
-        return -1;
-    }
-
-    uint8_t *cipher = malloc(frame_len);
-    if (cipher == NULL) {
-        int saved_errno = errno;
-        if (prefix_fd >= 0)
-            close(prefix_fd);
-        errno = saved_errno;
-        return -1;
-    }
-
-    struct iovec iov;
-    iov.iov_base = cipher;
-    iov.iov_len = frame_len;
-
-    union ipc_fd_control control_buf;
-    struct msghdr msg;
-    memset(&msg, 0, sizeof(msg));
-    msg.msg_iov = &iov;
-    msg.msg_iovlen = 1;
-    msg.msg_control = control_buf.buf;
-    msg.msg_controllen = sizeof(control_buf.buf);
-
-    ssize_t ret;
-    do {
-        ret = recvmsg(sockfd, &msg, MSG_WAITALL);
-    } while (ret < 0 && errno == EINTR);
-
-    if (ret <= 0) {
-        int saved_errno = errno;
-        free(cipher);
-        if (prefix_fd >= 0)
-            close(prefix_fd);
-        errno = saved_errno;
-        return (int)ret;
-    }
-
-    /* Reject truncated payload or ancillary data to avoid using undefined data
-     * (e.g., partially received SCM_RIGHTS file descriptors). */
-    if (msg.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) {
-        free(cipher);
-        ipc_crypto_drain_fds(&msg, NULL);
-        if (prefix_fd >= 0)
-            close(prefix_fd);
-        errno = EMSGSIZE;
-        return -1;
-    }
-
-    if ((size_t)ret != frame_len) {
-        free(cipher);
-        ipc_crypto_drain_fds(&msg, NULL);
-        if (prefix_fd >= 0)
-            close(prefix_fd);
-        errno = EIO;
-        return -1;
-    }
-
-    /* Merge fd from prefix read and frame read. The fd arrives with
-     * the prefix, since the sender uses a single sendmsg(). */
-    int fd_received = -1;
     if (received_fd != NULL)
         *received_fd = -1;
-
-    int frame_fd = -1;
-    ipc_crypto_drain_fds(&msg, &frame_fd);
-
-    if (prefix_fd >= 0) {
-        fd_received = prefix_fd;
-        if (frame_fd >= 0)
-            close(frame_fd);
-    } else {
-        fd_received = frame_fd;
-    }
-
-    /* More than the plaintext needs, and never 0 */
-    uint8_t *plain = malloc(frame_len);
-    if (plain == NULL || ipc_crypto_open(state, cipher, frame_len,
-                plain, frame_len, plaintext_len) < 0) {
-        free(plain);
-        free(cipher);
-        if (fd_received >= 0)
-            close(fd_received);
-        errno = EBADMSG;
+    if (state == NULL || frame == NULL || plaintext == NULL ||
+            plaintext_len == NULL) {
+        errno = EINVAL;
         return -1;
     }
 
-    if (received_fd != NULL)
-        *received_fd = fd_received;
-    else if (fd_received >= 0)
-        close(fd_received);
+    /* The sender packs length, frame and descriptor into one sendmsg(), so
+     * the descriptor comes with the length */
+    ssize_t ret = ipc_crypto_recv_all(sockfd, &frame_len_net,
+            sizeof(frame_len_net), &fd, &lost);
+    if (ret <= 0)
+        return (int)ret;
 
-    free(cipher);
-    *plaintext = plain;
+    size_t frame_len = ntohl(frame_len_net);
+    if ((size_t)ret != sizeof(frame_len_net) || frame_len == 0 ||
+            frame_len > frame_size) {
+        errno = EPROTO;
+        goto fail;
+    }
+
+    ret = ipc_crypto_recv_all(sockfd, frame, frame_len, &fd, &lost);
+    if (ret < 0 || (size_t)ret != frame_len) {
+        errno = EPROTO;
+        goto fail;
+    }
+
+    if (lost) {
+        errno = EMFILE;
+        goto fail;
+    }
+
+    if (ipc_crypto_open(state, frame, frame_len, plaintext, plaintext_size,
+                plaintext_len) < 0) {
+        errno = EBADMSG;
+        goto fail;
+    }
+
+    if (received_fd != NULL)
+        *received_fd = fd;
+    else if (fd >= 0)
+        close(fd);
+
     return 1;
+
+fail:
+    if (fd >= 0) {
+        int saved_errno = errno;
+        close(fd);
+        errno = saved_errno;
+    }
+    return -1;
 }
 
 void
@@ -1049,12 +965,7 @@ ipc_crypto_state_clear(struct ipc_crypto_state *state) {
         return;
     EVP_CIPHER_CTX_free(state->seal_ctx);
     EVP_CIPHER_CTX_free(state->open_ctx);
-    if (state->send_buf != NULL && state->send_buf_cap > 0)
-        secure_memzero(state->send_buf, state->send_buf_cap);
-    free(state->send_buf);
     state->seal_ctx = NULL;
     state->open_ctx = NULL;
-    state->send_buf = NULL;
-    state->send_buf_cap = 0;
     secure_memzero(state, sizeof(*state));
 }

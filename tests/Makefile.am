@@ -15,6 +15,7 @@ UNIT_TESTS = address_test \
              xmpp_test \
              minecraft_test \
              config_test \
+             ipc_crypto_msg_test \
              ipc_crypto_rekey_test \
              ipc_crypto_time_rekey_test
 
@@ -107,6 +108,7 @@ check_PROGRAMS = http_test \
                  resolv_test \
                  config_test \
                  seccomp_test \
+                 ipc_crypto_msg_test \
                  ipc_crypto_rekey_test \
                  ipc_crypto_time_rekey_test
 
@@ -212,6 +214,11 @@ seccomp_test_SOURCES = seccomp_test.c \
 
 seccomp_test_LDADD = $(LIBSECCOMP_LIBS) -lpthread
 
+ipc_crypto_msg_test_SOURCES = ipc_crypto_msg_test.c \
+                              ../src/ipc_crypto.c
+
+ipc_crypto_msg_test_LDADD = $(LIBCRYPTO_LIBS) $(LIBBSD_LIBS)
+
 ipc_crypto_rekey_test_SOURCES = ipc_crypto_rekey_test.c \
                                  ../src/ipc_crypto.c
 
@@ -235,5 +242,6 @@ address_test_CPPFLAGS = $(AM_CPPFLAGS)
 resolv_test_CPPFLAGS = $(AM_CPPFLAGS)
 config_test_CPPFLAGS = $(AM_CPPFLAGS)
 seccomp_test_CPPFLAGS = $(AM_CPPFLAGS)
+ipc_crypto_msg_test_CPPFLAGS = $(AM_CPPFLAGS)
 ipc_crypto_rekey_test_CPPFLAGS = $(AM_CPPFLAGS)
 ipc_crypto_time_rekey_test_CPPFLAGS = $(AM_CPPFLAGS)

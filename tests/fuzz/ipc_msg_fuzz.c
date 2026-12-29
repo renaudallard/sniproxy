@@ -48,7 +48,8 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     }
 
     const size_t max_payload = 4096;
-    uint8_t *plaintext = NULL;
+    uint8_t frame[IPC_CRYPTO_OVERHEAD + 4096];
+    uint8_t plaintext[4096];
     size_t plaintext_len = 0;
     int received_fd = -1;
 
@@ -68,18 +69,19 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         /* The peer is gone after it, so that a short frame ends */
         shutdown(sv[0], SHUT_WR);
     } else if (ipc_crypto_send_msg(&sender, sv[0], data,
-                size < max_payload ? size : max_payload, -1) < 0) {
+                size < max_payload ? size : max_payload,
+                frame, sizeof(frame), -1) < 0) {
         goto out;
     }
 
-    int received = ipc_crypto_recv_msg(&receiver, sv[1], max_payload,
-            &plaintext, &plaintext_len, &received_fd);
+    int received = ipc_crypto_recv_msg(&receiver, sv[1], frame,
+            sizeof(frame), plaintext, max_payload, &plaintext_len,
+            &received_fd);
     /* Without the key nobody makes a frame that opens */
     if (raw && received > 0)
         abort();
     if (received_fd >= 0)
         close(received_fd);
-    free(plaintext);
 
 out:
     close(sv[0]);

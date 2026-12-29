@@ -338,6 +338,9 @@ logger_child_exit(int status) {
 #define LOGGER_IPC_CHANNEL_ID 0x4c4f4752u /* LOGR */
 #define LOGGER_IPC_MAX_PAYLOAD (64 * 1024)
 
+#define LOGGER_IPC_MAX_FRAME (IPC_CRYPTO_OVERHEAD + \
+        sizeof(struct logger_ipc_header) + LOGGER_IPC_MAX_PAYLOAD)
+
 struct logger_privileges_payload {
     uint32_t uid;
     uint32_t gid;
@@ -1842,6 +1845,7 @@ send_logger_message(const struct logger_ipc_header *header,
         return -1;
     }
 
+    static uint8_t frame[LOGGER_IPC_MAX_FRAME];
     size_t total = sizeof(*header) + payload_len;
     uint8_t stack_buf[sizeof(*header) + 1024];
     uint8_t *buf;
@@ -1859,7 +1863,7 @@ send_logger_message(const struct logger_ipc_header *header,
         memcpy(buf + sizeof(*header), payload, payload_len);
 
     int rc = ipc_crypto_send_msg(&logger_crypto_parent, logger_sock,
-            buf, total, fd_to_send);
+            buf, total, frame, sizeof(frame), fd_to_send);
     if (rc >= 0)
         logger_sent++;
 
@@ -2013,37 +2017,34 @@ logger_send_privileges(uid_t uid, gid_t gid) {
     return -1;
 }
 
+/* The payload stays valid until the next message */
 static int
 recv_logger_message(int fd, struct logger_ipc_header *header,
         char **payload, int *received_fd) {
-    uint8_t *plain = NULL;
+    static uint8_t frame[LOGGER_IPC_MAX_FRAME];
+    static union {
+        struct logger_ipc_header header;
+        uint8_t bytes[sizeof(struct logger_ipc_header) +
+            LOGGER_IPC_MAX_PAYLOAD];
+    } plain;
     size_t plain_len = 0;
     int rc = ipc_crypto_recv_msg(&logger_crypto_child, fd,
-            sizeof(*header) + LOGGER_IPC_MAX_PAYLOAD,
-            &plain, &plain_len, received_fd);
+            frame, sizeof(frame), plain.bytes, sizeof(plain.bytes),
+            &plain_len, received_fd);
     if (rc <= 0)
         return rc;
 
-    if (plain_len < sizeof(*header)) {
-        free(plain);
+    if (plain_len < sizeof(*header))
         goto fail_close_fd;
-    }
 
-    memcpy(header, plain, sizeof(*header));
+    *header = plain.header;
 
     size_t data_len = plain_len - sizeof(*header);
-    if (data_len != header->payload_len) {
-        free(plain);
+    if (data_len != header->payload_len)
         goto fail_close_fd;
-    }
 
     if (data_len > 0) {
-        *payload = malloc(data_len);
-        if (*payload == NULL) {
-            free(plain);
-            goto fail_close_fd;
-        }
-        memcpy(*payload, plain + sizeof(*header), data_len);
+        *payload = (char *)plain.bytes + sizeof(*header);
 
         if (header->type == LOGGER_CMD_NEW_SINK ||
                 header->type == LOGGER_CMD_LOG) {
@@ -2053,7 +2054,6 @@ recv_logger_message(int fd, struct logger_ipc_header *header,
         *payload = NULL;
     }
 
-    free(plain);
     return 1;
 
 fail_close_fd:
@@ -2423,16 +2423,15 @@ logger_child_handle_message(int sockfd, struct logger_ipc_header *header,
                     .arg1 = 0,
                     .payload_len = 0,
                 };
+                uint8_t frame[IPC_CRYPTO_OVERHEAD + sizeof(pong)];
                 (void)ipc_crypto_send_msg(&logger_crypto_child, sockfd,
-                        &pong, sizeof(pong), -1);
+                        &pong, sizeof(pong), frame, sizeof(frame), -1);
             }
             break;
         default:
             break;
     }
 
-    if (payload != NULL)
-        free(payload);
     if (received_fd >= 0 && header->type != LOGGER_CMD_NEW_SINK &&
             header->type != LOGGER_CMD_REOPEN &&
             header->type != LOGGER_CMD_DROP)
@@ -2513,10 +2512,8 @@ logger_child_main(int sockfd) {
         int received_fd = -1;
         int ret = recv_logger_message(sockfd, &header, &payload,
                 &received_fd);
-        if (ret <= 0) {
-            free(payload);
+        if (ret <= 0)
             break;
-        }
 
         logger_child_handle_message(sockfd, &header, received_fd, payload);
     }
@@ -2737,28 +2734,19 @@ logger_check_pong(void) {
         return -1; /* No response or error */
 
     /* Try to receive the PONG */
-    uint8_t *msg = NULL;
-    size_t msg_len = 0;
-    int received_fd = -1;
+    struct logger_ipc_header pong;
+    uint8_t frame[IPC_CRYPTO_OVERHEAD + sizeof(pong)];
+    size_t pong_len = 0;
 
     ret = ipc_crypto_recv_msg(&logger_crypto_parent, logger_sock,
-            sizeof(struct logger_ipc_header), &msg, &msg_len, &received_fd);
-
-    if (received_fd >= 0)
-        close(received_fd);
-
-    if (ret <= 0 || msg == NULL || msg_len < sizeof(struct logger_ipc_header)) {
-        free(msg);
+            frame, sizeof(frame), (uint8_t *)&pong, sizeof(pong),
+            &pong_len, NULL);
+    if (ret <= 0 || pong_len != sizeof(pong))
         return -1;
-    }
 
-    struct logger_ipc_header *pong = (struct logger_ipc_header *)msg;
-    if (pong->type != LOGGER_CMD_PONG || pong->arg0 != logger_ping_id) {
-        free(msg);
+    if (pong.type != LOGGER_CMD_PONG || pong.arg0 != logger_ping_id)
         return -1;
-    }
 
-    free(msg);
     logger_ping_pending = 0;
     logger_lost_delay = LOGGER_LOST_CHECK_DELAY;
     return 0;

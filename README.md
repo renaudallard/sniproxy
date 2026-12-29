@@ -142,9 +142,9 @@ SNIProxy runs as four cooperating processes:
    listener added by a SIGHUP reload can still bind a privileged port
    once the main loop has dropped its privileges; the initial listeners
    are bound by the main loop before it drops root. A binder restarted
-   after it died, or after it left a request unanswered for 30 seconds,
-   runs without that privilege, as it is forked from the main loop,
-   until sniproxy is restarted. It idles
+   after it died, or after it left a request unanswered for 30 seconds
+   or gave an answer that could not be read, runs without that privilege,
+   as it is forked from the main loop, until sniproxy is restarted. It idles
    otherwise, binds only the addresses of listeners sniproxy has had,
    the first 4096 of them, and only binds Unix
    socket paths whose directory really lies under `/run` or `/var/run`,

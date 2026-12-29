@@ -79,7 +79,7 @@ static int binder_validate_sockaddr(const struct sockaddr *addr, size_t addr_len
 static int binder_sockaddr_equal(const struct sockaddr *a, size_t alen,
         const struct sockaddr *b, size_t blen);
 static int binder_sync_allowlist_to_child(void);
-static int binder_recv_reply(uint8_t **, size_t *, int *);
+static int binder_recv_reply(uint8_t *, size_t, size_t *, int *);
 static int binder_send_request(const void *, size_t);
 static void binder_drain_log(void);
 static int binder_forward_log(int, const char *, size_t);
@@ -101,6 +101,7 @@ static int binder_open_socket(const struct binder_request *, char *, size_t);
 #define BINDER_CMD_REGISTER 2
 
 #define BINDER_IPC_MAX_PAYLOAD 512
+#define BINDER_IPC_MAX_FRAME (IPC_CRYPTO_OVERHEAD + BINDER_IPC_MAX_PAYLOAD)
 /* First byte of a frame carrying a message of the binder for the error
  * log, followed by its priority and the text. No answer starts with it. */
 #define BINDER_LOG_MARK 0x01
@@ -238,43 +239,35 @@ binder_send_register(const struct sockaddr *addr, size_t addr_len) {
         return -1;
     }
 
-    uint8_t *reply = NULL;
+    uint8_t reply[BINDER_IPC_MAX_PAYLOAD];
     size_t reply_len = 0;
-    int rc = binder_recv_reply(&reply, &reply_len, NULL);
-    if (rc <= 0) {
-        free(reply);
-        if (rc < 0)
-            binder_drop_unanswered();
+    int rc = binder_recv_reply(reply, sizeof(reply), &reply_len, NULL);
+    if (rc < 0)
+        binder_drop_unanswered();
+    if (rc <= 0)
         return -1;
-    }
 
-    int status = -1;
-    if (reply_len == 1 && reply[0] == 0)
-        status = 0;
-
-    free(reply);
-    return status;
+    return reply_len == 1 && reply[0] == 0 ? 0 : -1;
 }
 
 /* The binder's answer to a request. The messages it logged meanwhile come
  * first, each in a frame of its own, and go to the error log. */
 static int
-binder_recv_reply(uint8_t **reply, size_t *reply_len, int *received_fd) {
+binder_recv_reply(uint8_t *reply, size_t reply_size, size_t *reply_len,
+        int *received_fd) {
+    uint8_t frame[BINDER_IPC_MAX_FRAME];
     struct timespec start, now;
 
     clock_gettime(CLOCK_MONOTONIC, &start);
     for (int logged = 0; logged < BINDER_MAX_LOG_FRAMES; logged++) {
         int rc = ipc_crypto_recv_msg(&binder_crypto_parent, binder_sock,
-                BINDER_IPC_MAX_PAYLOAD, reply, reply_len, received_fd);
-        if (rc <= 0 || *reply_len < 2 || (*reply)[0] != BINDER_LOG_MARK ||
+                frame, sizeof(frame), reply, reply_size, reply_len,
+                received_fd);
+        if (rc <= 0 || *reply_len < 2 || reply[0] != BINDER_LOG_MARK ||
                 (received_fd != NULL && *received_fd >= 0))
             return rc;
 
-        log_helper_message("binder", (*reply)[1], *reply + 2,
-                *reply_len - 2);
-        free(*reply);
-        *reply = NULL;
-        *reply_len = 0;
+        log_helper_message("binder", reply[1], reply + 2, *reply_len - 2);
 
         /* The timeout of the socket starts again with each message */
         clock_gettime(CLOCK_MONOTONIC, &now);
@@ -284,8 +277,7 @@ binder_recv_reply(uint8_t **reply, size_t *reply_len, int *received_fd) {
         }
     }
 
-    err("binder sent too many messages without an answer; dropping it");
-    binder_cleanup_child(0);
+    err("binder sent too many messages without an answer");
     errno = EPROTO;
     return -1;
 }
@@ -300,19 +292,15 @@ binder_drain_log(void) {
 
     for (int i = 0; binder_sock >= 0 && i < BINDER_MAX_LOG_FRAMES &&
             poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN); i++) {
-        uint8_t *msg = NULL;
+        uint8_t frame[BINDER_IPC_MAX_FRAME];
+        uint8_t msg[BINDER_IPC_MAX_PAYLOAD];
         size_t len = 0;
-        int fd = -1;
 
-        int rc = ipc_crypto_recv_msg(&binder_crypto_parent, binder_sock,
-                BINDER_IPC_MAX_PAYLOAD, &msg, &len, &fd);
-        if (fd >= 0)
-            close(fd);
-        if (rc > 0 && len >= 2 && msg[0] == BINDER_LOG_MARK)
-            log_helper_message("binder", msg[1], msg + 2, len - 2);
-        free(msg);
-        if (rc <= 0)
+        if (ipc_crypto_recv_msg(&binder_crypto_parent, binder_sock,
+                    frame, sizeof(frame), msg, sizeof(msg), &len, NULL) <= 0)
             break;
+        if (len >= 2 && msg[0] == BINDER_LOG_MARK)
+            log_helper_message("binder", msg[1], msg + 2, len - 2);
     }
 
     errno = saved_errno;
@@ -320,8 +308,10 @@ binder_drain_log(void) {
 
 static int
 binder_send_request(const void *request, size_t len) {
+    uint8_t frame[BINDER_IPC_MAX_FRAME];
+
     if (ipc_crypto_send_msg(&binder_crypto_parent, binder_sock, request, len,
-                -1) < 0) {
+                frame, sizeof(frame), -1) < 0) {
         binder_drain_log();
         return -1;
     }
@@ -332,18 +322,19 @@ binder_send_request(const void *request, size_t len) {
 /* In the binder, hands a message over to the main process */
 static int
 binder_forward_log(int priority, const char *text, size_t len) {
-    uint8_t frame[BINDER_IPC_MAX_PAYLOAD];
+    uint8_t msg[BINDER_IPC_MAX_PAYLOAD];
+    uint8_t frame[BINDER_IPC_MAX_FRAME];
 
     if (binder_child_sock < 0)
         return -1;
-    if (len > sizeof(frame) - 2)
-        len = sizeof(frame) - 2;
-    frame[0] = BINDER_LOG_MARK;
-    frame[1] = (uint8_t)priority;
-    memcpy(frame + 2, text, len);
+    if (len > sizeof(msg) - 2)
+        len = sizeof(msg) - 2;
+    msg[0] = BINDER_LOG_MARK;
+    msg[1] = (uint8_t)priority;
+    memcpy(msg + 2, text, len);
 
     return ipc_crypto_send_msg(&binder_crypto_child, binder_child_sock,
-            frame, len + 2, -1) < 0 ? -1 : 0;
+            msg, len + 2, frame, sizeof(frame), -1) < 0 ? -1 : 0;
 }
 
 int
@@ -445,16 +436,27 @@ binder_spawn_child(void) {
 }
 
 /*
- * After a receive that failed for the lack of an answer, drop the channel:
- * a reply arriving late would be taken for the answer to the next request.
- * The next bind request starts another binder. Returns 1 if it was dropped.
+ * After a receive that failed for the lack of an answer, or within one, drop
+ * the channel: what arrives late would be taken for the answer to the next
+ * request, and give a listener the socket of another. The next bind request
+ * starts another binder. Returns 1 if it was dropped.
  */
 static int
 binder_drop_unanswered(void) {
-    if (errno != EAGAIN && errno != EWOULDBLOCK)
+    /* The answer was read, but there was no descriptor left for its socket,
+     * or the binder is gone, and the caller starts another one */
+    if (errno == EMFILE || errno == EPIPE || errno == ECONNRESET)
         return 0;
 
-    err("binder did not answer within %d seconds", BINDER_REPLY_TIMEOUT);
+    if (errno == EAGAIN || errno == EWOULDBLOCK)
+        err("binder did not answer within %d seconds", BINDER_REPLY_TIMEOUT);
+    else
+        err("binder answer cannot be read: %s; dropping the binder",
+                strerror(errno));
+
+    /* Closed here, as binder_cleanup_child() would read on */
+    close(binder_sock);
+    binder_sock = -1;
     binder_cleanup_child(0);
     return 1;
 }
@@ -564,14 +566,13 @@ bind_socket(const struct sockaddr *addr, size_t addr_len, int sock_type,
             return -1;
         }
 
-        uint8_t *reply = NULL;
+        uint8_t reply[BINDER_IPC_MAX_PAYLOAD];
         size_t reply_len = 0;
         int received_fd = -1;
-        int rc = binder_recv_reply(&reply, &reply_len, &received_fd);
+        int rc = binder_recv_reply(reply, sizeof(reply), &reply_len,
+                &received_fd);
         int recv_errno = errno;
         if (rc <= 0) {
-            free(reply);
-            errno = recv_errno;
             if (rc < 0 && binder_drop_unanswered())
                 return -1;
             /* rc == 0 is end of stream: the binder child died before
@@ -588,7 +589,6 @@ bind_socket(const struct sockaddr *addr, size_t addr_len, int sock_type,
         }
 
         if (received_fd >= 0) {
-            free(reply);
             if (set_cloexec(received_fd) < 0) {
                 err("failed to set close-on-exec on bound socket: %s",
                         strerror(errno));
@@ -601,14 +601,12 @@ bind_socket(const struct sockaddr *addr, size_t addr_len, int sock_type,
         if (reply_len > 0) {
             /* A compromised binder must not write lines of its own into
              * the error log */
-            char *text = (char *)reply;
             for (size_t i = 0; i < reply_len; i++)
-                if (!isprint((unsigned char)text[i]))
-                    text[i] = '?';
-            err("binder returned: %.*s", (int)reply_len, text);
+                if (!isprint(reply[i]))
+                    reply[i] = '?';
+            err("binder returned: %.*s", (int)reply_len, (char *)reply);
         } else
             err("binder returned unknown error");
-        free(reply);
         return -1;
     }
 
@@ -691,26 +689,36 @@ binder_main(int sockfd) {
      * that are forbidden in capability mode. */
 
     for (;;) {
-        uint8_t *plain = NULL;
-        size_t plain_len = 0;
+        union binder_request_buffer buffer;
+        uint8_t frame[BINDER_IPC_MAX_FRAME];
+        size_t len = 0;
         char error[128] = "";
         int fd = -1;
-        int rc = ipc_crypto_recv_msg(&binder_crypto_child, sockfd,
-                BINDER_IPC_MAX_PAYLOAD, &plain, &plain_len, NULL);
-        if (rc == 0)
+        int rc = ipc_crypto_recv_msg(&binder_crypto_child, sockfd, frame,
+                sizeof(frame), buffer.bytes, BINDER_IPC_MAX_PAYLOAD, &len,
+                NULL);
+        /* Each request gets one answer, or the main process would take an
+         * answer for that of another request. A request that was not read
+         * to its end ends the channel. */
+        if (rc == 0 || (rc < 0 && errno != EBADMSG))
             break;
         if (rc < 0)
             snprintf(error, sizeof(error), "recv(): %s", strerror(errno));
         else
-            fd = binder_handle_request((const struct binder_request *)plain,
-                    plain_len, error, sizeof(error));
-        free(plain);
+            fd = binder_handle_request(&buffer.request, len, error,
+                    sizeof(error));
 
         /* The answer is what went wrong, or a zero byte, which the socket
          * of a bind comes with */
-        if (ipc_crypto_send_msg(&binder_crypto_child, sockfd, error,
-                    error[0] != '\0' ? strlen(error) : 1, fd) < 0 && fd >= 0)
-            err("binder child: failed to send bound socket");
+        rc = ipc_crypto_send_msg(&binder_crypto_child, sockfd, error,
+                error[0] != '\0' ? strlen(error) : 1, frame, sizeof(frame),
+                fd);
+        /* The main process would wait for the answer until its timeout */
+        if (rc < 0) {
+            err("binder child: failed to send an answer: %s",
+                    strerror(errno));
+            break;
+        }
         if (fd >= 0)
             close(fd);
     }

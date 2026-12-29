@@ -5,6 +5,7 @@ cfg_tokenizer_test
 config_test
 dtls_test
 http_test
+ipc_crypto_msg_test
 ipc_crypto_rekey_test
 ipc_crypto_time_rekey_test
 minecraft_test

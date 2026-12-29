@@ -30,6 +30,7 @@
 #include <string.h>
 #include <assert.h>
 #include <sys/types.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
@@ -40,6 +41,7 @@
 static int test_binder(int);
 static int test_binder_reuseport(int);
 static int test_binder_allowlist_bound(int);
+static int test_binder_no_descriptor(int);
 
 /* A loopback port nothing is bound to right now, so the test does not
  * depend on fixed ports being free. */
@@ -107,6 +109,12 @@ int main(void) {
         test_binder(privileged);
 
     test_binder_reuseport(free_port());
+
+    int lost = free_port();
+    test_binder_no_descriptor(lost);
+    for (i = 0; i < 8; i++)
+        test_binder(free_port());
+    test_binder(lost);
 
     test_binder_allowlist_bound(free_port());
 
@@ -188,6 +196,38 @@ test_binder(int port) {
     assert(fd2 == -1);
 
     close(fd);
+
+    return 0;
+}
+
+/* A socket the main process has no descriptor left for is lost, but the
+ * binder's next answers must still go to their own requests */
+static int
+test_binder_no_descriptor(int port) {
+    struct sockaddr_in addr = {
+        .sin_family = AF_INET,
+        .sin_addr.s_addr = htonl(INADDR_LOOPBACK),
+        .sin_port = htons(port),
+    };
+    struct rlimit limit, none;
+
+    int rc = binder_register_allowed_address((struct sockaddr *)&addr, sizeof(addr));
+    assert(rc == 0);
+
+    assert(getrlimit(RLIMIT_NOFILE, &limit) == 0);
+    int next = dup(STDERR_FILENO);
+    assert(next >= 0);
+    close(next);
+    none = limit;
+    none.rlim_cur = (rlim_t)next;
+    assert(setrlimit(RLIMIT_NOFILE, &none) == 0);
+    int fd = bind_socket((struct sockaddr *)&addr, sizeof(addr), SOCK_STREAM,
+            0, 0);
+    assert(setrlimit(RLIMIT_NOFILE, &limit) == 0);
+
+    /* Valgrind does not pass the limit on to the kernel */
+    if (fd >= 0)
+        close(fd);
 
     return 0;
 }
