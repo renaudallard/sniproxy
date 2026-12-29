@@ -2898,6 +2898,8 @@ parse_client_request(struct Connection *con, struct ev_loop *loop) {
             else if (buffer_reserve(con->client.buffer,
                                buffer_size(con->client.buffer)) == 0)
                 return; /* buffer successfully expanded */
+            else if (buffer_can_double(con->client.buffer))
+                result = -4; /* only memory was missing */
             else
                 warn("Request from %s exceeded %zu byte buffer size",
                         display_sockaddr(&con->client.addr,
@@ -2933,21 +2935,12 @@ parse_client_request(struct Connection *con, struct ev_loop *loop) {
             if (con->listener->log_bad_requests)
                 log_bad_request(payload_len, result);
             fatal_parse_error = 1;
-        } else if (result == -4) {
-            /* The name, which may have a backend of its own, or the
-             * version of a ClientHello is not known, so the fallback must
-             * not get it */
-            warn("Out of memory for the request from %s, rejecting",
-                    display_sockaddr(&con->client.addr,
-                        con->client.addr_len,
-                        client, sizeof(client)));
-            fatal_parse_error = 1;
         } else if (result == -2) {
             warn("Request from %s did not include a hostname",
                     display_sockaddr(&con->client.addr,
                         con->client.addr_len,
                         client, sizeof(client)));
-        } else {
+        } else if (result != -4) {
             warn("Unable to parse request from %s: parse_packet returned %d",
                     display_sockaddr(&con->client.addr,
                         con->client.addr_len,
@@ -2956,6 +2949,17 @@ parse_client_request(struct Connection *con, struct ev_loop *loop) {
 
             if (con->listener->log_bad_requests)
                 log_bad_request(payload_len, result);
+        }
+
+        if (result == -4) {
+            /* The name, which may have a backend of its own, or the
+             * version of a ClientHello is not known, so the fallback must
+             * not get it */
+            warn("Out of memory for the request from %s, rejecting",
+                    display_sockaddr(&con->client.addr,
+                        con->client.addr_len,
+                        client, sizeof(client)));
+            fatal_parse_error = 1;
         }
 
         if (hostname != NULL) {
