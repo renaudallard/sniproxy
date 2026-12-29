@@ -592,11 +592,13 @@ main(int argc, char **argv) {
         return EXIT_FAILURE;
     }
 
+#ifndef WORLD_READABLE_CONFIG
     if (config_get_allow_group_read())
         warn("SECURITY WARNING: running with -g flag. "
              "Config file group-read (0640) is permitted. "
              "Ensure the config file group is restricted to "
              "the sniproxy user group.");
+#endif
 
     if (test_config) {
         fprintf(stderr, "configuration file %s test is successful\n",

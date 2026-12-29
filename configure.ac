@@ -262,6 +262,11 @@ AC_ARG_ENABLE([rfc3339-timestamps],
   [AS_IF([test "x$enableval" = xyes],
     [AC_DEFINE([RFC3339_TIMESTAMP], 1, [RFC3339 timestamps enabled])])])
 
+AC_ARG_ENABLE([world-readable-config],
+  [AS_HELP_STRING([--enable-world-readable-config], [Accept a configuration file that anyone may read])],
+  [AS_IF([test "x$enableval" = xyes],
+    [AC_DEFINE([WORLD_READABLE_CONFIG], 1, [Accept a configuration file that anyone may read])])])
+
 # Check for libseccomp (Linux only).  Both the header and the library
 # must be present; HAVE_SECCOMP gates a #include <seccomp.h> in
 # seccomp.c, so defining it without the header would make compilation

@@ -623,7 +623,8 @@ init_config(const char *filename, struct ev_loop *loop, int fatal_on_perm_error)
      * With -g flag, group-read (0640) is allowed for SIGHUP reload support.
      * Without -g, only owner access (0600) is permitted. With -i, a file
      * no one may write, as on an immutable store such as the Nix store,
-     * may be read by anyone. The owner must be root or the user sniproxy
+     * may be read by anyone, and so may any file (0644) in a build with
+     * WORLD_READABLE_CONFIG. The owner must be root or the user sniproxy
      * runs as: whoever may edit the file picks, among others, the log
      * files that a start as root hands over to the configured user. */
     struct stat config_st;
@@ -657,7 +658,11 @@ init_config(const char *filename, struct ev_loop *loop, int fatal_on_perm_error)
         return NULL;
     }
 
+#ifdef WORLD_READABLE_CONFIG
+    mode_t perm_mask = 0033;
+#else
     mode_t perm_mask = allow_group_read ? 0037 : 0077;
+#endif
     int read_only = (config_st.st_mode & 0222) == 0;
     const char *perm_msg = NULL;
     if (config_st.st_uid != 0 && config_st.st_uid != geteuid())
@@ -666,7 +671,10 @@ init_config(const char *filename, struct ev_loop *loop, int fatal_on_perm_error)
             : "must be owned by root or by the user running sniproxy";
     else if ((config_st.st_mode & perm_mask) != 0 &&
             !(allow_immutable && read_only)) {
-        if (read_only && (config_st.st_mode & 0007) != 0)
+        if (perm_mask == 0033)
+            perm_msg = "must not be group/world writable or executable "
+                "(max 0644)";
+        else if (read_only && (config_st.st_mode & 0007) != 0)
             perm_msg = allow_group_read
                 ? "must not be world accessible "
                     "(use -i on an immutable store)"

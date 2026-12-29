@@ -401,7 +401,7 @@ loads_with_mode(const char *path, mode_t mode, int group_read,
 
 /* The config may be read by its owner only, or with -g by its group too,
  * and written by its owner only. With -i, one no one may write may be
- * read by anyone. */
+ * read by anyone, and so may any when built to accept that. */
 static int
 test_config_permissions(void) {
     char template[256];
@@ -427,6 +427,19 @@ test_config_permissions(void) {
             "}\n", fp);
     fclose(fp);
 
+#ifdef WORLD_READABLE_CONFIG
+    int ok = loads_with_mode(template, 0600, 0, 0) == 1 &&
+            loads_with_mode(template, 0640, 0, 0) == 1 &&
+            loads_with_mode(template, 0644, 0, 0) == 1 &&
+            loads_with_mode(template, 0444, 0, 0) == 1 &&
+            loads_with_mode(template, 0644, 1, 0) == 1 &&
+            loads_with_mode(template, 0644, 0, 1) == 1 &&
+            loads_with_mode(template, 0555, 0, 1) == 1 &&
+            loads_with_mode(template, 0555, 0, 0) == 0 &&
+            loads_with_mode(template, 0620, 0, 0) == 0 &&
+            loads_with_mode(template, 0602, 0, 0) == 0 &&
+            loads_with_mode(template, 0666, 1, 1) == 0;
+#else
     int ok = loads_with_mode(template, 0600, 0, 0) == 1 &&
             loads_with_mode(template, 0640, 0, 0) == 0 &&
             loads_with_mode(template, 0604, 0, 0) == 0 &&
@@ -445,6 +458,7 @@ test_config_permissions(void) {
             loads_with_mode(template, 0464, 0, 1) == 0 &&
             loads_with_mode(template, 0446, 0, 1) == 0 &&
             loads_with_mode(template, 0644, 1, 1) == 0;
+#endif
     unlink(template);
     if (!ok) {
         fprintf(stderr, "config permission check failed\n");

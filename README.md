@@ -337,6 +337,13 @@ as `2026-10-06 18:42:07`; syslog adds its own stamp.
 `./configure --enable-rfc3339-timestamps` stamps them in UTC instead, in
 the RFC 3339 form `2026-10-06T16:42:07Z`.
 
+sniproxy refuses a configuration file that others may read, unless no one
+may write it (0444) and `-i` is given.
+`./configure --enable-world-readable-config` builds one that accepts
+modes up to 0644 without any option, for systems whose files in `/etc`
+are readable by all. A file that group or others may write is still
+refused.
+
 ### Debian / Ubuntu
 
 ```sh
@@ -820,7 +827,8 @@ afterthought.
   the configured user for a reload after the privilege drop, and root or
   the user sniproxy is started as when that is not root. They must not
   be accessible to group or others (`-g` allows group read only, `-i`
-  any read of a file no one may write, as on the Nix store); the
+  any read of a file no one may write, as on the Nix store, and a build
+  with `--enable-world-readable-config` any read); the
   `pidfile` and log file paths must be absolute, with no `..`
   component; resolver search domains
   are treated as literal suffixes, not re-parsed by the system resolver.
@@ -1092,7 +1100,8 @@ an address.
 - The config file must be owned by root, or by the user sniproxy is
   started as when that is not root, and grant no permission to group
   or others; `-g` allows group read, and `-i` allows a file that no one
-  may write, such as a 0444 file in the Nix store, to be read by anyone.
+  may write, such as a 0444 file in the Nix store, to be read by anyone,
+  as does a build with `--enable-world-readable-config` for any file.
 - Log files are created at startup, before privileges are dropped, and
   handed over to that user, which may append to them but not read them:
   they lose their owner's read permission, and files created later have

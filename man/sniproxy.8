@@ -24,7 +24,12 @@ other users, and none to its group unless
 .B -g
 allows group read or
 .B -i
-accepts it as read-only\&. Whoever may edit the file chooses, among others,
+accepts it as read-only\&. When sniproxy was built with
+.BR \-\-enable\-world\-readable\-config ,
+modes up to 0644 are accepted without these flags, and
+.B -g
+has no effect\&.
+Whoever may edit the file chooses, among others,
 the log files that a start as root hands over to the configured user\&.
 sniproxy verifies the owner and the permissions after
 opening the file and aborts startup if they are not so; a

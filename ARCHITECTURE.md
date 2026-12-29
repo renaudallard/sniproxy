@@ -562,8 +562,9 @@ Once CONNECTED, the connection enters steady-state proxying:
     a 5 second limit for the client to send its request
 - **Configuration hardening (0.9.7)**: sniproxy refuses to load
   configuration files that grant any permission to group or other users,
-  except group read when started with `-g`, and read by all when no one may
-  write the file and it is started with `-i`, ensuring accidental chmod
+  except group read when started with `-g`, read by all when no one may
+  write the file and it is started with `-i`, and any read when built with
+  `--enable-world-readable-config`, ensuring accidental chmod
   mistakes do not leak secrets when starting or reloading the daemon.
 - **Configuration hardening (0.9.8)**: Reloads repeat the permission checks,
   all configured paths must be absolute, and temporary connection dumps are
