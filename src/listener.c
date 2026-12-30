@@ -73,6 +73,7 @@ static int listener_wants_tcp_fastopen(const struct Listener *);
 static int init_listener(struct Listener *, const struct Table_head *, struct ev_loop *);
 static int open_listener(struct Listener *, struct ev_loop *);
 static int listener_back_off(struct Listener *, struct ev_loop *);
+static void listener_watch(struct Listener *, struct ev_loop *);
 static void listener_update(struct Listener *, struct Listener *,  const struct Table_head *);
 static void free_listener(struct Listener *);
 static void remove_listener(struct Listener_head *, struct Listener *, struct ev_loop *);
@@ -972,7 +973,7 @@ open_listener(struct Listener *listener, struct ev_loop *loop) {
     else
         ev_io_init(&listener->watcher, accept_cb, sockfd, EV_READ);
 
-    ev_io_start(loop, &listener->watcher);
+    listener_watch(listener, loop);
 
     return sockfd;
 
@@ -1396,6 +1397,10 @@ static void
 accept_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
     struct Listener *listener = (struct Listener *)w->data;
 
+    if (revents & EV_ERROR) {
+        listener_watch_failed(listener, loop);
+        return;
+    }
     if (!(revents & EV_READ))
         return;
 
@@ -1431,13 +1436,23 @@ accept_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
             last_errno == ENOMEM || last_errno == ENOBUFS) {
         char address_buf[ADDRESS_BUFFER_SIZE];
 
-        ev_io_stop(loop, w);
         err("%s! Suspending accepting new connections on %s for %d seconds",
             last_errno == EMFILE || last_errno == ENFILE ?
                 "File descriptor limit reached" : "Out of memory",
             display_address(listener->address, address_buf, sizeof(address_buf)),
             listener_back_off(listener, loop));
     }
+}
+
+/* The kernel could not watch the socket, for want of memory in general, and
+ * libev has stopped the watcher */
+void
+listener_watch_failed(struct Listener *listener, struct ev_loop *loop) {
+    char address[ADDRESS_BUFFER_SIZE];
+
+    err("Unable to wait for clients on listener %s, trying again in %d seconds",
+            display_address(listener->address, address, sizeof(address)),
+            listener_back_off(listener, loop));
 }
 
 /* Try again later: after 2 seconds first, then twice as long each time, up
@@ -1451,10 +1466,21 @@ listener_back_off(struct Listener *listener, struct ev_loop *loop) {
     if (listener->backoff_seconds > 60)
         listener->backoff_seconds = 60;
 
+    ev_io_stop(loop, &listener->watcher);
+    ev_timer_stop(loop, &listener->backoff_timer);
     ev_timer_set(&listener->backoff_timer, listener->backoff_seconds, 0.0);
     ev_timer_start(loop, &listener->backoff_timer);
 
     return listener->backoff_seconds;
+}
+
+/* libev only tells that the kernel could not watch a socket once the loop
+ * wakes up, so have it do that at once */
+static void
+listener_watch(struct Listener *listener, struct ev_loop *loop) {
+    ev_io_start(loop, &listener->watcher);
+    ev_timer_set(&listener->backoff_timer, 0.0, 0.0);
+    ev_timer_start(loop, &listener->backoff_timer);
 }
 
 static void
@@ -1464,7 +1490,8 @@ backoff_timer_cb(struct ev_loop *loop, struct ev_timer *w,
     char address[ADDRESS_BUFFER_SIZE];
 
     if (listener->watcher.fd >= 0) {
-        ev_io_start(loop, &listener->watcher);
+        if (!ev_is_active(&listener->watcher))
+            listener_watch(listener, loop);
         return;
     }
 

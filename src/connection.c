@@ -58,6 +58,7 @@
 #include "logger.h"
 #include "tls.h"
 #include "http.h"
+#include "ev_util.h"
 #include "fd_util.h"
 #include "util.h"
 #include "udp_connection.h"
@@ -1182,6 +1183,7 @@ reactivate_watcher(struct ev_loop *loop, struct ev_io *w, int may_grow,
             ev_io_start(loop, w);
         }
     } else if (events != 0) {
+        /* Also one libev stopped as the kernel could not watch it */
         ev_io_set(w, w->fd, events);
         ev_io_start(loop, w);
     }
@@ -3941,12 +3943,15 @@ splice_server_failed(struct Connection *con, struct ev_loop *loop,
  * (peer close, error, or idle timeout).
  */
 static void
-splice_cb(struct ev_loop *loop, struct ev_io *w, int revents __attribute__((unused))) {
+splice_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
     struct Connection *con = (struct Connection *)w->data;
     int is_client = w == &con->client.watcher;
     int error = 0;
     socklen_t error_len = sizeof(error);
     char byte;
+
+    if (watch_failed(loop, w, revents))
+        return;
 
     /* A splice that ends at the end of its source's data leaves the other
      * one running, and the kernel does not pass the end on: do it, and

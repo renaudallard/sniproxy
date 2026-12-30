@@ -37,6 +37,7 @@ typedef double ev_tstamp;
 #define EV_READ  0x01u
 #define EV_WRITE 0x02u
 #define EV_TIMER 0x04u
+#define EV_ERROR 0x80000000u
 
 #define EVBREAK_ALL   0
 

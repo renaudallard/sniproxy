@@ -60,6 +60,7 @@
 #include "tls.h"
 #include "dtls.h"
 #include "logger.h"
+#include "ev_util.h"
 #include "fd_util.h"
 #include "util.h"
 
@@ -189,8 +190,13 @@ void
 udp_recv_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
     struct Listener *listener = (struct Listener *)w->data;
 
+    if (revents & EV_ERROR) {
+        listener_watch_failed(listener, loop);
+        return;
+    }
     if (!(revents & EV_READ))
         return;
+    listener->backoff_seconds = 0;
 
     for (int i = 0; i < UDP_READ_BATCH; i++)
         if (!udp_recv_one(loop, listener, w->fd))
@@ -385,7 +391,7 @@ static void
 udp_server_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
     struct UDPSession *session = (struct UDPSession *)w->data;
 
-    (void)loop;
+    (void)watch_failed(loop, w, revents);
     if (!(revents & EV_READ))
         return;
 

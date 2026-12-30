@@ -74,6 +74,7 @@
 #include "resolv.h"
 #include "address.h"
 #include "logger.h"
+#include "ev_util.h"
 #include "fd_util.h"
 #include "ipc_crypto.h"
 #include "seccomp_filter.h"
@@ -1034,6 +1035,7 @@ static void
 resolver_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
     int reset = 0;
 
+    (void)watch_failed(loop, w, revents);
     if (!(revents & EV_READ))
         return;
 
@@ -1996,6 +1998,7 @@ resolver_child_shutdown_dns(struct ev_loop *loop) {
 
 static void
 resolver_child_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
+    (void)watch_failed(loop, w, revents);
     if (!(revents & EV_READ))
         return;
 
@@ -2384,6 +2387,8 @@ static void
 resolver_child_cares_io_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
     if (child_channel == NULL)
         return;
+
+    (void)watch_failed(loop, w, revents);
 
     ares_socket_t read_fd = (revents & EV_READ) ? w->fd : ARES_SOCKET_BAD;
     ares_socket_t write_fd = (revents & EV_WRITE) ? w->fd : ARES_SOCKET_BAD;

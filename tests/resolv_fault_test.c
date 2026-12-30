@@ -215,6 +215,16 @@ test_no_memory(struct ev_loop *loop) {
     }
 }
 
+/* What libev does with a watcher when the kernel cannot watch its socket */
+static void
+test_not_watched(struct ev_loop *loop) {
+    ev_io_stop(loop, &resolver_ipc_watcher);
+    run_for(loop, 0.01);
+    ev_feed_event(loop, &resolver_ipc_watcher,
+            EV_ERROR | EV_READ | EV_WRITE);
+    expect_answer(loop, "watched.example");
+}
+
 /* While nothing answers for the IPv6 address of a name, only the first
  * lookup is held up by that, and only until it is given up */
 static void
@@ -283,6 +293,7 @@ main(void) {
                 DNSSEC_VALIDATION_OFF, 0) >= 0);
 
     test_no_memory(loop);
+    test_not_watched(loop);
     test_half_dead_name(loop);
     test_addresses_without_route(loop);
     test_errors(loop);
