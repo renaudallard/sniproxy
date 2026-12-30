@@ -571,6 +571,11 @@ resolv_init(struct ev_loop *loop, char **nameservers, char **search, int mode,
     resolver_saved_dnssec_mode = dnssec_mode;
     resolver_saved_cache_ttl = cache_ttl;
     resolver_stat_conf(&resolver_saved_conf);
+    /* Within the same second it may change again without a trace: have the
+     * next reload take it as changed */
+    time_t age = time(NULL) - resolver_saved_conf.st_ctime;
+    if (age >= -1 && age <= 1)
+        resolver_saved_conf.st_size = -1;
 
     if (resolver_bucket_salt == 0) {
         resolver_bucket_salt = arc4random();
