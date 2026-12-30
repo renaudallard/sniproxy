@@ -2075,6 +2075,10 @@ accept_resolver_nameserver(struct ResolverConfig *resolver, const char *nameserv
 
     const struct sockaddr *sa = address_is_sockaddr(ns_address) ?
             address_sa(ns_address) : NULL;
+    struct sockaddr_storage ss;
+    memset(&ss, 0, sizeof(ss));
+    if (sa != NULL)
+        memcpy(&ss, sa, address_sa_len(ns_address));
     if (address_is_ipv6_link_local(ns_address))
         warn("resolver nameserver '%s' is not used: a link-local address "
                 "needs an interface, which only resolv.conf can give",
@@ -2083,6 +2087,11 @@ accept_resolver_nameserver(struct ResolverConfig *resolver, const char *nameserv
                 &((const struct sockaddr_in6 *)sa)->sin6_addr))
         warn("resolver nameserver '%s' is not used: c-ares refuses "
                 "site-local addresses", nameserver);
+    else if (sockaddr_is_multicast(&ss) || (ss.ss_family == AF_INET &&
+                ((const struct sockaddr_in *)&ss)->sin_addr.s_addr ==
+                    htonl(INADDR_BROADCAST)))
+        warn("resolver nameserver '%s' cannot answer: it is not the address "
+                "of one host", nameserver);
 
     /* Mirror the resolver child's rules so an entry it would refuse is
      * rejected at config load instead of crashing the child at startup:
