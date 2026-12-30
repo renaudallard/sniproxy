@@ -3,6 +3,7 @@
  * leaves some questions unanswered. */
 
 #include <arpa/inet.h>
+#undef NDEBUG
 #include <assert.h>
 #include <errno.h>
 #include <signal.h>

@@ -1,4 +1,5 @@
 AM_CPPFLAGS = -I$(top_srcdir)/src -g $(PCRE2_CFLAGS) $(LIBSECCOMP_CFLAGS) $(HARDEN_CPPFLAGS)
+# The tests check with assert()
 AM_CFLAGS = -fno-strict-aliasing -Wall -Wextra -Wpedantic -Wwrite-strings $(HARDEN_CFLAGS) $(SANITIZER_CFLAGS)
 AM_LDFLAGS = $(HARDEN_LDFLAGS) $(SANITIZER_LDFLAGS)
 

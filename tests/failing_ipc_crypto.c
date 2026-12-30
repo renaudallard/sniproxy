@@ -1,6 +1,7 @@
 /* The IPC of sniproxy, with sends that fail on demand as they do when the
  * kernel is out of memory, and a rekey that fails for the same reason */
 
+#undef NDEBUG
 #include <assert.h>
 #include <errno.h>
 #include <stdlib.h>

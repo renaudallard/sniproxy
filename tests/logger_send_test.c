@@ -2,6 +2,7 @@
  * go on: only the lines of that time are missing, and they are counted. So
  * are those the file system has no room for. */
 
+#undef NDEBUG
 #include <assert.h>
 #include <ctype.h>
 #include <limits.h>

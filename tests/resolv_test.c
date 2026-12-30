@@ -27,6 +27,7 @@
 #include <stdio.h>
 #include <arpa/inet.h>
 #include <ev.h>
+#undef NDEBUG
 #include <assert.h>
 #include "resolv.h"
 #include "address.h"
