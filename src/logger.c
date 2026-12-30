@@ -392,7 +392,9 @@ new_syslog_logger(const char *facility) {
     ensure_logger_process();
 
     struct Logger *logger = calloc(1, sizeof(struct Logger));
-    if (logger != NULL) {
+    if (logger == NULL) {
+        err("%s: calloc", __func__);
+    } else {
         logger->sink = obtain_syslog_sink();
         if (logger->sink == NULL) {
             free(logger);
@@ -415,7 +417,9 @@ new_file_logger(const char *filepath) {
     ensure_logger_process();
 
     struct Logger *logger = calloc(1, sizeof(struct Logger));
-    if (logger != NULL) {
+    if (logger == NULL) {
+        err("%s: calloc", __func__);
+    } else {
         logger->sink = obtain_file_sink(filepath);
         if (logger->sink == NULL) {
             free(logger);
@@ -931,6 +935,7 @@ set_default_logger(struct Logger *new_logger) {
         init_default_logger();
         if (default_logger == NULL) {
             default_logger = old_default_logger;
+            err("No memory to log to standard error, keeping the old log");
             return;
         }
     } else {
@@ -1308,7 +1313,9 @@ obtain_syslog_sink(void) {
     }
 
     sink = calloc(1, sizeof(struct LogSink));
-    if (sink != NULL) {
+    if (sink == NULL) {
+        err("%s: calloc", __func__);
+    } else {
         sink->type = LOG_SINK_SYSLOG;
         sink->id = next_sink_id++;
 
@@ -1346,8 +1353,10 @@ obtain_file_sink(const char *filepath) {
     }
 
     sink = calloc(1, sizeof(struct LogSink));
-    if (sink == NULL)
+    if (sink == NULL) {
+        err("%s: calloc", __func__);
         return NULL;
+    }
 
     sink->type = LOG_SINK_FILE;
     sink->filepath = strdup(filepath);
