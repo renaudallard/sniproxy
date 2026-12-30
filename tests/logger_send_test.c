@@ -69,20 +69,39 @@ whole_lines(const char *text) {
     return count;
 }
 
+/* The channel to the logger holds no more than 8 kB on macOS, and a line that
+ * does not fit is dropped. A second log tells when the logger has dealt with
+ * the lines so far. */
+static void
+log_200_lines(struct Logger *marks, const char *marks_path) {
+    static int count = 0;
+    char mark[32];
+
+    for (int i = 0; i < 200; i++) {
+        notice("message %d", i);
+        if (i % 10 == 9) {
+            snprintf(mark, sizeof(mark), "mark %d\n", ++count);
+            log_msg(marks, LOG_NOTICE, "mark %d", count);
+            assert(appears(marks_path, mark));
+        }
+    }
+}
+
 /* A limit on the file size stands in for a full disk. A rotation makes room,
  * and so does cutting the file short. */
 static void
-test_full_log(const char *path, const char *rotated) {
+test_full_log(const char *path, const char *rotated, const char *marks_path) {
     const struct rlimit limit = { 4096, 4096 };
     char text[8192];
 
     signal(SIGXFSZ, SIG_IGN);
     assert(setrlimit(RLIMIT_FSIZE, &limit) == 0);
     set_default_logger(new_file_logger(path));
+    struct Logger *marks = logger_ref_get(new_file_logger(marks_path));
+    assert(marks != NULL);
     assert(logger_process_is_active());
 
-    for (int i = 0; i < 200; i++)
-        notice("message %d", i);
+    log_200_lines(marks, marks_path);
     assert(rename(path, rotated) == 0);
     reopen_loggers();
     notice("after the rotation");
@@ -95,13 +114,7 @@ test_full_log(const char *path, const char *rotated) {
     assert(whole + lost_lines(text) == 200);
     assert(whole_lines(text) == 2 && text[0] != '\n');
 
-    /* A second log tells when the first one is dealt with */
-    struct Logger *marks = logger_ref_get(new_file_logger(rotated));
-    assert(marks != NULL && truncate(rotated, 0) == 0);
-    for (int i = 0; i < 200; i++)
-        notice("message %d", i);
-    log_msg(marks, LOG_NOTICE, "mark");
-    assert(appears(rotated, "mark\n"));
+    log_200_lines(marks, marks_path);
     logger_ref_put(marks);
 
     /* Not every system writes a part of a line */
@@ -123,20 +136,23 @@ test_full_log(const char *path, const char *rotated) {
 int
 main(void) {
     char cwd[PATH_MAX - 32], path[PATH_MAX], rotated[PATH_MAX];
+    char marks[PATH_MAX];
     char text[4096];
 
     /* As root the logger takes no relative path */
     assert(getcwd(cwd, sizeof(cwd)) != NULL);
     snprintf(path, sizeof(path), "%s/logger_send_test.out", cwd);
     snprintf(rotated, sizeof(rotated), "%s/logger_send_test.out.1", cwd);
+    snprintf(marks, sizeof(marks), "%s/logger_send_test.out.2", cwd);
     unlink(path);
     unlink(rotated);
+    unlink(marks);
 
     failing_sends_init();
     pid_t pid = fork();
     assert(pid >= 0);
     if (pid == 0) {
-        test_full_log(path, rotated);
+        test_full_log(path, rotated, marks);
         exit(EXIT_SUCCESS);
     }
     int status;
@@ -144,6 +160,7 @@ main(void) {
     assert(WIFEXITED(status) && WEXITSTATUS(status) == EXIT_SUCCESS);
     unlink(path);
     unlink(rotated);
+    unlink(marks);
 
     struct Logger *logger = new_file_logger(path);
     assert(logger != NULL);
