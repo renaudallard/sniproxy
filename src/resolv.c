@@ -2091,6 +2091,20 @@ resolver_child_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
     }
 }
 
+/* A final dot asks for the name as it is. c-ares would not find such a name
+ * in the hosts file, so it is cut off, and the name goes to the channel that
+ * never appends the search domains. */
+static ares_channel
+resolver_child_channel_for(char *name) {
+    size_t len = strlen(name);
+
+    if (len < 2 || name[len - 1] != '.')
+        return child_channel;
+    name[len - 1] = '\0';
+
+    return child_channel_as_is;
+}
+
 static void
 resolver_child_submit_query(uint32_t id, int mode,
         uint32_t affinity_seed, const char *hostname, size_t hostname_len) {
@@ -2107,14 +2121,7 @@ resolver_child_submit_query(uint32_t id, int mode,
     memcpy(hostname_copy, hostname, hostname_len);
     hostname_copy[hostname_len] = '\0';
 
-    /* A final dot asks for the name as it is. c-ares would not find such
-     * a name in the hosts file, so it goes without the dot to the channel
-     * that never appends the search domains. */
-    ares_channel channel = child_channel;
-    if (hostname_len > 1 && hostname_copy[hostname_len - 1] == '.') {
-        hostname_copy[hostname_len - 1] = '\0';
-        channel = child_channel_as_is;
-    }
+    ares_channel channel = resolver_child_channel_for(hostname_copy);
 
     struct ResolverChildQuery *query = calloc(1, sizeof(*query));
     if (query == NULL) {
@@ -2642,8 +2649,9 @@ resolver_child_start_dot_bootstrap(struct ev_loop *loop) {
         };
         debug_log("resolver child: looking up DoT nameserver %s",
                 server->lookup_hostname);
-        ares_getaddrinfo(child_channel, server->lookup_hostname, port_str,
-                &hints, resolver_child_dot_lookup_cb, (void *)(uintptr_t)i);
+        ares_getaddrinfo(resolver_child_channel_for(server->lookup_hostname),
+                server->lookup_hostname, port_str, &hints,
+                resolver_child_dot_lookup_cb, (void *)(uintptr_t)i);
     }
 
     resolver_child_schedule_timeout(loop);
