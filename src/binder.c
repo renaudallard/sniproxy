@@ -121,6 +121,7 @@ union binder_request_buffer {
 static int binder_sock = -1; /* socket to binder */
 static int binder_child_sock = -1; /* in the binder, its socket */
 static pid_t binder_pid = -1;
+static int binder_had_root = 0;     /* when it was started */
 #if defined(__FreeBSD__) && defined(HAVE_CAPSICUM)
 /* Set once the startup has limited the rights on the IPC socket, so the
  * socket of a restarted binder gets the same limits. */
@@ -425,6 +426,7 @@ binder_spawn_child(void) {
     close(sockets[1]);
     binder_sock = sockets[0];
     binder_pid = pid;
+    binder_had_root = geteuid() == 0;
 
     if (ipc_crypto_channel_init(&binder_crypto_parent, BINDER_IPC_CHANNEL_ID,
                 IPC_CRYPTO_ROLE_PARENT) < 0) {
@@ -519,12 +521,15 @@ binder_child_ended(pid_t pid, int status) {
     binder_pid = -1;
 
     if (!(WIFSIGNALED(status) && WTERMSIG(status) == SIGTERM))
-        warn("The binder process ended: a reload may no longer be able to "
-                "bind privileged ports");
+        warn("The binder process ended%s", binder_had_root ?
+                ": a reload may no longer be able to bind privileged ports" :
+                "");
 }
 
 static int
 binder_restart_child(void) {
+    int had_root = binder_had_root;
+
     binder_cleanup_child(0);
 
     /* One still alive is discarded: killed outright and reaped by the
@@ -541,7 +546,7 @@ binder_restart_child(void) {
         return -1;
 
     /* Forked from the main process after it dropped root */
-    if (geteuid() != 0)
+    if (had_root && geteuid() != 0)
         warn("binder restarted without root: a reload can no longer "
                 "bind privileged ports or unix sockets in root's "
                 "directories");
