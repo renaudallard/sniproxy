@@ -562,8 +562,8 @@ resolver {
     nameserver dot://9.9.9.9/dns.quad9.net/tls1.2
 
     # Or cleartext upstreams. Do not mix them with dot:// entries: c-ares
-    # uses all servers as one failover pool, so a cleartext entry lets a
-    # failed TLS handshake fall back to unauthenticated DNS.
+    # uses all servers as one failover pool, so once the dot:// server
+    # fails a query, others go out as unauthenticated DNS.
     # nameserver 8.8.8.8
     # nameserver 2001:4860:4860::8888
 

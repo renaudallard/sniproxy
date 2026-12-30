@@ -273,6 +273,8 @@ configuration. IPv4 and IPv6 ranges may be mixed freely, and
 IPv4-mapped IPv6 addresses are matched against IPv4 rules; a range
 written in that form, such as ::ffff:192.0.2.0/120, is read as the
 IPv4 range it stands for.
+One address of a hostname is picked before it is checked, so a name with
+addresses of which some are refused fails now and then.
 Connections denied by the backend ACL are logged and closed at once, after
 the error for a backend that is not available; DTLS sessions are dropped.
 The backend ACL is reloaded on SIGHUP.
@@ -409,11 +411,14 @@ Multiple \fBnameserver\fR directives may be supplied. Optional
 \fBresolv.conf\fR(5), and are used the way the system resolver uses
 them: a hostname with at least as many dots as the ndots option there
 (1 by default) is first looked up as it is, and the search domains are
-appended in turn only if that fails; a hostname with fewer dots is
-tried with the search domains first. They only apply to the hostnames
+appended in turn only if there is no such name; a hostname with fewer dots
+is tried with the search domains first. Unlike the system resolver may, the
+search does not go on past a name whose servers fail or refuse the query.
+The search domains only apply to the hostnames
 of the configuration: a name a client asks a \fB*\fR table entry for
 is looked up as it is, so that it cannot reach a host of a search
-domain by a short name.
+domain by a short name. Names in \fI/etc/hosts\fR are always found there
+first, also those clients ask for.
 .PP
 A plain \fBnameserver\fR must be an IP address. An IPv6 link-local one is not
 used, which is logged, as it needs an interface: it can only be given in
@@ -444,7 +449,8 @@ once, and once three have died in quick succession, after a delay that
 doubles each time, from one second up to 30, until one keeps running.
 Up to four of the
 addresses it finds are used, those the host can reach first, and queries
-move on to the next one when a server does not answer.
+move on to the next one when a server does not answer. The hostname is not
+looked up again until the resolver process is started again.
 .PP
 Each DNS-over-TLS lookup not answered from the c-ares cache, which is
 off unless \fBcache_ttl\fR turns it on, opens a new
@@ -468,8 +474,9 @@ All configured nameservers form a single failover pool. One
 \fBdot://\fR hostname that cannot be looked up stops every lookup all the
 same, also those another server could answer, so give addresses when
 listing more than one server. Listing a cleartext
-nameserver alongside a \fBdot://\fR one therefore allows queries to fall back
-to unauthenticated DNS if the TLS handshake fails; a warning is logged for
+nameserver alongside a \fBdot://\fR one therefore lets queries go out as
+unauthenticated DNS for a while after the \fBdot://\fR server failed one,
+which a client can bring about with a name of its own; a warning is logged for
 such a configuration. List only \fBdot://\fR entries to require
 DNS-over-TLS.
 .PP
@@ -1013,13 +1020,16 @@ on the client's IP address. When a DNS lookup for a
 wildcard or hostname backend returns multiple A/AAAA records, the
 record is chosen by hashing the client IP so the same client reaches
 the same backend. This is useful for session persistence with DNS
-round-robin backends. For a name with both A and AAAA records set a
+round-robin backends. Only the first 64 addresses of an answer are used, so
+with more of them, in an order that changes, a client does not keep its
+backend. For a name with both A and AAAA records set a
 resolver \fBmode\fR as well: in the default one the first family to
 answer is used, which can differ from one lookup to the next. The hash is
 seeded randomly when sniproxy starts,
 so the mapping changes on restart and differs between instances sharing
 a port with reuseport. DTLS sessions do not use it. The default is off:
-each connection then gets one of the records picked at random.
+each lookup then picks one of the records at random, for all the
+connections that wait for it.
 .SH CAVEATS
 .SS HTTP/2 CONNECTION COALESCING
 HTTP/2 clients may reuse an existing TLS connection for a different hostname

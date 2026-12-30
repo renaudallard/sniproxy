@@ -96,9 +96,9 @@ Median of the per-run median answer time over UDP, in ms:
 
 ## What this means for sniproxy
 
-sniproxy opens a new DoT connection for each lookup that c-ares does not
-answer from its cache, sends one query on it and closes it once
-answered. With Quad9 as a `dot://` nameserver about 4% of lookups of
+sniproxy opens a new DoT connection for a lookup that c-ares does not
+answer from its cache, and closes it once answered. Lookups that start
+meanwhile share it, and lose it together. With Quad9 as a `dot://` nameserver about 4% of lookups of
 names Quad9 has not cached lose their connection (3 of 80 in the "one"
 pattern above), and c-ares retries them, which costs a new TCP and TLS handshake. Keeping a connection open
 for several lookups would make it worse: Quad9 drops every query waiting

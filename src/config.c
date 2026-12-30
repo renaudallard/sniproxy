@@ -2233,8 +2233,8 @@ end_resolver_stanza(struct Config *config, struct ResolverConfig *resolver) {
     config->seen_resolver = 1;
 
     /* c-ares treats all configured servers as one failover pool, so a
-     * cleartext entry alongside a dot:// one lets a broken TLS handshake
-     * fall back to unauthenticated DNS without any further notice. */
+     * cleartext entry alongside a dot:// one gets the queries once that one
+     * failed any, without any further notice. */
     int have_dot = 0;
     int have_cleartext = 0;
     for (int i = 0; resolver->nameservers != NULL &&
