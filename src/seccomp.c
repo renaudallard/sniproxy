@@ -353,17 +353,18 @@ allow_ioctl(scmp_filter_ctx ctx) {
 
 /* The requests of a helper: libc asks whether a stream is a terminal and for
  * the name or number of an interface, a library how much there is to read,
- * and makes a socket non-blocking. FIOSETOWN and FIOASYNC would have the
- * kernel send signals to another process, as with allow_helper_fcntl(). */
+ * and makes a socket non-blocking, except for the binder, see
+ * allow_helper_fcntl(). FIOSETOWN and FIOASYNC would have the kernel send
+ * signals to another process, as explained there too. */
 static int
-allow_helper_ioctl(scmp_filter_ctx ctx) {
+allow_helper_ioctl(scmp_filter_ctx ctx, int binder) {
     static const unsigned int requests[] = {
-        FIONREAD, FIONBIO, TCGETS, TIOCGWINSZ, SIOCGIFINDEX, SIOCGIFNAME,
+        FIONREAD, TCGETS, TIOCGWINSZ, SIOCGIFINDEX, SIOCGIFNAME, FIONBIO,
     };
+    size_t count = sizeof(requests) / sizeof(requests[0]) - (binder ? 1 : 0);
     int rc = 0;
 
-    for (size_t i = 0; rc == 0 && i < sizeof(requests) / sizeof(requests[0]);
-            i++)
+    for (size_t i = 0; rc == 0 && i < count; i++)
         rc = seccomp_rule_add(ctx, SCMP_ACT_ALLOW, SCMP_SYS(ioctl), 1,
                 SCMP_A1(SCMP_CMP_MASKED_EQ, 0xffffffff, requests[i]));
 #ifdef TCGETS2
@@ -379,17 +380,19 @@ allow_helper_ioctl(scmp_filter_ctx ctx) {
     return rc;
 }
 
-/* The descriptor and status flags, and with dup a copy of a descriptor. The
- * kernel signals the owner of a descriptor when data arrives, and F_SETOWN
- * could make the main process the owner of a helper's socket, F_SETSIG
- * SIGKILL the signal. O_ASYNC, which turns this on, is refused too, as the
- * owner of a terminal is all of its foreground processes. */
+/* The descriptor and status flags, and a copy of a descriptor. The kernel
+ * signals the owner of a descriptor when data arrives, and F_SETOWN could
+ * make the main process the owner of a helper's socket, F_SETSIG SIGKILL
+ * the signal. O_ASYNC, which turns this on, is refused too, as the owner of
+ * a terminal is all of its foreground processes. The binder may only look
+ * at the status flags: the main process shares them for the listening
+ * sockets it is given, and would wait in accept() without O_NONBLOCK. */
 static int
-allow_helper_fcntl(scmp_filter_ctx ctx, int dup) {
+allow_helper_fcntl(scmp_filter_ctx ctx, int binder) {
     static const int commands[] = {
         F_GETFD, F_SETFD, F_GETFL, F_DUPFD, F_DUPFD_CLOEXEC,
     };
-    size_t count = sizeof(commands) / sizeof(commands[0]) - (dup ? 0 : 2);
+    size_t count = sizeof(commands) / sizeof(commands[0]) - (binder ? 2 : 0);
     int rc = 0;
 
     for (size_t i = 0; rc == 0 && fcntl_syscalls[i] != NULL; i++) {
@@ -399,7 +402,7 @@ allow_helper_fcntl(scmp_filter_ctx ctx, int dup) {
         for (size_t c = 0; rc == 0 && c < count; c++)
             rc = seccomp_rule_add(ctx, SCMP_ACT_ALLOW, nr, 1,
                     SCMP_A1(SCMP_CMP_EQ, commands[c]));
-        if (rc == 0)
+        if (rc == 0 && !binder)
             rc = seccomp_rule_add(ctx, SCMP_ACT_ALLOW, nr, 2,
                     SCMP_A1(SCMP_CMP_EQ, F_SETFL),
                     SCMP_A2(SCMP_CMP_MASKED_EQ, O_ASYNC, 0));
@@ -639,7 +642,7 @@ allow_binder_descriptors(scmp_filter_ctx ctx) {
                 SCMP_A0(SCMP_CMP_MASKED_EQ, 0xffffffff, 0));
 
     if (rc == 0)
-        rc = allow_helper_fcntl(ctx, 0);
+        rc = allow_helper_fcntl(ctx, 1);
 
     return rc;
 }
@@ -767,7 +770,7 @@ add_rules(scmp_filter_ctx ctx, enum seccomp_process_type type) {
     if ((rc = allow_syscalls(ctx, common_syscalls)) < 0 ||
         (rc = allow_syscalls(ctx, poll_syscalls)) < 0 ||
         (rc = type == SECCOMP_PROCESS_MAIN ? allow_ioctl(ctx) :
-         allow_helper_ioctl(ctx)) < 0 ||
+         allow_helper_ioctl(ctx, type == SECCOMP_PROCESS_BINDER)) < 0 ||
         (type != SECCOMP_PROCESS_BINDER &&
          (rc = allow_syscalls(ctx, read_syscalls)) < 0)) {
         return rc;
@@ -811,7 +814,7 @@ add_rules(scmp_filter_ctx ctx, enum seccomp_process_type type) {
                 (rc = allow_syscalls(ctx, fs_write_syscalls)) < 0 ||
                 (rc = allow_fchmod(ctx)) < 0 ||
                 (rc = allow_syscalls(ctx, descriptor_syscalls)) < 0 ||
-                (rc = allow_helper_fcntl(ctx, 1)) < 0 ||
+                (rc = allow_helper_fcntl(ctx, 0)) < 0 ||
                 (rc = allow_syscalls(ctx, privilege_syscalls)) < 0) {
                 return rc;
             }
@@ -829,7 +832,7 @@ add_rules(scmp_filter_ctx ctx, enum seccomp_process_type type) {
                 (rc = allow_syscalls(ctx, event_syscalls)) < 0 ||
                 (rc = allow_syscalls(ctx, fs_misc_syscalls)) < 0 ||
                 (rc = allow_syscalls(ctx, descriptor_syscalls)) < 0 ||
-                (rc = allow_helper_fcntl(ctx, 1)) < 0 ||
+                (rc = allow_helper_fcntl(ctx, 0)) < 0 ||
                 (rc = allow_syscalls(ctx, dir_read_syscalls)) < 0) {
                 return rc;
             }

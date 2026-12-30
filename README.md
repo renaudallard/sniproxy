@@ -176,7 +176,9 @@ SNIProxy runs as four cooperating processes:
    another user's socket holds, as it would refuse that user: a
    compromised main loop cannot have it take over the port of another
    service. It never binds a multicast group, whose ports the kernel
-   lets root share with any user's socket.
+   lets root share with any user's socket. Only there could a
+   compromised binder hold up the main loop, by making a listening
+   socket it handed over blocking.
 3. **`sniproxy-logger`**: writes the log files. The main loop sends it
    log lines over an encrypted, authenticated Unix socket.
 4. **`sniproxy-resolver`**: runs c-ares for async DNS and DNS-over-TLS.
@@ -935,7 +937,9 @@ afterthought.
   that sends before it is bound can be given the port of such a
   listener, except where setsockopt() can go through socketcall(2). No
   helper may send another process a signal, nor have the kernel do so by
-  making it the owner of a descriptor. The binder may only
+  making it the owner of a descriptor. Nor may the binder make a socket
+  blocking: the main process shares that flag for the listening sockets
+  it was given, and would wait in accept(). The binder may only
   receive and send with sendmsg() on its IPC socket, descriptor 0, which
   it may neither close nor replace, and read nothing, so that a socket
   it binds to a `reuseport` dtls listener's address does not simply

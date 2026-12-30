@@ -549,6 +549,23 @@ binder_dupfd(void) {
     (void)fcntl(1, F_DUPFD_CLOEXEC, 10);
 }
 
+/* The main process shares the status flags of its listening sockets */
+static void
+binder_setfl(void) {
+    if (seccomp_install_filter(SECCOMP_PROCESS_BINDER) < 0)
+        _exit(1);
+    (void)fcntl(1, F_SETFL, 0);
+}
+
+static void
+binder_fionbio(void) {
+    int off = 0;
+
+    if (seccomp_install_filter(SECCOMP_PROCESS_BINDER) < 0)
+        _exit(1);
+    (void)ioctl(1, FIONBIO, &off);
+}
+
 static void
 binder_sendto_address(void) {
     struct sockaddr_in sin;
@@ -795,13 +812,13 @@ test_helper_descriptors(void) {
     int available;
 
     if (fd < 0 || flags < 0 || fcntl(fd, F_GETFD) < 0 ||
-            fcntl(fd, F_SETFD, FD_CLOEXEC) != 0 ||
-            fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0)
+            fcntl(fd, F_SETFD, FD_CLOEXEC) != 0)
         return 1;
     (void)isatty(fd);
     (void)ioctl(fd, FIONREAD, &available);
     if (helper_type != SECCOMP_PROCESS_BINDER &&
-            fcntl(fd, F_DUPFD_CLOEXEC, 3) < 0)
+            (fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0 ||
+            fcntl(fd, F_DUPFD_CLOEXEC, 3) < 0))
         return 1;
     if (helper_type == SECCOMP_PROCESS_RESOLVER) {
         char name[IF_NAMESIZE];
@@ -913,7 +930,9 @@ main(void) {
             expect_killed(binder_access) != 0 ||
             expect_killed(binder_statfs) != 0 ||
             expect_killed(binder_dup) != 0 ||
-            expect_killed(binder_dupfd) != 0)
+            expect_killed(binder_dupfd) != 0 ||
+            expect_killed(binder_setfl) != 0 ||
+            expect_killed(binder_fionbio) != 0)
         return 1;
 
     if (!socket_multiplexed &&
