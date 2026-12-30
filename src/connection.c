@@ -917,15 +917,16 @@ connection_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
              */
             break;
         } while (buffer_room(input_buffer));
+        int error = errno;
 
         if (read_activity)
             reset_idle_timer(con, loop);
 
-        if (bytes_received < 0 && !IS_TEMPORARY_SOCKERR(errno)) {
+        if (bytes_received < 0 && !IS_TEMPORARY_SOCKERR(error)) {
             if (is_client) {
-                client_failed(con, loop, errno);
+                client_failed(con, loop, error);
             } else {
-                warn_backend_failed(con, strerror(errno));
+                warn_backend_failed(con, strerror(error));
                 server_failed(con, loop);
             }
             revents = 0; /* Clear revents so we don't try to send */
@@ -959,12 +960,13 @@ connection_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
             /* See comment above for receive side. */
             break;
         } while (buffer_len(output_buffer));
+        int error = errno;
 
         if (write_activity)
             reset_idle_timer(con, loop);
 
-        if (bytes_transmitted < 0 && !IS_TEMPORARY_SOCKERR(errno)) {
-            int error = send_error(w->fd, errno);
+        if (bytes_transmitted < 0 && !IS_TEMPORARY_SOCKERR(error)) {
+            error = send_error(w->fd, error);
 
             if (is_client) {
                 client_failed(con, loop, error);
