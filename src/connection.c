@@ -329,7 +329,7 @@ static uint32_t hash_sockaddr_ip_seeded(const struct sockaddr_storage *,
         uint32_t, uint32_t *, int *);
 static int conn_count_allow(const struct sockaddr_storage *,
         enum conn_count_kind);
-static void conn_count_increment(const struct sockaddr_storage *,
+static int conn_count_increment(const struct sockaddr_storage *,
         enum conn_count_kind);
 static void conn_count_decrement(const struct sockaddr_storage *,
         enum conn_count_kind);
@@ -581,6 +581,20 @@ accept_connection(struct Listener *listener, struct ev_loop *loop) {
                     strerror(errno));
     }
 
+    con->peer_addr = con->client.addr;
+    con->per_ip_counted = conn_count_increment(&con->peer_addr,
+            CONN_COUNT_TCP);
+    if (!con->per_ip_counted) {
+        char addrbuf[INET6_ADDRSTRLEN];
+
+        (log_due(&last_limit_notice, now) ? warn : info)(
+                "No memory to count the connections of %s, refusing this one",
+                format_sockaddr_ip(&con->client.addr, addrbuf,
+                        sizeof(addrbuf)));
+        rc = 1;
+        goto cleanup;
+    }
+
     /* Avoiding type-punned pointer warning */
     struct ev_io *client_watcher = &con->client.watcher;
     ev_io_init(client_watcher, connection_cb, sockfd, EV_READ);
@@ -588,11 +602,8 @@ accept_connection(struct Listener *listener, struct ev_loop *loop) {
     con->state = ACCEPTED;
     con->established_timestamp = monotonic_now();
 
-    con->peer_addr = con->client.addr;
-
     TAILQ_INSERT_HEAD(&connections, con, entries);
     connection_account_add();
-    conn_count_increment(&con->peer_addr, CONN_COUNT_TCP);
     start_buffer_shrink_timer(loop);
 
     ev_io_start(loop, client_watcher);
@@ -1678,7 +1689,8 @@ static void
 conn_count_recount(void) {
     struct Connection *con;
     TAILQ_FOREACH(con, &connections, entries)
-        conn_count_increment(&con->peer_addr, CONN_COUNT_TCP);
+        con->per_ip_counted = conn_count_increment(&con->peer_addr,
+                CONN_COUNT_TCP);
 
     udp_sessions_recount_per_ip();
 }
@@ -1798,36 +1810,38 @@ conn_count_allow(const struct sockaddr_storage *addr,
     return 1;
 }
 
-static void
+/* Returns 0 when the connection could not be counted */
+static int
 conn_count_increment(const struct sockaddr_storage *addr,
         enum conn_count_kind kind) {
     if (per_ip_max_connections_limit == 0)
-        return;
+        return 1;
 
     if (addr->ss_family != AF_INET && addr->ss_family != AF_INET6)
-        return;
+        return 1;
 
     struct ConnCountBucket key;
     size_t chain_length;
     struct ConnCountBucket **pp = conn_count_find(addr, &key, &chain_length);
     if (*pp != NULL) {
         (*pp)->count[kind]++;
-        return;
+        return 1;
     }
 
     if (chain_length >= CONN_COUNT_MAX_CHAIN_LENGTH) {
         warn("Per-IP connection count hash chain too long (bucket %zu)",
                 (size_t)(key.addr_hash % CONN_COUNT_TABLE_SIZE));
-        return;
+        return 0;
     }
 
     struct ConnCountBucket *b = conn_count_bucket_acquire();
     if (b == NULL)
-        return;
+        return 0;
 
     *b = key;
     b->count[kind] = 1;
     *pp = b;
+    return 1;
 }
 
 static void
@@ -2096,9 +2110,9 @@ connections_udp_session_count_allow(const struct sockaddr_storage *addr) {
     return conn_count_allow(addr, CONN_COUNT_UDP);
 }
 
-void
+int
 connections_udp_session_count_increment(const struct sockaddr_storage *addr) {
-    conn_count_increment(addr, CONN_COUNT_UDP);
+    return conn_count_increment(addr, CONN_COUNT_UDP);
 }
 
 void
@@ -3572,7 +3586,8 @@ finish_connection(struct Connection *con, struct ev_loop *loop) {
     close_connection(con, loop);
     TAILQ_REMOVE(&connections, con, entries);
     connection_account_remove();
-    conn_count_decrement(&con->peer_addr, CONN_COUNT_TCP);
+    if (con->per_ip_counted)
+        conn_count_decrement(&con->peer_addr, CONN_COUNT_TCP);
 
     if (con->listener->access_log)
         log_connection(con);

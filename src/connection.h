@@ -103,6 +103,7 @@ struct Connection {
     int client_eof, server_eof;
     int client_shut, server_shut;   /* shutdown(SHUT_WR) done on that socket */
     int reset_client;   /* the answer was cut short: reset the client */
+    int per_ip_counted; /* against per_ip_max_connections */
     struct ResolvQuery *query_handle;
     ev_tstamp established_timestamp;
     enum proxy_protocol_mode use_proxy_header;
@@ -170,7 +171,7 @@ void connections_set_tcp_fastopen(int enabled);
 int connections_udp_session_rate_limit_allow(const struct sockaddr_storage *,
         ev_tstamp now);
 int connections_udp_session_count_allow(const struct sockaddr_storage *);
-void connections_udp_session_count_increment(const struct sockaddr_storage *);
+int connections_udp_session_count_increment(const struct sockaddr_storage *);
 void connections_udp_session_count_decrement(const struct sockaddr_storage *);
 
 #define CONNECTION_DEFAULT_HEADER_TIMEOUT 5.0
