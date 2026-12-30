@@ -810,6 +810,23 @@ int main(void) {
             partial_len - 4) == 0);
     assert(http_protocol->request_may_complete(partial, partial_len,
             partial_len) == 0);
+    /* What is no request is refused as early in pieces as in one */
+    static const char *const none[] = { "M]-abc", "PROXY TCP4", "GET\tx",
+        "\r\nab\x01", "abcdefghijklmnopqrstuvwxyzabcdefghijklmn\x80" };
+    for (size_t j = 0; j < sizeof(none) / sizeof(none[0]); j++) {
+        size_t len = strlen(none[j]), parsed = 0;
+        result = -1;
+        for (size_t have = 1; have <= len && result == -1; have++) {
+            if (parsed == 0 || http_protocol->request_may_complete(none[j],
+                        have, parsed))
+                result = http_protocol->parse_packet(none[j], have,
+                        &hostname);
+            parsed = have;
+        }
+        assert(result == -5);
+        assert(http_protocol->parse_packet(none[j], len, &hostname) == -5);
+    }
+
     static const char more[] = "GET / HTTP/1.1\r\nX-Pad: aaaa\r\n";
     assert(http_protocol->request_may_complete(more, sizeof(more) - 1,
             partial_len) == 1);
