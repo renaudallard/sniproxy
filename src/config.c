@@ -2079,12 +2079,14 @@ accept_resolver_nameserver(struct ResolverConfig *resolver, const char *nameserv
     memset(&ss, 0, sizeof(ss));
     if (sa != NULL)
         memcpy(&ss, sa, address_sa_len(ns_address));
-    if (address_is_ipv6_link_local(ns_address))
+    const struct in6_addr *ns_in6 = ss.ss_family == AF_INET6 ?
+            &((const struct sockaddr_in6 *)&ss)->sin6_addr : NULL;
+    /* c-ares does not take one with the number of its interface either */
+    if (ns_in6 != NULL && IN6_IS_ADDR_LINKLOCAL(ns_in6))
         warn("resolver nameserver '%s' is not used: a link-local address "
                 "needs an interface, which only resolv.conf can give",
                 nameserver);
-    else if (sa != NULL && sa->sa_family == AF_INET6 && IN6_IS_ADDR_SITELOCAL(
-                &((const struct sockaddr_in6 *)sa)->sin6_addr))
+    else if (ns_in6 != NULL && IN6_IS_ADDR_SITELOCAL(ns_in6))
         warn("resolver nameserver '%s' is not used: c-ares refuses "
                 "site-local addresses", nameserver);
     else if (sockaddr_is_multicast(&ss) || (ss.ss_family == AF_INET &&
