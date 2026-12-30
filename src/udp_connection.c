@@ -948,9 +948,13 @@ udp_resolv_cb(struct Address *result, void *data) {
 
     if (result == NULL) {
         const char *hn = address_hostname(cb_data->address);
+        char client[INET6_ADDRSTRLEN + 8];
         static ev_tstamp last_logged;
         if (log_due(&last_logged, ev_now(loop)))
-            notice("UDP: unable to resolve %s: %s", hn ? hn : "(unknown)",
+            notice("UDP: unable to resolve %s for %s: %s",
+                    hn ? hn : "(unknown)",
+                    display_sockaddr(&session->client_addr,
+                        session->client_addr_len, client, sizeof(client)),
                     resolv_error());
         udp_session_destroy(session, loop);
         return;

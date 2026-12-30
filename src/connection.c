@@ -3240,8 +3240,12 @@ resolv_cb(struct Address *result, void *data) {
 
     if (result == NULL) {
         const char *hostname = address_hostname(cb_data->address);
-        notice("unable to resolve %s, closing connection: %s",
-                hostname != NULL ? hostname : "(unknown)", resolv_error());
+        char client[INET6_ADDRSTRLEN + 8];
+        notice("unable to resolve %s for %s, closing connection: %s",
+                hostname != NULL ? hostname : "(unknown)",
+                display_sockaddr(&con->client.addr, con->client.addr_len,
+                    client, sizeof(client)),
+                resolv_error());
         abort_connection(con, loop);
     } else {
         if (!address_is_sockaddr(result)) {
@@ -3472,12 +3476,7 @@ initiate_server_connect(struct Connection *con, struct ev_loop *loop) {
         result = backend_socket_add(con, sockfd);
 
     if (result < 0) {
-        char server[ADDRESS_BUFFER_SIZE];
-        warn("Failed to open connection to %s: %s",
-                display_sockaddr(&con->server.addr,
-                    con->server.addr_len,
-                    server, sizeof(server)),
-                strerror(errno));
+        warn_backend_failed(con, strerror(errno));
         close(sockfd);
         abort_connection(con, loop);
         return;
