@@ -1373,7 +1373,7 @@ obtain_file_sink(const char *filepath) {
 
     int fd_for_child = -1;
 
-    if (!logger_process_enabled || !logger_parent_fs_locked) {
+    if (!logger_parent_fs_locked) {
         struct stat st;
 
         /* Ended by a signal before it hands its log files over, a start as
