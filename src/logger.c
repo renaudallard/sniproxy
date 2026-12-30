@@ -218,6 +218,7 @@ static struct ipc_crypto_state logger_crypto_child;
 static uint32_t next_sink_id = 1;
 static int logger_process_enabled = 0;
 static int logger_process_failed = 0;
+static int initializing = 0;    /* init_default_logger() runs */
 /* Our end of the socket of a logger killed for not answering, kept until
  * it is gone: in a write to a file system that hangs it only dies once the
  * write returns */
@@ -1192,7 +1193,6 @@ stderr_has_room(void) {
 
 static void
 init_default_logger(void) {
-    static int initializing = 0;
     struct Logger *logger = NULL;
 
     if (default_logger != NULL)
@@ -2547,6 +2547,14 @@ logger_child_handle_message(int sockfd, struct logger_ipc_header *header,
 static void
 logger_child_main(int sockfd) {
     helper_install_crash_handler("logger child");
+
+    /* What this process has to say itself goes to standard error: not to a
+     * logger it would start, nor to files of the main process, which are
+     * closed here */
+    default_logger = NULL;
+    initializing = 0;
+    logger_process_failed = 1;
+
 #ifdef __linux__
     (void)prctl(PR_SET_NAME, "sniproxy-logger", 0, 0, 0);
 #endif
