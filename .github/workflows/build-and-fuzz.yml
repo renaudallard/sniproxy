@@ -147,7 +147,7 @@ jobs:
         uses: actions/checkout@v6
 
       - name: Build and test on FreeBSD
-        uses: cross-platform-actions/action@v0.31.0
+        uses: cross-platform-actions/action@3fbf2723ff48aac8defe0070706f36088999fd47 # v0.31.0
         with:
           operating_system: freebsd
           # Highest version the pinned builder ships an image for; see
