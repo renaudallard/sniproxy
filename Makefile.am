@@ -5,4 +5,7 @@ SUBDIRS = src \
           tests \
           scripts
 
-EXTRA_DIST = COPYING.huffman
+EXTRA_DIST = ARCHITECTURE.md \
+             COPYING.huffman \
+             DNS-PROVIDERS.md \
+             SANITIZERS.md
