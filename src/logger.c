@@ -2518,7 +2518,7 @@ logger_child_handle_message(int sockfd, struct logger_ipc_header *header,
                     .payload_len = 0,
                 };
                 uint8_t frame[IPC_CRYPTO_OVERHEAD + sizeof(pong)];
-                (void)ipc_crypto_send_answer(&logger_crypto_child, sockfd,
+                (void)ipc_crypto_send_retry(&logger_crypto_child, sockfd,
                         &pong, sizeof(pong), frame, sizeof(frame), -1);
             }
             break;

@@ -163,6 +163,15 @@ main(void) {
     assert(strstr(text, "line two") == NULL);
     assert(strstr(text, "line three") != NULL);
 
+    /* Nor is the logger replaced when there is no memory for a new key */
+    fail_rekey();
+    notice("line of the failed rekey");
+    notice("line of the new key");
+    assert(appears(path, "line of the new key"));
+    read_file(path, text, sizeof(text));
+    assert(strstr(text, "line of the failed rekey") == NULL);
+    assert(logger_process_is_active());
+
     /* The count is not hidden by the priority of the log */
     set_logger_priority(logger, LOG_ERR);
     for (int i = 0; i < 3; i++) {

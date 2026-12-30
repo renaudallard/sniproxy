@@ -1,5 +1,5 @@
 /* The IPC of sniproxy, with sends that fail on demand as they do when the
- * kernel is out of memory */
+ * kernel is out of memory, and a rekey that fails for the same reason */
 
 #include <assert.h>
 #include <errno.h>
@@ -18,6 +18,8 @@ static struct {
     volatile int ms;
     volatile long long until;
     volatile int failed;
+    volatile time_t ahead;
+    volatile int fail_malloc;
 } *shared;
 
 static long long
@@ -52,6 +54,14 @@ failed_sends(void) {
     return shared->failed;
 }
 
+/* Have the next message of the test start a new key, as a week later, and find
+ * no memory for it */
+void
+fail_rekey(void) {
+    shared->ahead += 8 * 24 * 60 * 60;
+    shared->fail_malloc = 1;
+}
+
 /* The helper process that sent last */
 pid_t
 last_helper(void) {
@@ -77,5 +87,23 @@ failing_sendmsg(int fd, const struct msghdr *msg, int flags) {
     return sendmsg(fd, msg, flags);
 }
 
+static time_t
+time_ahead(time_t *now) {
+    return time(now) + shared->ahead;
+}
+
+static void *
+failing_malloc(size_t size) {
+    if (shared->fail_malloc && getpid() == shared->test) {
+        shared->fail_malloc = 0;
+        errno = ENOMEM;
+        return NULL;
+    }
+
+    return malloc(size);
+}
+
 #define sendmsg failing_sendmsg
+#define time time_ahead
+#define malloc failing_malloc
 #include "../src/ipc_crypto.c"

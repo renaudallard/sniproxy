@@ -88,8 +88,8 @@ struct __attribute__((__packed__)) ipc_frame_header {
 #define IPC_CRYPTO_MAX_GENERATION_GAP 2
 
 /* The main process waits meanwhile, and so do all clients */
-#define IPC_CRYPTO_ANSWER_TRIES 10
-#define IPC_CRYPTO_ANSWER_PAUSE_MS 10
+#define IPC_CRYPTO_RETRY_TRIES 10
+#define IPC_CRYPTO_RETRY_PAUSE_MS 10
 
 /* HKDF-SHA256 key derivation function.
  * This replaces raw SHA256 hashing with proper HKDF as per RFC 5869.
@@ -781,7 +781,9 @@ ipc_crypto_send_msg(struct ipc_crypto_state *state, int sockfd,
 
     if (ipc_crypto_seal(state, payload, payload_len, frame, frame_size,
                 &frame_len) < 0) {
-        errno = EPROTO;
+        /* The new key of a rekey could not be derived, and nothing was
+         * sent: the next message tries again */
+        errno = ENOMEM;
         return -1;
     }
 
@@ -845,18 +847,18 @@ ipc_crypto_send_may_retry(int error) {
 }
 
 int
-ipc_crypto_send_answer(struct ipc_crypto_state *state, int sockfd,
+ipc_crypto_send_retry(struct ipc_crypto_state *state, int sockfd,
         const void *payload, size_t payload_len, uint8_t *frame,
         size_t frame_size, int fd_to_send) {
     const struct timespec pause = {
-        0, IPC_CRYPTO_ANSWER_PAUSE_MS * 1000000L
+        0, IPC_CRYPTO_RETRY_PAUSE_MS * 1000000L
     };
 
     for (int tries = 1; ; tries++) {
         int rc = ipc_crypto_send_msg(state, sockfd, payload, payload_len,
                 frame, frame_size, fd_to_send);
         if (rc == 0 || !ipc_crypto_send_may_retry(errno) ||
-                tries == IPC_CRYPTO_ANSWER_TRIES)
+                tries == IPC_CRYPTO_RETRY_TRIES)
             return rc;
         nanosleep(&pause, NULL);
     }

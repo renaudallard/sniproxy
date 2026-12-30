@@ -82,9 +82,9 @@ int ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
 int ipc_crypto_send_msg(struct ipc_crypto_state *state, int sockfd,
         const void *payload, size_t payload_len, uint8_t *frame,
         size_t frame_size, int fd_to_send);
-/* The same for a helper that owes the main process an answer: while the kernel
- * has no memory for it, try again for a tenth of a second. */
-int ipc_crypto_send_answer(struct ipc_crypto_state *state, int sockfd,
+/* The same for a request to a helper or its answer, which must not get lost:
+ * while there is no memory for it, try again for a tenth of a second. */
+int ipc_crypto_send_retry(struct ipc_crypto_state *state, int sockfd,
         const void *payload, size_t payload_len, uint8_t *frame,
         size_t frame_size, int fd_to_send);
 /* Whether a send that failed with this errno sent nothing, for want of room or

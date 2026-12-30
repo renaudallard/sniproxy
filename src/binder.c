@@ -317,7 +317,7 @@ static int
 binder_send_request(const void *request, size_t len) {
     uint8_t frame[BINDER_IPC_MAX_FRAME];
 
-    if (ipc_crypto_send_msg(&binder_crypto_parent, binder_sock, request, len,
+    if (ipc_crypto_send_retry(&binder_crypto_parent, binder_sock, request, len,
                 frame, sizeof(frame), -1) < 0) {
         binder_drain_log();
         return -1;
@@ -732,7 +732,7 @@ binder_main(int sockfd) {
 
         /* The answer is what went wrong, or a zero byte, which the socket
          * of a bind comes with */
-        rc = ipc_crypto_send_answer(&binder_crypto_child, sockfd, error,
+        rc = ipc_crypto_send_retry(&binder_crypto_child, sockfd, error,
                 error[0] != '\0' ? strlen(error) : 1, frame, sizeof(frame),
                 fd);
         /* The main process would wait for the answer until its timeout */

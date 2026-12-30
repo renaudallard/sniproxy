@@ -144,6 +144,17 @@ test_binder_no_memory_to_answer(int port) {
     fail_sends(FAIL_HELPER, 0);
     assert(last_helper() == binder);
 
+    /* Nor is it given up for a request there is no memory for at first */
+    port = free_port();
+    fail_sends(FAIL_MAIN, 40);
+    test_binder(port);
+    assert(failed_sends() > 0);
+    fail_sends(FAIL_MAIN, 0);
+    port = free_port();
+    fail_rekey();
+    test_binder(port);
+    assert(last_helper() == binder);
+
     return 0;
 }
 
