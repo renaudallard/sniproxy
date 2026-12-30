@@ -704,25 +704,31 @@ main(int argc, char **argv) {
     }
 #endif
 
+    int leftover = 0;
     if (background_flag) {
-        int leftover = config->pidfile != NULL ?
-                pidfile_remove_stale(config->pidfile) : 0;
+        if (config->pidfile != NULL)
+            leftover = pidfile_remove_stale(config->pidfile);
         if (leftover < 0)
             fatal("PID file %s names a running process; "
                     "is another instance already running?", config->pidfile);
 
         daemonize();
+    }
 
+    /* Held back until the event loop handles them, or the pidfile and the
+     * unix sockets made from here on would stay */
+    sigaddset(&mask, SIGTERM);
+    sigaddset(&mask, SIGINT);
+    (void)sigprocmask(SIG_BLOCK, &mask, NULL);
 
-        if (config->pidfile != NULL &&
-                write_pidfile(config->pidfile, getpid(), leftover == 0) == 0) {
-            /* Register atexit so a fatal() between here and the normal
-             * shutdown path still removes the pidfile. Only arm cleanup
-             * when we actually created the file, so a failed write never
-             * removes a pidfile owned by another instance. */
-            pidfile_path_at_exit = config->pidfile;
-            atexit(pidfile_cleanup);
-        }
+    if (background_flag && config->pidfile != NULL &&
+            write_pidfile(config->pidfile, getpid(), leftover == 0) == 0) {
+        /* Register atexit so a fatal() between here and the normal
+         * shutdown path still removes the pidfile. Only arm cleanup
+         * when we actually created the file, so a failed write never
+         * removes a pidfile owned by another instance. */
+        pidfile_path_at_exit = config->pidfile;
+        atexit(pidfile_cleanup);
     }
 
 #ifdef __OpenBSD__
@@ -785,6 +791,7 @@ main(int argc, char **argv) {
     ev_signal_start(loop, &sigusr1_watcher);
     ev_signal_start(loop, &sigint_watcher);
     ev_signal_start(loop, &sigterm_watcher);
+    (void)sigprocmask(SIG_UNBLOCK, &mask, NULL);
     /* On the default loop libev reaps the children itself, and only hands
      * their status to child watchers */
     ev_child_init(&child_watcher, child_cb, 0, 0);
