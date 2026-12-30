@@ -86,6 +86,12 @@ sub main {
         [ "PROXY TCP4 192.0.2.1 192.0.2.2 1234 80\r\n", 1 ],
         [ "PROXY TCP6 2001:db8::1 2001:db8::2 1234 80\r\n", 1 ],
         [ "PROXY UNKNOWN\r\n", 1 ],
+        [ "PROXY UNKNOWN anything\r\n", 1 ],
+        [ "PROXY unknown\r\n", 0 ],
+        [ "PROXY tcp4 192.0.2.1 192.0.2.2 1234 80\r\n", 0 ],
+        [ "PROXY TCP4 192.0.2.1 192.0.2.2 0 80\r\n", 1 ],
+        [ "PROXY TCP4 192.0.2.1 192.0.2.2 01234 80\r\n", 0 ],
+        [ "PROXY TCP4 192.0.2.1 192.0.2.2 1234 00\r\n", 0 ],
         [ "PROXY  TCP4 192.0.2.1 192.0.2.2 1234 80\r\n", 0 ],
         [ "PROXY TCP4 192.0.2.1  192.0.2.2 1234 80\r\n", 0 ],
         [ "PROXY TCP4\t192.0.2.1 192.0.2.2 1234 80\r\n", 0 ],
@@ -95,6 +101,12 @@ sub main {
         [ proxy_v2(0x31, "\x00" x 216), 1 ],
         [ proxy_v2(0x31, "\x00" x 215), 0 ],
         [ proxy_v2(0x31, ""), 0 ],
+        [ proxy_v2(0x00, ""), 1 ],
+        [ proxy_v2(0x01, ""), 0 ],
+        [ proxy_v2(0x10, "\x00" x 216), 0 ],
+        [ proxy_v2(0x20, "\x00" x 216), 0 ],
+        [ proxy_v2(0x30, "\x00" x 216), 0 ],
+        [ proxy_v2(0x12, "\xc0\x00\x02\x01\xc0\x00\x02\x02\x04\xd2\x00\x50"), 1 ],
     );
 
     my $failed = 0;

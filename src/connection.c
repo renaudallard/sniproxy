@@ -2628,12 +2628,13 @@ ensure_proxy_header(struct Connection *con) {
     return insert_proxy_v1_header(con);
 }
 
-/* A PROXY v1 port: one to five decimal digits, 65535 at most */
+/* A PROXY v1 port: decimal without leading zeros, 65535 at most */
 static int
 parse_proxy_port(const char *str, uint16_t *port) {
     size_t len = strlen(str);
 
-    if (len == 0 || len > 5 || strspn(str, "0123456789") != len)
+    if (len == 0 || len > 5 || strspn(str, "0123456789") != len ||
+            (str[0] == '0' && len > 1))
         return 0;
 
     unsigned long value = strtoul(str, NULL, 10);
@@ -2685,9 +2686,11 @@ parse_incoming_proxy_header(struct Connection *con) {
             uint8_t af = (fam >> 4) & 0x0F;
             uint8_t transport = fam & 0x0F;
 
-            /* Families and transports beyond those assigned, and address
-             * blocks too short for their family, must be refused */
+            /* Families and transports beyond those assigned, one without
+             * the other, and address blocks too short for their family,
+             * must be refused */
             if (af > 0x03 || transport > 0x02 ||
+                    (af == 0) != (transport == 0) ||
                     (af == 0x01 && addr_len < 12) ||
                     (af == 0x02 && addr_len < 36) ||
                     (af == 0x03 && addr_len < 216))
@@ -2763,7 +2766,7 @@ parse_incoming_proxy_header(struct Connection *con) {
         line[line_len - 6] = '\0';
 
         /* UNKNOWN may be followed by anything, which is ignored */
-        if (strncasecmp(line, "UNKNOWN", 7) == 0 &&
+        if (strncmp(line, "UNKNOWN", 7) == 0 &&
                 (line[7] == '\0' || line[7] == ' '))
             return (int)total; /* keep the real peer */
 
@@ -2789,9 +2792,9 @@ parse_incoming_proxy_header(struct Connection *con) {
         uint16_t sport, dport;
         int family;
 
-        if (strcasecmp(proto, "TCP4") == 0)
+        if (strcmp(proto, "TCP4") == 0)
             family = AF_INET;
-        else if (strcasecmp(proto, "TCP6") == 0)
+        else if (strcmp(proto, "TCP6") == 0)
             family = AF_INET6;
         else
             return -2;
