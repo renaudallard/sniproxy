@@ -1144,7 +1144,11 @@ perror_exit(const char *msg) {
 static void
 usage(void) {
     fprintf(stderr, "Usage: sniproxy [-c <config>] [-f] [-g] [-i] [-t] [-n <max file descriptor limit>] [-V] [-T <min TLS version>] [-d]\n");
+#ifdef WORLD_READABLE_CONFIG
+    fprintf(stderr, "       -g no effect: this build accepts a config up to mode 0644\n");
+#else
     fprintf(stderr, "       -g allow group-read (0640) config permissions for SIGHUP reload\n");
+#endif
     fprintf(stderr, "       -i allow a read-only config readable by all (immutable stores such as Nix)\n");
     fprintf(stderr, "       -t test configuration and exit\n");
     fprintf(stderr, "       -T <1.0|1.1|1.2|1.3> set minimum TLS client hello version (default 1.2)\n");
