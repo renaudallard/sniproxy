@@ -211,8 +211,10 @@ start_name_server(char *address, size_t size) {
 
     pid_t pid = fork();
     assert(pid >= 0);
-    if (pid == 0)
+    if (pid == 0) {
+        alarm(60);  /* a failed assertion leaves it behind */
         serve_names(sock);
+    }
     close(sock);
 
     return pid;
