@@ -55,6 +55,7 @@
 #endif
 #include "logger.h"
 #include "fd_util.h"
+#include "util.h"
 #include "ipc_crypto.h"
 #include "seccomp_filter.h"
 #include "capsicum.h"
@@ -254,11 +255,11 @@ static int logger_priv_recorded = 0;
 /* Health check state */
 #define LOGGER_HEALTH_CHECK_INTERVAL 30.0
 #define LOGGER_HEALTH_CHECK_TIMEOUT 5.0
-#define LOGGER_CONTROL_TIMEOUT_MS 1000
+#define LOGGER_CONTROL_TIMEOUT 1.0
 #define LOGGER_CONTROL_RETRY_MS 10
-#define LOGGER_CONTROL_NOMEM_TRIES 10
-/* What the messages of one reload have waited, together */
-static int logger_control_waited_ms = 0;
+#define LOGGER_CONTROL_NOMEM_TRIES 8
+/* Seconds the messages of one reload have waited, together */
+static double logger_control_waited = 0.0;
 static struct ev_timer logger_health_timer;
 static struct ev_loop *logger_health_loop = NULL;
 static uint32_t logger_ping_id = 0;
@@ -725,7 +726,7 @@ reopen_loggers(void) {
     struct LogSink *sink;
 
     /* First in a reload, which shares one second to wait for the logger */
-    logger_control_waited_ms = 0;
+    logger_control_waited = 0.0;
 
     sink = SLIST_FIRST(&sinks);
     while (sink != NULL) {
@@ -1859,7 +1860,7 @@ ensure_logger_process(void) {
 
     close(sockets[1]);
     logger_sock = sockets[0];
-    logger_control_waited_ms = 0;
+    logger_control_waited = 0.0;
     logger_pid = pid;
     /* Only the first logger is forked before sniproxy daemonizes; later
      * ones share the main process's /dev/null, and on OpenBSD could not
@@ -1962,7 +1963,7 @@ send_logger_message(const struct logger_ipc_header *header,
 /* Messages that change what the logger does cannot be dropped like log
  * lines when its socket is full or the kernel has no memory, or the logger
  * would keep writing to a rotated file, or miss a sink. Give the logger a
- * second to make room, and the kernel a tenth of one; after that errno is
+ * second to make room, and the kernel about a tenth of one; then errno is
  * ETIMEDOUT. */
 static int
 send_logger_control(const struct logger_ipc_header *header,
@@ -1973,7 +1974,7 @@ send_logger_control(const struct logger_ipc_header *header,
         if (rc >= 0 || !ipc_crypto_send_may_retry(errno))
             return rc;
 
-        if (logger_control_waited_ms >= LOGGER_CONTROL_TIMEOUT_MS) {
+        if (logger_control_waited >= LOGGER_CONTROL_TIMEOUT) {
             errno = ETIMEDOUT;
             return -1;
         }
@@ -1981,14 +1982,16 @@ send_logger_control(const struct logger_ipc_header *header,
         /* Linux calls the socket writable only once three quarters of it
          * are free, so try again before that. Without kernel memory it is
          * writable all along: just wait, but not as long, as this may last
-         * and all clients wait as well. */
+         * and all clients wait as well. The clock tells how long a wait was:
+         * it takes twice what was asked for on OpenBSD. */
         int full = errno == EAGAIN || errno == EWOULDBLOCK;
         struct pollfd pfd = {
             .fd = logger_sock, .events = full ? POLLOUT : 0
         };
+        double start = monotonic_now();
         (void)poll(&pfd, 1, LOGGER_CONTROL_RETRY_MS);
-        logger_control_waited_ms += full ? LOGGER_CONTROL_RETRY_MS :
-                LOGGER_CONTROL_TIMEOUT_MS / LOGGER_CONTROL_NOMEM_TRIES;
+        logger_control_waited += full ? monotonic_now() - start :
+                LOGGER_CONTROL_TIMEOUT / LOGGER_CONTROL_NOMEM_TRIES;
     }
 }
 
