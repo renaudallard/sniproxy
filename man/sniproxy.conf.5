@@ -604,9 +604,11 @@ configured user, so that the kernel refuses them an address another
 user's socket holds: a privileged port a reload adds cannot be shared
 with a listener bound at startup, as a specific address and a wildcard
 one on the same port are, until a restart.
-A listener that a reload cannot open, as its address is in use, is logged
-and tried again, after 2 seconds first, then twice as long each time, up to
-a minute. On OpenBSD the connections that a listener opened by root at
+A listener that a reload cannot open, for instance because its address is in
+use, is logged and tried again, after 2 seconds first, then twice as long
+each time, up to a minute. On OpenBSD that does not help a unix socket whose
+path was not in the configuration at startup, which needs a restart, and the
+connections that a listener opened by root at
 startup has accepted keep its port in use: when a reload moves it between a
 specific and the wildcard address, or puts it back after another reload
 removed it, nothing listens there until they are gone, or until a restart.
