@@ -132,6 +132,7 @@ static int insert_proxy_v1_header(struct Connection *);
 static int ensure_proxy_header(struct Connection *);
 static int parse_incoming_proxy_header(struct Connection *);
 static void parse_client_request(struct Connection *, struct ev_loop *);
+static void cancel_lookup(struct Connection *);
 static int resolve_server_address(struct Connection *, struct ev_loop *);
 static void initiate_server_connect(struct Connection *, struct ev_loop *);
 static void close_connection(struct Connection *, struct ev_loop *);
@@ -2318,15 +2319,26 @@ connection_idle_cb(struct ev_loop *loop, struct ev_timer *w, int revents __attri
 
     /* A backend whose connection never completed, such as one dropping
      * the packets, gets the client the protocol's abort message, as one
-     * refusing the connection does. The timer then gives the client one
-     * more period to take it. */
-    if (con->state == CONNECTED &&
+     * refusing the connection does, and so does a lookup without an answer.
+     * The timer then gives the client one more period to take it. */
+    int resolving = con->state == RESOLVING;
+    if (resolving || (con->state == CONNECTED &&
 #ifdef USE_SO_SPLICE
             !con->spliced &&
 #endif
-            !backend_answered(con) && backend_connect_pending(con)) {
-        warn_backend_failed(con, "no answer within idle_timeout");
-        server_failed(con, loop);
+            !backend_answered(con) && backend_connect_pending(con))) {
+        if (resolving) {
+            notice("no answer to the lookup for %s from %s within "
+                    "idle_timeout, closing connection",
+                    con->hostname != NULL ? con->hostname : "-",
+                    display_sockaddr(&con->client.addr, con->client.addr_len,
+                        client, sizeof(client)));
+            cancel_lookup(con);
+            abort_connection(con, loop);
+        } else {
+            warn_backend_failed(con, "no answer within idle_timeout");
+            server_failed(con, loop);
+        }
         if (client_socket_open(con) && buffer_len(con->server.buffer) > 0) {
             reactivate_watchers(con, loop);
             ev_timer_set(&con->idle_timer, con->idle_timeout, 0.0);
@@ -3079,6 +3091,17 @@ push_abort_message(struct Connection *con) {
     con->server.buffer->rx_bytes -= pushed;
 }
 
+/* The lookup goes on in the resolver; its DNS slot is released with the
+ * query once it ends, see free_resolv_cb_data(). */
+static void
+cancel_lookup(struct Connection *con) {
+    struct ResolvQuery *query_handle = con->query_handle;
+
+    con->query_handle = NULL;
+    resolv_cancel(query_handle);
+    con->state = PARSED;
+}
+
 static int
 resolve_server_address(struct Connection *con, struct ev_loop *loop) {
     struct LookupResult result =
@@ -3531,15 +3554,8 @@ close_client_socket(struct Connection *con, struct ev_loop *loop) {
     if (close(con->client.watcher.fd) < 0)
         warn("close failed: %s", strerror(errno));
 
-    if (con->state == RESOLVING) {
-        /* The lookup goes on in the resolver; its DNS slot is released
-         * with the query once it ends, see free_resolv_cb_data(). */
-        struct ResolvQuery *query_handle = con->query_handle;
-
-        con->query_handle = NULL;
-        resolv_cancel(query_handle);
-        con->state = PARSED;
-    }
+    if (con->state == RESOLVING)
+        cancel_lookup(con);
 
     /* next state depends on previous state */
     if (con->state == SERVER_CLOSED
