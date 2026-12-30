@@ -41,6 +41,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/epoll.h>
 #include <sys/ioctl.h>
 #include <sys/ptrace.h>
 #include <sys/socket.h>
@@ -758,6 +759,34 @@ helper_signal_main(void) {
     }
 }
 
+/* Only the main process and the resolver have an event loop */
+static void
+helper_epoll(void) {
+    if (seccomp_install_filter(helper_type) < 0)
+        _exit(1);
+    (void)epoll_create1(0);
+}
+
+static void
+helper_pipe(void) {
+    int fds[2];
+
+    if (seccomp_install_filter(helper_type) < 0)
+        _exit(1);
+    if (pipe(fds) < 0)
+        _exit(1);
+}
+
+static void
+logger_getdents(void) {
+    char entries[4096];
+    int fd = open(".", O_RDONLY | O_DIRECTORY);
+
+    if (seccomp_install_filter(SECCOMP_PROCESS_LOGGER) < 0)
+        _exit(1);
+    (void)syscall(SYS_getdents64, fd, entries, sizeof(entries));
+}
+
 /* What libraries do with a descriptor */
 static int
 test_helper_descriptors(void) {
@@ -868,12 +897,19 @@ main(void) {
                         signal_way, i);
                 return 1;
             }
+        if (helper_type != SECCOMP_PROCESS_RESOLVER &&
+                (expect_killed(helper_epoll) != 0 ||
+                expect_killed(helper_pipe) != 0)) {
+            fprintf(stderr, "event loop of helper %zu not refused\n", i);
+            return 1;
+        }
     }
 
     if (expect_killed(resolver_bind) != 0 ||
             expect_killed(resolver_listen) != 0 ||
             expect_killed(main_utimensat) != 0 ||
             expect_killed(binder_getdents) != 0 ||
+            expect_killed(logger_getdents) != 0 ||
             expect_killed(binder_access) != 0 ||
             expect_killed(binder_statfs) != 0 ||
             expect_killed(binder_dup) != 0 ||

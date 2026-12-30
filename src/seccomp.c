@@ -120,6 +120,11 @@ static const char *const main_fs_write_syscalls[] = {
 static const char *const fs_misc_syscalls[] = {
     "fsync", "fdatasync",
     "pipe", "pipe2",
+    NULL,
+};
+
+/* The binder binds a unix socket from within its directory */
+static const char *const chdir_syscalls[] = {
     "chdir", "fchdir",
     NULL,
 };
@@ -138,8 +143,8 @@ static const char *const fcntl_syscalls[] = {
     NULL,
 };
 
-/* Listing a directory, which every process but the binder may do: with
- * CAP_DAC_OVERRIDE it would see into those of root */
+/* Listing a directory, which the main process and the resolver may do: with
+ * CAP_DAC_OVERRIDE the binder would see into those of root */
 static const char *const dir_read_syscalls[] = {
     "getdents", "getdents64",
     NULL,
@@ -206,8 +211,16 @@ static const char *const read_syscalls[] = {
     NULL,
 };
 
+/* Any process looks for room on standard error before it writes there */
+static const char *const poll_syscalls[] = {
+    "poll", "ppoll", "ppoll_time64",
+    NULL,
+};
+
+/* What an event loop needs, which only the main process and the resolver
+ * have */
 static const char *const event_syscalls[] = {
-    "poll", "ppoll", "ppoll_time64", "select", "_newselect", "pselect6",
+    "select", "_newselect", "pselect6",
     "pselect6_time64",
     "epoll_create", "epoll_create1", "epoll_ctl", "epoll_wait", "epoll_pwait",
     "epoll_pwait2",
@@ -749,7 +762,7 @@ add_rules(scmp_filter_ctx ctx, enum seccomp_process_type type) {
 
     /* Common syscalls for all processes */
     if ((rc = allow_syscalls(ctx, common_syscalls)) < 0 ||
-        (rc = allow_syscalls(ctx, event_syscalls)) < 0 ||
+        (rc = allow_syscalls(ctx, poll_syscalls)) < 0 ||
         (rc = type == SECCOMP_PROCESS_MAIN ? allow_ioctl(ctx) :
          allow_helper_ioctl(ctx)) < 0 ||
         (type != SECCOMP_PROCESS_BINDER &&
@@ -771,7 +784,9 @@ add_rules(scmp_filter_ctx ctx, enum seccomp_process_type type) {
                 (rc = allow_syscalls(ctx, fs_write_syscalls)) < 0 ||
                 (rc = allow_fchmod(ctx)) < 0 ||
                 (rc = allow_syscalls(ctx, main_fs_write_syscalls)) < 0 ||
+                (rc = allow_syscalls(ctx, event_syscalls)) < 0 ||
                 (rc = allow_syscalls(ctx, fs_misc_syscalls)) < 0 ||
+                (rc = allow_syscalls(ctx, chdir_syscalls)) < 0 ||
                 (rc = allow_syscalls(ctx, descriptor_syscalls)) < 0 ||
                 (rc = allow_syscalls(ctx, fcntl_syscalls)) < 0 ||
                 (rc = allow_syscalls(ctx, dir_read_syscalls)) < 0 ||
@@ -792,10 +807,8 @@ add_rules(scmp_filter_ctx ctx, enum seccomp_process_type type) {
                 (rc = allow_syscalls(ctx, fs_read_syscalls)) < 0 ||
                 (rc = allow_syscalls(ctx, fs_write_syscalls)) < 0 ||
                 (rc = allow_fchmod(ctx)) < 0 ||
-                (rc = allow_syscalls(ctx, fs_misc_syscalls)) < 0 ||
                 (rc = allow_syscalls(ctx, descriptor_syscalls)) < 0 ||
                 (rc = allow_helper_fcntl(ctx, 1)) < 0 ||
-                (rc = allow_syscalls(ctx, dir_read_syscalls)) < 0 ||
                 (rc = allow_syscalls(ctx, privilege_syscalls)) < 0) {
                 return rc;
             }
@@ -810,6 +823,7 @@ add_rules(scmp_filter_ctx ctx, enum seccomp_process_type type) {
                 (rc = allow_open_read(ctx)) < 0 ||
                 (rc = allow_syscalls(ctx, path_read_syscalls)) < 0 ||
                 (rc = allow_syscalls(ctx, fs_read_syscalls)) < 0 ||
+                (rc = allow_syscalls(ctx, event_syscalls)) < 0 ||
                 (rc = allow_syscalls(ctx, fs_misc_syscalls)) < 0 ||
                 (rc = allow_syscalls(ctx, descriptor_syscalls)) < 0 ||
                 (rc = allow_helper_fcntl(ctx, 1)) < 0 ||
@@ -833,7 +847,7 @@ add_rules(scmp_filter_ctx ctx, enum seccomp_process_type type) {
                 (rc = allow_binder_files(ctx)) < 0 ||
                 (rc = allow_binder_descriptors(ctx)) < 0 ||
                 (rc = allow_syscalls(ctx, path_read_syscalls)) < 0 ||
-                (rc = allow_syscalls(ctx, fs_misc_syscalls)) < 0) {
+                (rc = allow_syscalls(ctx, chdir_syscalls)) < 0) {
                 return rc;
             }
             break;
