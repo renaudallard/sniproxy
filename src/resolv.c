@@ -325,6 +325,10 @@ static struct ResolverPending *resolver_pending_restart_list = NULL;
 static struct ResolverDotServer *child_dot_servers = NULL;
 static size_t child_dot_server_count = 0;
 static SSL_CTX *child_dot_ssl_ctx = NULL;
+static ev_tstamp child_dot_ssl_ctx_made;
+/* The certificate authorities are read again after a certificate did not
+ * verify, but no sooner than this after the last time */
+#define RESOLVER_DOT_CA_INTERVAL 5.0
 static struct ResolverChildDotSocket *child_dot_socket_list = NULL;
 /* Nameserver list waiting for the DoT server names to be looked up */
 static char **child_pending_nameservers = NULL;
@@ -2945,6 +2949,7 @@ resolver_child_init_dot_ssl_ctx(void) {
     child_dot_ssl_ctx = SSL_CTX_new(TLS_client_method());
     if (child_dot_ssl_ctx == NULL)
         return -1;
+    child_dot_ssl_ctx_made = monotonic_now();
 
     if (SSL_CTX_set_default_verify_paths(child_dot_ssl_ctx) != 1) {
         SSL_CTX_free(child_dot_ssl_ctx);
@@ -3183,6 +3188,11 @@ resolver_child_dot_ensure_handshake(struct ResolverChildDotSocket *sock) {
             warn("resolver child: DoT certificate verification failed for %s: %s",
                     resolver_child_dot_name(sock, name, sizeof(name)),
                     X509_verify_cert_error_string(verify_err));
+        /* The authorities may have changed, or could not be read: the next
+         * connection reads them again */
+        if (verify_err != X509_V_OK && monotonic_now() -
+                child_dot_ssl_ctx_made >= RESOLVER_DOT_CA_INTERVAL)
+            resolver_child_free_dot_ssl_ctx();
     }
 
     char buf[256];

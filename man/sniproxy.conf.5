@@ -448,7 +448,9 @@ The certificate of a DNS-over-TLS server is checked against the
 certificate authorities the system trusts, or with OpenSSL against those
 \fBSSL_CERT_FILE\fR and \fBSSL_CERT_DIR\fR name in the environment
 sniproxy is started with. Setting one of them leaves the other's default
-in place.
+in place. They are read at the first connection, and again once a
+certificate does not verify, at most every 5 seconds; one that is no
+longer to be trusted is still used until sniproxy is restarted.
 .PP
 All configured nameservers form a single failover pool. One
 \fBdot://\fR hostname that cannot be looked up stops every lookup all the
