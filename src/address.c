@@ -317,8 +317,8 @@ address_is_wildcard(const struct Address *addr) {
 }
 
 /* Such an address needs an interface, which new_address() does not take, so
- * it can neither be bound nor connected to. OpenBSD takes the number of one
- * in the second group, as in fe80:3::1. */
+ * it can neither be bound nor connected to. Only OpenBSD takes the number of
+ * one in the second group, as in fe80:3::1. */
 int
 address_is_ipv6_link_local(const struct Address *addr) {
     if (!address_is_sockaddr(addr) ||
@@ -328,8 +328,12 @@ address_is_ipv6_link_local(const struct Address *addr) {
     const struct in6_addr *in6 =
             &((const struct sockaddr_in6 *)address_sa(addr))->sin6_addr;
 
-    return IN6_IS_ADDR_LINKLOCAL(in6) && in6->s6_addr[2] == 0 &&
-            in6->s6_addr[3] == 0;
+#ifdef __OpenBSD__
+    if (in6->s6_addr[2] != 0 || in6->s6_addr[3] != 0)
+        return 0;
+#endif
+
+    return IN6_IS_ADDR_LINKLOCAL(in6);
 }
 
 const char *
