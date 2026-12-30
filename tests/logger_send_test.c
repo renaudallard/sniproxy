@@ -1,10 +1,16 @@
 /* A logger that the kernel has no memory to pass messages to for a while must
- * go on: only the lines of that time are missing, and they are counted. */
+ * go on: only the lines of that time are missing, and they are counted. So
+ * are those the file system has no room for. */
 
 #include <assert.h>
+#include <ctype.h>
 #include <limits.h>
+#include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #include "logger.h"
@@ -38,6 +44,82 @@ appears(const char *path, const char *line) {
     return 0;
 }
 
+/* How many lines a log says could not be written */
+static long
+lost_lines(const char *text) {
+    const char *p = strstr(text, " log messages could not be written: ");
+
+    if (p == NULL)
+        return 0;
+    while (p > text && isdigit((unsigned char)p[-1]))
+        p--;
+
+    return strtol(p, NULL, 10);
+}
+
+static int
+whole_lines(const char *text) {
+    int count = 0;
+
+    while ((text = strchr(text, '\n')) != NULL) {
+        text++;
+        count++;
+    }
+
+    return count;
+}
+
+/* A limit on the file size stands in for a full disk. A rotation makes room,
+ * and so does cutting the file short. */
+static void
+test_full_log(const char *path, const char *rotated) {
+    const struct rlimit limit = { 4096, 4096 };
+    char text[8192];
+
+    signal(SIGXFSZ, SIG_IGN);
+    assert(setrlimit(RLIMIT_FSIZE, &limit) == 0);
+    set_default_logger(new_file_logger(path));
+    assert(logger_process_is_active());
+
+    for (int i = 0; i < 200; i++)
+        notice("message %d", i);
+    assert(rename(path, rotated) == 0);
+    reopen_loggers();
+    notice("after the rotation");
+    assert(appears(path, "after the rotation\n"));
+
+    read_file(rotated, text, sizeof(text));
+    int whole = whole_lines(text);
+    read_file(path, text, sizeof(text));
+    assert(whole > 0 && whole < 200);
+    assert(whole + lost_lines(text) == 200);
+    assert(whole_lines(text) == 2 && text[0] != '\n');
+
+    /* A second log tells when the first one is dealt with */
+    struct Logger *marks = logger_ref_get(new_file_logger(rotated));
+    assert(marks != NULL && truncate(rotated, 0) == 0);
+    for (int i = 0; i < 200; i++)
+        notice("message %d", i);
+    log_msg(marks, LOG_NOTICE, "mark");
+    assert(appears(rotated, "mark\n"));
+    logger_ref_put(marks);
+
+    /* Not every system writes a part of a line */
+    read_file(path, text, sizeof(text));
+    if (text[strlen(text) - 1] != '\n') {
+        size_t len = (size_t)(strchr(text + 1000, '\n') - text) + 5;
+
+        assert(truncate(path, (off_t)len) == 0);
+        notice("with room again");
+        assert(appears(path, "with room again\n"));
+        whole = whole_lines(text);
+        read_file(path, text, sizeof(text));
+        assert(text[len] == '\n');
+        assert(whole - 2 + lost_lines(text + len) == 200);
+        assert(whole_lines(text + len) == 3);
+    }
+}
+
 int
 main(void) {
     char cwd[PATH_MAX - 32], path[PATH_MAX], rotated[PATH_MAX];
@@ -51,6 +133,18 @@ main(void) {
     unlink(rotated);
 
     failing_sends_init();
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        test_full_log(path, rotated);
+        exit(EXIT_SUCCESS);
+    }
+    int status;
+    assert(waitpid(pid, &status, 0) == pid);
+    assert(WIFEXITED(status) && WEXITSTATUS(status) == EXIT_SUCCESS);
+    unlink(path);
+    unlink(rotated);
+
     struct Logger *logger = new_file_logger(path);
     assert(logger != NULL);
     set_default_logger(logger);

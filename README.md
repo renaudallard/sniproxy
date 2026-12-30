@@ -936,8 +936,10 @@ afterthought.
   of a log file hangs: the lines are then dropped, and counted, until that
   logger is gone and another one runs. A line is also dropped, and counted,
   when the logger does not keep up or the kernel has no memory to pass it
-  on. Lines the lost logger had been sent but not written yet are lost
-  without being counted. Every process
+  on. Lines that a log file has no room for are counted too, and the count
+  is written to that file once it has room again. Lines the lost logger
+  had been sent but not written yet are lost without being counted.
+  Every process
   is also made non-dumpable, so that another process of the same user,
   a compromised helper included, cannot read or write its memory through
   `/proc`; as a consequence no core file is written.

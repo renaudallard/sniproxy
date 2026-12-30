@@ -69,6 +69,13 @@ struct Logger {
     int reference_count;
 };
 
+/* Lines that could not be written to a log, on a full disk for instance */
+struct LogLoss {
+    unsigned long lines;
+    int error;          /* why the last of them could not */
+    int cut;            /* the log ends in half a line */
+};
+
 struct LogSink {
     enum {
         LOG_SINK_SYSLOG,
@@ -82,6 +89,7 @@ struct LogSink {
     int trusted;        /* As root: 2 created here, 1 in a root-only dir */
     uint32_t id;
     int reference_count;
+    struct LogLoss loss;
     SLIST_ENTRY(LogSink) entries;
 };
 
@@ -92,6 +100,7 @@ struct ChildSink {
     char *filepath;
     int dirfd;
     char *file_basename;
+    struct LogLoss loss;
     SLIST_ENTRY(ChildSink) entries;
 };
 
@@ -285,6 +294,7 @@ static size_t format_log_payload(char *, size_t, const char *, va_list, int);
 static void free_at_exit(void);
 static int lookup_syslog_facility(const char *);
 static size_t timestamp(char *, size_t);
+static void write_line(int, struct LogLoss *, const char *, size_t);
 static struct LogSink *obtain_stderr_sink(void);
 static struct LogSink *obtain_syslog_sink(void);
 static struct LogSink *obtain_file_sink(const char *);
@@ -1127,7 +1137,8 @@ vlog_msg(struct Logger *logger, int priority, const char *format, va_list args) 
             stderr_dropped++;
             return;
         }
-        (void)fwrite(buffer, 1, payload_len, logger->sink->fd);
+        write_line(fileno(logger->sink->fd), &logger->sink->loss, buffer,
+                payload_len);
         if (logger->sink->fd == stderr)
             report_dropped(&stderr_dropped, "nobody read standard error");
     }
@@ -1588,6 +1599,69 @@ timestamp(char *dst, size_t dst_len) {
     dst[copy_len] = '\0';
 
     return copy_len;
+}
+
+/* Returns how much was written; errno says why it was not all */
+static size_t
+write_all(int fd, const char *text, size_t len) {
+    size_t done = 0;
+
+    while (done < len) {
+        ssize_t n = write(fd, text + done, len - done);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            break;
+        done += (size_t)n;
+    }
+
+    return done;
+}
+
+/* Whether a file was emptied, or replaced by a new one, since a line was
+ * cut in it */
+static int
+file_is_empty(int fd) {
+    struct stat st;
+
+    return fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size == 0;
+}
+
+/* Write a line to a log. One that cannot be written is counted, and the
+ * count written on a line of its own before the next one that can. */
+static void
+write_line(int fd, struct LogLoss *loss, const char *text, size_t len) {
+    if (loss->lines > 0) {
+        char report[256];
+        size_t cut = loss->cut && !file_is_empty(fd);
+
+        report[0] = '\n';
+        size_t used = cut + timestamp(report + cut, sizeof(report) - cut);
+        int n = snprintf(report + used, sizeof(report) - used,
+                "%lu log messages could not be written: %s\n",
+                loss->lines, strerror(loss->error));
+        if (n > 0 && (size_t)n < sizeof(report) - used)
+            used += (size_t)n;
+
+        size_t done = write_all(fd, report, used);
+        if (done < used) {
+            loss->error = errno;
+            /* With nothing but the new line the log ends in a whole one */
+            if (done > 0)
+                loss->cut = done > cut;
+            loss->lines++;
+            return;
+        }
+        loss->lines = 0;
+        loss->cut = 0;
+    }
+
+    size_t done = write_all(fd, text, len);
+    if (done < len) {
+        loss->error = errno;
+        loss->lines++;
+        loss->cut = done > 0;
+    }
 }
 
 static void
@@ -2155,19 +2229,6 @@ logger_child_open_file(const char *filepath, int dirfd,
 }
 
 static void
-logger_child_write(int fd, const char *text, size_t len) {
-    while (len > 0) {
-        ssize_t n = write(fd, text, len);
-        if (n < 0 && errno == EINTR)
-            continue;
-        if (n <= 0)
-            break;
-        text += n;
-        len -= (size_t)n;
-    }
-}
-
-static void
 logger_resend_sinks(void) {
     struct LogSink *sink;
 
@@ -2287,7 +2348,7 @@ logger_child_handle_message(int sockfd, struct logger_ipc_header *header,
                 }
             } else if (sink->fd >= 0 && payload != NULL &&
                     header->payload_len > 0) {
-                logger_child_write(sink->fd, payload,
+                write_line(sink->fd, &sink->loss, payload,
                         header->payload_len - 1);
             }
             break;
