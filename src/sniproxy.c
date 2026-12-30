@@ -32,6 +32,7 @@
 #include <getopt.h>
 #include <pwd.h>
 #include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
 #include <grp.h>
 #include <sys/stat.h>
@@ -70,7 +71,7 @@
 
 static void usage(void);
 static void daemonize(void);
-static int write_pidfile(const char *, pid_t);
+static int write_pidfile(const char *, pid_t, int);
 static rlim_t set_limits(rlim_t);
 static void drop_perms(uid_t, gid_t);
 static int lookup_user(const char *, const char *, uid_t *, gid_t *);
@@ -121,7 +122,8 @@ static int daemon_ready_fd = -1;
 static const char *pidfile_path_at_exit = NULL;
 
 /* Remove a leftover pidfile, unless it names a process that is alive:
- * then returns -1, as another instance runs. */
+ * then returns -1, as another instance runs. Returns 0 when the path is
+ * free, and 1 when something stays there. */
 static int
 pidfile_remove_stale(const char *path) {
     int open_flags = O_RDONLY | O_NONBLOCK;
@@ -136,20 +138,27 @@ pidfile_remove_stale(const char *path) {
      * O_NOFOLLOW so a symlink cannot point us at another file. */
     int fd = open(path, open_flags);
     if (fd < 0)
-        return 0;
+        return errno == ENOENT ? 0 : 1;
 
     struct stat st;
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
         /* Not a pidfile we could have written; leave it alone and let
          * write_pidfile() refuse the path. */
         close(fd);
-        return 0;
+        return 1;
     }
 
     FILE *fp = fdopen(fd, "r");
     if (fp == NULL) {
         close(fd);
-        return 0;
+        return 1;
+    }
+
+    /* An empty one may be just about to be written by another instance */
+    if (st.st_size == 0) {
+        const struct timespec pause = { 0, 100 * 1000000L };
+
+        nanosleep(&pause, NULL);
     }
 
     char line[32];
@@ -163,17 +172,26 @@ pidfile_remove_stale(const char *path) {
         if (errno != 0 || end == line || pid <= 0 || pid > INT_MAX)
             pid = 0;
     }
-    fclose(fp);
 
     /* Treat an existing pid as live; EPERM means it exists but belongs
      * to another user. A recycled pid is indistinguishable from a live
      * instance, in that case the operator must remove the file. */
-    if (pid > 0 && (kill((pid_t)pid, 0) == 0 || errno == EPERM))
+    if (pid > 0 && (kill((pid_t)pid, 0) == 0 || errno == EPERM)) {
+        fclose(fp);
         return -1;
+    }
 
-    notice("removing stale PID file %s", path);
-    (void)remove(path);
-    return 0;
+    /* Another instance starting now may have replaced it already. While
+     * the old one is open its inode number is not used again. */
+    struct stat now;
+    int same = lstat(path, &now) == 0 && now.st_dev == st.st_dev &&
+            now.st_ino == st.st_ino;
+    int failed = same && remove(path) != 0 && errno != ENOENT;
+    fclose(fp);
+    if (same && !failed)
+        notice("removed stale PID file %s", path);
+
+    return failed;
 }
 
 /* Whether no user but root can make the pidfile path lead to another
@@ -685,8 +703,9 @@ main(int argc, char **argv) {
 #endif
 
     if (background_flag) {
-        if (config->pidfile != NULL &&
-                pidfile_remove_stale(config->pidfile) < 0)
+        int leftover = config->pidfile != NULL ?
+                pidfile_remove_stale(config->pidfile) : 0;
+        if (leftover < 0)
             fatal("PID file %s names a running process; "
                     "is another instance already running?", config->pidfile);
 
@@ -694,7 +713,7 @@ main(int argc, char **argv) {
 
 
         if (config->pidfile != NULL &&
-                write_pidfile(config->pidfile, getpid()) == 0) {
+                write_pidfile(config->pidfile, getpid(), leftover == 0) == 0) {
             /* Register atexit so a fatal() between here and the normal
              * shutdown path still removes the pidfile. Only arm cleanup
              * when we actually created the file, so a failed write never
@@ -1197,7 +1216,7 @@ parse_min_tls_version(const char *value, uint8_t *major, uint8_t *minor) {
  * existed). Post-creation validation failures still return 0: we own the
  * freshly created file and want it cleaned up. */
 static int
-write_pidfile(const char *path, pid_t pid) {
+write_pidfile(const char *path, pid_t pid, int was_free) {
     /* O_EXCL refuses an existing file, a hard or symbolic link included */
     int open_flags = O_WRONLY | O_CREAT | O_EXCL;
 #ifdef O_CLOEXEC
@@ -1206,7 +1225,10 @@ write_pidfile(const char *path, pid_t pid) {
 
     int fd = open(path, open_flags, 0600);
     if (fd < 0) {
-        if (errno == EEXIST)
+        if (errno == EEXIST && was_free)
+            fatal("PID file %s was just created: another instance is "
+                    "starting", path);
+        else if (errno == EEXIST)
             err("PID file %s already exists (possible race or stale file)", path);
         else
             err("open PID file %s: %s", path, strerror(errno));
