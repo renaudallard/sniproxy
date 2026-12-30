@@ -49,8 +49,11 @@ Use `clang` for best sanitizer support. configure does not check that the compil
 ./autogen.sh
 ./configure --enable-asan
 make -j$(nproc)
-make check
+SNIPROXY_DISABLE_SECCOMP=1 make check
 ```
+
+The seccomp sandbox does not let ASAN look for leaks, see
+[below](#sniproxy-built-with-asan-hangs-at-exit).
 
 ### UndefinedBehaviorSanitizer
 
@@ -65,7 +68,7 @@ make check
 ```bash
 ./configure --enable-asan --enable-ubsan
 make -j$(nproc)
-make check
+SNIPROXY_DISABLE_SECCOMP=1 make check
 ```
 
 ### ThreadSanitizer
