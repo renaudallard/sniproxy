@@ -331,6 +331,7 @@ static int logger_child_open_file(const char *filepath, int dirfd,
 static void logger_resend_sinks(void);
 static void logger_health_check_cb(struct ev_loop *, struct ev_timer *, int);
 static void logger_check_soon(void);
+static void logger_check_now(void);
 static int logger_send_ping(void);
 static int logger_check_pong(void);
 
@@ -1128,6 +1129,9 @@ vlog_msg(struct Logger *logger, int priority, const char *format, va_list args) 
 
     if (logger_unresponsive && logger->sink->type != LOG_SINK_STDERR) {
         logger_dropped++;
+        /* Once it is gone there is no reason to wait with another one */
+        if (logger_stuck_sock >= 0 && !logger_is_stuck())
+            logger_check_now();
         return;
     }
 
@@ -2942,6 +2946,16 @@ logger_check_soon(void) {
     logger_lost_delay *= 2;
     if (logger_lost_delay > LOGGER_HEALTH_CHECK_INTERVAL)
         logger_lost_delay = LOGGER_HEALTH_CHECK_INTERVAL;
+}
+
+static void
+logger_check_now(void) {
+    if (logger_health_loop == NULL)
+        return;
+
+    ev_timer_stop(logger_health_loop, &logger_health_timer);
+    ev_timer_set(&logger_health_timer, 0.0, LOGGER_HEALTH_CHECK_INTERVAL);
+    ev_timer_start(logger_health_loop, &logger_health_timer);
 }
 
 void
