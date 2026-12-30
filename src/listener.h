@@ -74,6 +74,8 @@ struct Listener {
     struct ev_timer backoff_timer;
     int backoff_seconds;  /* While it cannot accept, or be opened */
     int tcp_fastopen;     /* The socket was opened with it */
+    dev_t unix_dev;       /* The file its unix socket was bound to */
+    ino_t unix_ino;
     struct Table *table;
     SLIST_ENTRY(Listener) entries;
 };

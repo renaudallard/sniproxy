@@ -65,6 +65,7 @@ static void close_listener(struct ev_loop *, struct Listener *);
 static int bind_listener(int, const struct Listener *);
 static void listener_recv_dst_addr(int, const struct Listener *);
 static int unix_listener_path(const struct Listener *, char *, size_t);
+static void note_unix_listener(struct Listener *);
 static void unlink_unix_listener(const struct Listener *);
 static int unix_listener_is_stale(const struct Listener *, const char *);
 static void accept_cb(struct ev_loop *, struct ev_io *, int);
@@ -909,6 +910,7 @@ open_listener(struct Listener *listener, struct ev_loop *loop) {
             goto error;
         }
         bound = 1;
+        note_unix_listener(listener);
 
         if (set_cloexec(sockfd) < 0) {
             err("failed to set close-on-exec on bound listener socket: %s", strerror(errno));
@@ -926,8 +928,10 @@ open_listener(struct Listener *listener, struct ev_loop *loop) {
             strerror(errno));
         rc = result;
         goto error;
+    } else {
+        bound = 1;
+        note_unix_listener(listener);
     }
-    bound = 1;
 
     if (!is_dgram) {
         /* Accepted sockets inherit SO_KEEPALIVE, so that abandoned client
@@ -984,10 +988,10 @@ open_listener(struct Listener *listener, struct ev_loop *loop) {
     return sockfd;
 
 error:
-    if (sockfd >= 0)
-        close(sockfd);
     if (bound)
         unlink_unix_listener(listener);
+    if (sockfd >= 0)
+        close(sockfd);
     return rc;
 }
 
@@ -1268,16 +1272,36 @@ unix_listener_is_stale(const struct Listener *listener, const char *path) {
     return rc < 0 && saved_errno == ECONNREFUSED;
 }
 
-/* Remove the socket file of a listener so that the path can be bound again.
+/* Keep which file a listener was just bound to */
+static void
+note_unix_listener(struct Listener *listener) {
+    char path[sizeof(((struct sockaddr_un *)0)->sun_path) + 1];
+    struct stat st = { .st_ino = 0 };
+
+    if (unix_listener_path(listener, path, sizeof(path)) &&
+            lstat(path, &st) != 0)
+        info("cannot look at unix socket %s: %s", path, strerror(errno));
+    listener->unix_dev = st.st_dev;
+    listener->unix_ino = st.st_ino;
+}
+
+/* Remove the socket file of a listener so that the path can be bound again,
+ * unless it is by now that of another instance, started once the file was
+ * gone. No other file gets its inode number until the socket is closed.
  * This may fail when the binder created the file in a root-owned directory
  * after privileges were dropped; such leftovers are removed by the stale
  * check on the next start. */
 static void
 unlink_unix_listener(const struct Listener *listener) {
     char path[sizeof(((struct sockaddr_un *)0)->sun_path) + 1];
+    struct stat st;
 
-    if (unix_listener_path(listener, path, sizeof(path)) &&
-            unlink(path) < 0 && errno != ENOENT)
+    if (!unix_listener_path(listener, path, sizeof(path)))
+        return;
+    if (lstat(path, &st) == 0 && (st.st_dev != listener->unix_dev ||
+                st.st_ino != listener->unix_ino))
+        info("unix socket %s left in place: it was replaced", path);
+    else if (unlink(path) < 0 && errno != ENOENT)
         info("unix socket %s left in place: %s", path, strerror(errno));
 }
 
@@ -1287,9 +1311,9 @@ close_listener(struct ev_loop *loop, struct Listener *listener) {
 
     if (listener->watcher.fd >= 0) {
         ev_io_stop(loop, &listener->watcher);
+        unlink_unix_listener(listener);
         close(listener->watcher.fd);
         listener->watcher.fd = -1;
-        unlink_unix_listener(listener);
     }
 }
 

@@ -96,7 +96,8 @@ listen 127.0.0.1 $is{only} {
     proto http
 }
 
-@{[$socket ? "listen \"unix:$socket\" {\n    proto http\n}" : '']}
+@{[map { "listen \"unix:$_\" {\n    proto http\n}\n" }
+        $socket ? ($socket, "$socket.2") : ()]}
 
 listen 127.0.0.1 $port{dtls} {
     proto dtls
@@ -300,6 +301,12 @@ sub main {
     sleep 1;
     check_second('reload refused', @dtls);
 
+    # Another instance takes the path of a socket that is gone
+    my $other;
+    !$socket or unlink("$socket.2") &&
+            ($other = IO::Socket::UNIX->new(Local => "$socket.2", Listen => 1))
+        or die "unlink and listen: $!";
+
     kill 15, $proxy_pid;
     kill 15, $backend_pid;
     kill 15, $udp_pid;
@@ -316,8 +323,10 @@ sub main {
     check('first backend_acl asked for the dtls listener without acl only',
             lines($error_log, qr/ UDP: backend ACL denied /), 1);
     check('unix socket after the end', -e $socket ? 'there' : 'gone', 'gone');
+    check('unix socket of another instance after the end',
+            -e "$socket.2" ? 'there' : 'gone', 'there') if $socket;
 
-    unlink($config, "$access_log.1");
+    unlink($config, "$access_log.1", "$socket.2");
 
     reap_children();
 
