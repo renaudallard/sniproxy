@@ -330,6 +330,14 @@ case "$host_os" in
     ;;
 esac
 
+# macOS only declares IPV6_RECVPKTINFO and IPV6_PKTINFO with this.
+case "$host_os" in
+  darwin*)
+    AC_DEFINE([__APPLE_USE_RFC_3542], 1,
+        [Define to 1 for the IPv6 socket options of RFC 3542 on macOS])
+    ;;
+esac
+
 AC_CHECK_FUNCS([accept4 closefrom daemon setproctitle setproctitle_init explicit_bzero memset_s])
 
 # Enable large file support (so we can log more than 2GB)
