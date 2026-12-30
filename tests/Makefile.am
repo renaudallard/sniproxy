@@ -1,4 +1,4 @@
-AM_CPPFLAGS = -I$(top_srcdir)/src -g $(LIBEV_CFLAGS) $(PCRE2_CFLAGS) $(LIBSECCOMP_CFLAGS) $(HARDEN_CPPFLAGS)
+AM_CPPFLAGS = -I$(top_srcdir)/src -g $(PCRE2_CFLAGS) $(LIBSECCOMP_CFLAGS) $(HARDEN_CPPFLAGS)
 AM_CFLAGS = -fno-strict-aliasing -Wall -Wextra -Wpedantic -Wwrite-strings $(HARDEN_CFLAGS) $(SANITIZER_CFLAGS)
 AM_LDFLAGS = $(HARDEN_LDFLAGS) $(SANITIZER_LDFLAGS)
 
@@ -158,8 +158,6 @@ binder_test_LDADD = $(LIBSECCOMP_LIBS)
 buffer_test_SOURCES = buffer_test.c \
                       ../src/buffer.c
 
-buffer_test_LDADD = $(LIBEV_LIBS)
-
 address_test_SOURCES = address_test.c \
                       ../src/address.c
 
@@ -191,7 +189,7 @@ config_test_SOURCES = config_test.c \
                       ../src/seccomp.c \
                       ../src/capsicum.c
 
-config_test_LDADD = $(LIBEV_LIBS) $(PCRE2_LIBS) $(LIBSSL_LIBS) $(LIBCRYPTO_LIBS) $(LIBSECCOMP_LIBS)
+config_test_LDADD = $(PCRE2_LIBS) $(LIBSSL_LIBS) $(LIBCRYPTO_LIBS) $(LIBSECCOMP_LIBS)
 
 resolv_test_SOURCES = resolv_test.c \
                       ../src/resolv.c \
@@ -201,7 +199,7 @@ resolv_test_SOURCES = resolv_test.c \
                       ../src/seccomp.c \
                       ../src/capsicum.c
 
-resolv_test_LDADD = $(LIBEV_LIBS) $(LIBSSL_LIBS) $(LIBCRYPTO_LIBS) $(LIBSECCOMP_LIBS)
+resolv_test_LDADD = $(LIBSSL_LIBS) $(LIBCRYPTO_LIBS) $(LIBSECCOMP_LIBS)
 
 # This one includes ../src/resolv.c
 resolv_fault_test_SOURCES = resolv_fault_test.c \
@@ -211,7 +209,7 @@ resolv_fault_test_SOURCES = resolv_fault_test.c \
                             ../src/seccomp.c \
                             ../src/capsicum.c
 
-resolv_fault_test_LDADD = $(LIBEV_LIBS) $(LIBSSL_LIBS) $(LIBCRYPTO_LIBS) $(LIBSECCOMP_LIBS)
+resolv_fault_test_LDADD = $(LIBSSL_LIBS) $(LIBCRYPTO_LIBS) $(LIBSECCOMP_LIBS)
 
 table_test_SOURCES = table_test.c \
                       ../src/backend.c \
