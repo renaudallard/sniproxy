@@ -657,7 +657,8 @@ client, whatever its backend sends, so that a backend cannot keep
 sending to a forged address, and an ICMP error about its backend, which
 anyone who knows the backend's address can forge, does not end it: a
 session keeps the backend address it started with as long as its client
-sends, even once that backend no longer answers.
+sends, even once that backend no longer answers, or when the client starts
+over from the same port with a ClientHello for another host.
 At most 16384 DTLS sessions exist at once; when that many do,
 the session that has waited longest for its second datagram, if one is
 still waiting, is dropped to make room, so a trickle of spoofed first

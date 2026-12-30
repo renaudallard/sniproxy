@@ -819,7 +819,9 @@ afterthought.
   whatever its backend sends, and an ICMP error about its backend, which
   anyone can forge, does not end it: a session keeps the backend address
   it started with as long as its client sends, even once that backend no
-  longer answers. A DTLS record other than an epoch 0 handshake, as a
+  longer answers. This includes a client that starts over from the same
+  port with a ClientHello for another host: its session has to end first.
+  A DTLS record other than an epoch 0 handshake, as a
   client sends after such a pause, opens no session and is not sent to
   the fallback, where the client's next ClientHello would follow it; it
   does not count against the per-IP session rate either, so such a
