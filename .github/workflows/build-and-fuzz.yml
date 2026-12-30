@@ -95,6 +95,43 @@ jobs:
           path: tests/fuzz/corpus/
           if-no-files-found: ignore
 
+  # Configure options that no other job uses
+  build-options:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        option:
+          - --enable-rfc3339-timestamps
+          - --enable-world-readable-config
+          - --disable-hardening
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            autoconf automake libtool pkg-config \
+            libev-dev libpcre2-dev libc-ares-dev \
+            libssl-dev libseccomp-dev libhttp-daemon-perl
+
+      - name: Generate build system
+        run: |
+          AUTOCONF_VERSION=2.71 AUTOMAKE_VERSION=1.16 ./autogen.sh
+
+      - name: Configure
+        run: ./configure --disable-dependency-tracking ${{ matrix.option }}
+
+      - name: Build
+        run: make -j$(nproc)
+
+      - name: Run tests
+        run: make check
+
   build-macos:
     runs-on: macos-latest
     timeout-minutes: 15
