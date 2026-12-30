@@ -188,12 +188,21 @@ find_stream_tag(const char *data, size_t data_len, size_t *tag_len) {
     if (tag_start == NULL)
         return NULL;
 
-    const char *tag_end = memchr(tag_start, '>', (size_t)(end - tag_start));
-    if (tag_end == NULL)
-        return NULL;
+    /* A quoted value may hold the '>' that ends the tag elsewhere */
+    char quote = '\0';
+    for (p = tag_start; p < end; p++) {
+        if (quote != '\0') {
+            if (*p == quote)
+                quote = '\0';
+        } else if (*p == '"' || *p == '\'') {
+            quote = *p;
+        } else if (*p == '>') {
+            *tag_len = (size_t)(p - tag_start);
+            return tag_start;
+        }
+    }
 
-    *tag_len = (size_t)(tag_end - tag_start);
-    return tag_start;
+    return NULL;
 }
 
 /*

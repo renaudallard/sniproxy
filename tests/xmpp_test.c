@@ -137,6 +137,11 @@ static const struct xmpp_test_case good[] = {
         "<STREAM:stream to=\"example.com\">",
         "example.com"
     },
+    /* A quoted value may hold '>' */
+    {
+        "<stream:stream from='a>b' id=\"'>\" to='example.com'>",
+        "example.com"
+    },
     /* of up to 64 characters */
     {
         "<aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:stream to=\"example.com\">",
@@ -164,6 +169,9 @@ static const char *incomplete[] = {
     "<?xml version='1.0'?><stream:stream to=\"example.com\"",
     /* Unclosed XML declaration */
     "<?xml version='1.0'",
+    /* Within a quoted value '>' does not end the tag */
+    "<stream:stream to=\"example.com>",
+    "<stream:stream to='example.com xmlns=\"jabber:client\">",
 };
 
 /* Cases that should return error (< -1, but not -1) */
@@ -210,9 +218,6 @@ static const char *bad[] = {
     "<a:b:stream to=\"example.com\">",
     "<:stream to=\"example.com\">",
     "<aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:stream to=\"example.com\">",
-    /* Unclosed quote in complete tag */
-    "<stream:stream to=\"example.com>",
-    "<stream:stream to='example.com xmlns=\"jabber:client\">",
 };
 
 int main(void) {
