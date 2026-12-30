@@ -904,7 +904,7 @@ afterthought.
   configuration file symlink repointed to a file outside it. The
   logger is forked before that and unveils only its own log files just
   before it drops privileges, so a log file first named by a reload is
-  only opened after a restart. A logger restarted by the health check
+  only opened after a restart, and its lines are lost until then. A logger restarted by the health check
   runs within the main loop's view and promises instead. pledge(2)
   cannot let the resolver connect to its nameservers without letting it
   bind and accept as well, so a compromised resolver could take the

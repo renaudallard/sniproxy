@@ -1438,7 +1438,8 @@ obtain_file_sink(const char *filepath) {
             fclose(file);
         }
         if (fd_for_child < 0)
-            warn("Log file %s cannot be opened before a restart: %s",
+            warn("Log file %s cannot be opened before a restart, what goes "
+                    "to it is lost until then: %s",
                     filepath, strerror(errno));
     }
 
