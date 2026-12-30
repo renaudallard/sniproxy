@@ -80,6 +80,8 @@ static int config_has_unix_listener(const struct Config *);
 static int config_uses_transparent_proxy(const struct Config *);
 static void perror_exit(const char *);
 static void signal_cb(struct ev_loop *, struct ev_signal *, int revents);
+static void loop_failed(const char *);
+static void *loop_realloc(void *, long);
 static void child_cb(struct ev_loop *, struct ev_child *, int revents);
 static void early_signal_cb(int);
 static void rename_main_process(void);
@@ -113,6 +115,7 @@ static struct ev_signal sigusr1_watcher;
 static struct ev_signal sigint_watcher;
 static struct ev_signal sigterm_watcher;
 static struct ev_child child_watcher;
+static int stopping;    /* SIGINT or SIGTERM came */
 /* A reload or dump requested before the event loop took the signals */
 static volatile sig_atomic_t early_sighup = 0;
 static volatile sig_atomic_t early_sigusr1 = 0;
@@ -550,6 +553,8 @@ main(int argc, char **argv) {
     if (ev_supported_backends() & EVBACKEND_KQUEUE)
         backends |= ev_recommended_backends() | EVBACKEND_KQUEUE;
 #endif
+    ev_set_syserr_cb(loop_failed);
+    ev_set_allocator(loop_realloc);
     loop = ev_default_loop(backends);
     if (loop == NULL) {
         fatal("Unable to initialize libev main loop");
@@ -829,6 +834,10 @@ main(int argc, char **argv) {
     /* Start logger health check watchdog */
     logger_start_health_check(loop);
 
+    /* What the loop needs of the kernel it asks for in its first pass, and
+     * ends the process when it cannot have it */
+    ev_run(loop, EVRUN_NOWAIT);
+
     /* The helpers closed their copy of this descriptor */
     if (daemon_ready_fd >= 0) {
         if (write(daemon_ready_fd, "", 1) < 0)
@@ -837,7 +846,8 @@ main(int argc, char **argv) {
         daemon_ready_fd = -1;
     }
 
-    ev_run(loop, 0);
+    if (!stopping)
+        ev_run(loop, 0);
 
     logger_stop_health_check();
     udp_free_sessions(loop);
@@ -1291,9 +1301,37 @@ signal_cb(struct ev_loop *loop, struct ev_signal *w, int revents) {
                 break;
             case SIGINT:
             case SIGTERM:
+                stopping = 1;
                 ev_unloop(loop, EVUNLOOP_ALL);
         }
     }
+}
+
+/* When libev cannot go on it says why on standard error, which a daemon does
+ * not have, and aborts */
+static void
+loop_failed(const char *msg) {
+    err("The event loop failed: %s: %s", msg, strerror(errno));
+    abort();
+}
+
+static void *
+loop_realloc(void *ptr, long size) {
+    static int failed = 0;
+
+    if (size == 0) {
+        free(ptr);
+        return NULL;
+    }
+
+    ptr = realloc(ptr, (size_t)size);
+    /* Once only: logging may start a timer, which takes memory as well */
+    if (ptr == NULL && !failed) {
+        failed = 1;
+        err("The event loop is out of memory");
+    }
+
+    return ptr;
 }
 
 static void
