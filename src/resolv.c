@@ -1856,6 +1856,10 @@ static void
 resolver_child_setup_dns(struct ev_loop *loop, char **nameservers,
         char **search_domains, int dnssec_mode, unsigned int cache_ttl) {
     struct ares_options options;
+#if ARES_VERSION >= 0x011500 && ARES_VERSION < 0x011700
+    char root[] = ".";
+    char *root_domain[] = { root };
+#endif
     int optmask = 0;
     memset(&options, 0, sizeof(options));
 
@@ -1940,9 +1944,14 @@ resolver_child_setup_dns(struct ev_loop *loop, char **nameservers,
             options.flags |= ARES_FLAG_EDNS;
 #endif
         options.flags |= ARES_FLAG_NOSEARCH;
-        /* ares_getaddrinfo() ignores the flag before c-ares 1.23 */
+        /* ares_getaddrinfo() ignores the flag before c-ares 1.23, and with
+         * no domain given 1.21 and 1.22 take those of the system */
         options.domains = NULL;
         options.ndomains = 0;
+#if ARES_VERSION >= 0x011500 && ARES_VERSION < 0x011700
+        options.domains = root_domain;
+        options.ndomains = 1;
+#endif
         status = ares_init_options(&child_channel_as_is, &options,
                 optmask | ARES_OPT_FLAGS | ARES_OPT_DOMAINS);
     }
