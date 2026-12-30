@@ -3284,22 +3284,40 @@ free_resolv_cb_data(void *data) {
  * again for another backend.
  */
 static int
-bind_source(int fd, const struct sockaddr *addr, socklen_t len) {
+bind_source(const struct Connection *con, int fd, const struct sockaddr *addr,
+        socklen_t len) {
     int on = 1;
+    int result = 0;
     int has_port = addr->sa_family == AF_INET6 ?
             ((const struct sockaddr_in6 *)addr)->sin6_port != 0 :
             ((const struct sockaddr_in *)addr)->sin_port != 0;
 
-    if (has_port && setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on,
-                sizeof(on)) < 0)
-        return -1;
+    if (has_port)
+        result = setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
 #ifdef IP_BIND_ADDRESS_NO_PORT
     if (!has_port)
         (void)setsockopt(fd, IPPROTO_IP, IP_BIND_ADDRESS_NO_PORT, &on,
                 sizeof(on));
 #endif
 
-    return bind(fd, addr, len);
+    if (result == 0)
+        result = bind(fd, addr, len);
+    if (result < 0) {
+        int error = errno;
+        char source[INET6_ADDRSTRLEN + 8];
+        char server[ADDRESS_BUFFER_SIZE];
+        char client[INET6_ADDRSTRLEN + 8];
+
+        err("Failed to bind to %s to connect to %s for %s: %s",
+                display_sockaddr(addr, len, source, sizeof(source)),
+                display_sockaddr(&con->server.addr, con->server.addr_len,
+                    server, sizeof(server)),
+                display_sockaddr(&con->client.addr, con->client.addr_len,
+                    client, sizeof(client)),
+                strerror(error));
+    }
+
+    return result;
 }
 
 static void
@@ -3419,9 +3437,9 @@ initiate_server_connect(struct Connection *con, struct ev_loop *loop) {
             return;
         }
 
-        result = bind_source(sockfd, (struct sockaddr *)&source, source_len);
+        result = bind_source(con, sockfd, (struct sockaddr *)&source,
+                source_len);
         if (result < 0) {
-            err("bind failed: %s", strerror(errno));
             close(sockfd);
             abort_connection(con, loop);
             return;
@@ -3429,11 +3447,10 @@ initiate_server_connect(struct Connection *con, struct ev_loop *loop) {
     } else if (con->listener->source_address != NULL &&
             address_sa(con->listener->source_address)->sa_family ==
             con->server.addr.ss_family) {
-        int result = bind_source(sockfd,
+        int result = bind_source(con, sockfd,
                 address_sa(con->listener->source_address),
                 address_sa_len(con->listener->source_address));
         if (result < 0) {
-            err("bind failed: %s", strerror(errno));
             close(sockfd);
             abort_connection(con, loop);
             return;

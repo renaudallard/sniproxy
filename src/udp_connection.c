@@ -1018,6 +1018,24 @@ udp_backend_find(const struct sockaddr_storage *addr, socklen_t addr_len) {
     return 0;
 }
 
+/* Each caller has a last_logged of its own, so that one kind of failure does
+ * not hide another */
+static void
+udp_log_failure(const struct UDPSession *session, struct ev_loop *loop,
+        ev_tstamp *last_logged, const char *what) {
+    int error = errno;
+    char server[INET6_ADDRSTRLEN + 8];
+    char client[INET6_ADDRSTRLEN + 8];
+
+    if (log_due(last_logged, ev_now(loop)))
+        err("UDP: %s %s for %s: %s", what,
+                display_sockaddr(&session->server_addr,
+                    session->server_addr_len, server, sizeof(server)),
+                display_sockaddr(&session->client_addr,
+                    session->client_addr_len, client, sizeof(client)),
+                strerror(error));
+}
+
 static void
 udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
     if (sockaddr_is_multicast(&session->server_addr)) {
@@ -1136,8 +1154,8 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
         }
         if (bind(fd, (struct sockaddr *)&source, source_len) < 0) {
             static ev_tstamp last_logged;
-            if (log_due(&last_logged, ev_now(loop)))
-                err("UDP: bind transparent source: %s", strerror(errno));
+            udp_log_failure(session, loop, &last_logged,
+                    "cannot bind to the client's address to reach");
             close(fd);
             udp_session_destroy(session, loop);
             return;
@@ -1147,8 +1165,8 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
         if (bind(fd, address_sa(session->listener->source_address),
                 address_sa_len(session->listener->source_address)) < 0) {
             static ev_tstamp last_logged;
-            if (log_due(&last_logged, ev_now(loop)))
-                err("UDP: bind source address: %s", strerror(errno));
+            udp_log_failure(session, loop, &last_logged,
+                    "cannot bind to the source address to reach");
             close(fd);
             udp_session_destroy(session, loop);
             return;
@@ -1159,8 +1177,7 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
     if (connect(fd, (struct sockaddr *)&session->server_addr,
             session->server_addr_len) < 0) {
         static ev_tstamp last_logged;
-        if (log_due(&last_logged, ev_now(loop)))
-            err("UDP: connect(): %s", strerror(errno));
+        udp_log_failure(session, loop, &last_logged, "cannot connect to");
         close(fd);
         udp_session_destroy(session, loop);
         return;
