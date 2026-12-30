@@ -62,7 +62,7 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             break;
         case 2: /* change role */
             if (state_ready) {
-                enum ipc_crypto_role role = (op & 0x1) ? IPC_CRYPTO_ROLE_PARENT : IPC_CRYPTO_ROLE_CHILD;
+                enum ipc_crypto_role role = (op & 0x8) ? IPC_CRYPTO_ROLE_PARENT : IPC_CRYPTO_ROLE_CHILD;
                 (void)ipc_crypto_channel_set_role(&state, role);
             }
             break;

@@ -48,14 +48,11 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         if (frame != NULL && plaintext != NULL &&
                 ipc_crypto_seal(&state, data, size, frame, frame_size,
                     &frame_len) == 0) {
+            /* Verify round-trip integrity */
             if (ipc_crypto_open(&child_state, frame, frame_len, plaintext,
-                        size, &plaintext_len) == 0) {
-                /* Verify round-trip integrity */
-                if (plaintext_len == size &&
-                    memcmp(plaintext, data, size) != 0) {
-                    abort();
-                }
-            }
+                        size, &plaintext_len) != 0 || plaintext_len != size ||
+                    memcmp(plaintext, data, size) != 0)
+                abort();
         }
         free(plaintext);
         free(frame);
