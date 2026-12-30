@@ -99,6 +99,24 @@ new_buffer(size_t size, struct ev_loop *loop) {
     return buf;
 }
 
+/* Zero the data the buffer holds and empty it. Only those bytes are
+ * written, since consumed bytes are zeroed as they go, and nothing for an
+ * empty buffer: more would have the kernel provide pages never used yet, or
+ * copy, in a forked process, those it shares with the parent. */
+void
+buffer_wipe(struct Buffer *buf) {
+    if (buf == NULL || buf->buffer == NULL || buf->len == 0)
+        return;
+
+    size_t size = buffer_size(buf);
+    size_t first_len = MIN(buf->len, size - buf->head);
+
+    secure_memzero(buf->buffer + buf->head, first_len);
+    secure_memzero(buf->buffer, buf->len - first_len);
+    buf->len = 0;
+    buf->head = 0;
+}
+
 ssize_t
 buffer_resize(struct Buffer *buf, size_t new_size) {
     if (buf == NULL)
@@ -131,8 +149,11 @@ buffer_resize(struct Buffer *buf, size_t new_size) {
     if (buf->len > first_len)
         memcpy(new_buffer + first_len, buf->buffer, buf->len - first_len);
 
-    secure_free(buf->buffer, current_size);
+    size_t len = buf->len;
+    buffer_wipe(buf);
+    free(buf->buffer);
     buf->buffer = new_buffer;
+    buf->len = len;
     buf->head = 0;
     buf->size_mask = new_size - 1;
 
@@ -203,34 +224,15 @@ buffer_maybe_shrink_idle(struct Buffer *buf, ev_tstamp now, ev_tstamp idle_age) 
     return buffer_resize(buf, buf->min_size) < 0 ? -1 : 0;
 }
 
-/* Zero the data the buffer holds and empty it. Only those bytes are
- * written, since consumed bytes are zeroed as they go, and nothing for an
- * empty buffer: in a forked process, writing more would have the kernel
- * copy pages it shares with the parent for nothing. */
-void
-buffer_wipe(struct Buffer *buf) {
-    if (buf == NULL || buf->buffer == NULL || buf->len == 0)
-        return;
-
-    size_t size = buffer_size(buf);
-    size_t first_len = MIN(buf->len, size - buf->head);
-
-    secure_memzero(buf->buffer + buf->head, first_len);
-    secure_memzero(buf->buffer, buf->len - first_len);
-    buf->len = 0;
-    buf->head = 0;
-}
-
 void
 free_buffer(struct Buffer *buf) {
     if (buf == NULL)
         return;
 
     if (buf->buffer != NULL) {
-        size_t current_size = buffer_size(buf);
-        buffer_notify_memory(-(ssize_t)current_size);
-        secure_free(buf->buffer, current_size);
-        buf->buffer = NULL;
+        buffer_notify_memory(-(ssize_t)buffer_size(buf));
+        buffer_wipe(buf);
+        free(buf->buffer);
     }
 
     buffer_notify_memory(-(ssize_t)sizeof(struct Buffer));
