@@ -197,11 +197,23 @@ udp_recv_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
     }
     if (!(revents & EV_READ))
         return;
-    listener->backoff_seconds = 0;
 
-    for (int i = 0; i < UDP_READ_BATCH; i++)
-        if (!udp_recv_one(loop, listener, w->fd))
+    int errors = 0;
+    for (int i = 0; i < UDP_READ_BATCH; i++) {
+        int rc = udp_recv_one(loop, listener, w->fd);
+        if (rc == 0)
             break;
+        errors = rc < 0 ? errors + 1 : 0;
+    }
+
+    /* An error that stays leaves the socket readable, and the loop would
+     * spin on it */
+    if (errors == UDP_READ_BATCH) {
+        err("UDP: cannot read datagrams: %s", strerror(errno));
+        listener_watch_failed(listener, loop);
+    } else {
+        listener->backoff_seconds = 0;
+    }
 }
 
 /* Whether a datagram carries the ClientHello the session began with, or
@@ -218,7 +230,7 @@ udp_session_same_hello(const struct UDPSession *session, const char *buf,
 }
 
 /* Read and handle one datagram from a listener socket. Returns 0 when
- * there was none to read. */
+ * there was none to read, and -1 with errno set on error. */
 static int
 udp_recv_one(struct ev_loop *loop, struct Listener *listener, int fd) {
     char buf[UDP_MAX_DGRAM];
@@ -237,7 +249,8 @@ udp_recv_one(struct ev_loop *loop, struct Listener *listener, int fd) {
 
     ssize_t n = recvmsg(fd, &msg, 0);
     if (n < 0)
-        return 0;
+        return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR ?
+                0 : -1;
     if (n == 0)
         return 1;
     socklen_t addr_len = msg.msg_namelen;
