@@ -12,7 +12,7 @@ use TestUtils;
 use File::Temp;
 use IO::Socket::INET;
 use IO::Select;
-use Time::HiRes qw(time);
+use Time::HiRes qw(sleep time);
 
 sub proxy {
     my $config = shift;
@@ -184,6 +184,33 @@ sub check_timeouts($$$$) {
             unless $answer =~ /\AHTTP\/1\.1 503 /;
         $waiting->close();
     }
+
+    # What comes while the proxy stands still past the timeouts is read
+    my $late = idle_connection($proxy_port);
+    my $slow = IO::Socket::INET->new(PeerAddr => '127.0.0.1',
+                                     PeerPort => $proxy_port,
+                                     Proto => 'tcp')
+        or die "couldn't connect: $!";
+    $slow->syswrite("GET / HTTP/1.1\r\n");
+    sleep 0.5;
+    # The signals for a stopped and a continued child would cut waits short
+    my $reaper = $SIG{CHLD};
+    $SIG{CHLD} = 'DEFAULT';
+    kill 'STOP', $proxy_pid;
+    $late->syswrite('x');
+    $slow->syswrite("Host: localhost\r\n\r\n");
+    sleep 5.5;
+    kill 'CONT', $proxy_pid;
+    my $answer = '';
+    $slow->sysread($answer, 4096) if IO::Select->new($slow)->can_read(10);
+    die "no answer to a request sent while the proxy stood still: '$answer'\n"
+        unless $answer =~ /\AHTTP\/1\.1 200 /;
+    $closed = seconds_to_close($late, 1);
+    die "active connection closed as idle after the proxy stood still\n"
+        if defined $closed;
+    $SIG{CHLD} = $reaper;
+    $slow->close();
+    $late->close();
 
     # Accepted before the reload, so it keeps the 2 second timeout
     my $before = idle_connection($proxy_port);

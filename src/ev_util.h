@@ -27,6 +27,7 @@
 #ifndef EV_UTIL_H
 #define EV_UTIL_H
 
+#include <poll.h>
 #include <ev.h>
 
 /* libev stops a watcher whose socket the kernel cannot watch, for want of
@@ -39,6 +40,21 @@ watch_failed(struct ev_loop *loop, struct ev_io *w, int revents) {
 
     ev_io_set(w, w->fd, w->events & (EV_READ | EV_WRITE));
     ev_io_start(loop, w);
+    return 1;
+}
+
+/* After the process stood still, a timer comes due before what came in the
+ * meantime is read: tell whether the socket of w holds any, and have w called
+ * for it. */
+static inline int
+read_waits(struct ev_loop *loop, struct ev_io *w) {
+    struct pollfd pfd = { .fd = w->fd, .events = POLLIN };
+
+    if (!ev_is_active(w) || !(w->events & EV_READ) ||
+            poll(&pfd, 1, 0) <= 0 || !(pfd.revents & POLLIN))
+        return 0;
+
+    ev_feed_event(loop, w, EV_READ);
     return 1;
 }
 

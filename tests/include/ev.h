@@ -96,6 +96,13 @@ ev_feed_fd_event(struct ev_loop *loop, int fd, int revents) {
 }
 
 static inline void
+ev_feed_event(struct ev_loop *loop, void *w, int revents) {
+    (void)loop;
+    (void)w;
+    (void)revents;
+}
+
+static inline void
 ev_loop_destroy(struct ev_loop *loop) {
     if (loop == NULL || loop == EV_DEFAULT)
         return;

@@ -888,6 +888,10 @@ resolv_cancel(struct ResolvQuery *handle) {
 static void
 resolver_overdue_cb(struct ev_loop *loop, struct ev_timer *w,
         int revents __attribute__((unused))) {
+    /* The next check comes after the answers that wait are read */
+    if (read_waits(loop, &resolver_ipc_watcher))
+        return;
+
     ev_tstamp now = monotonic_now();
     struct ResolverPending *expired = NULL;
     struct ResolverPending *unanswered = NULL;

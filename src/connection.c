@@ -2309,6 +2309,13 @@ connection_idle_cb(struct ev_loop *loop, struct ev_timer *w, int revents __attri
     }
 #endif
 
+    if (read_waits(loop, &con->client.watcher) ||
+            read_waits(loop, &con->server.watcher)) {
+        ev_timer_set(&con->idle_timer, 0.0, 0.0);
+        ev_timer_start(loop, &con->idle_timer);
+        return;
+    }
+
     /* A backend whose connection never completed, such as one dropping
      * the packets, gets the client the protocol's abort message, as one
      * refusing the connection does. The timer then gives the client one
@@ -2354,6 +2361,12 @@ connection_header_timeout_cb(struct ev_loop *loop, struct ev_timer *w,
         int revents __attribute__((unused))) {
     struct Connection *con = w->data;
     char client[INET6_ADDRSTRLEN + 8];
+
+    if (!con->client_shut && read_waits(loop, &con->client.watcher)) {
+        ev_timer_set(w, 0.0, 0.0);
+        ev_timer_start(loop, w);
+        return;
+    }
 
     /* The request was refused, and the client did not end its side */
     if (!con->client_shut)
