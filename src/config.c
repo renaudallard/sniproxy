@@ -2054,6 +2054,14 @@ accept_resolver_nameserver(struct ResolverConfig *resolver, const char *nameserv
     }
 
     struct Address *ns_address = new_address(value);
+    struct in6_addr in6;
+    const char *port = strrchr(value, ':');
+    /* A port of 0, which the last group of an IPv6 address is not */
+    if (ns_address != NULL && port != NULL && address_port(ns_address) == 0 &&
+            is_numeric(port + 1) && inet_pton(AF_INET6, value, &in6) != 1) {
+        free(ns_address);
+        ns_address = NULL;
+    }
     if (ns_address == NULL) {
         err("Unable to parse resolver nameserver '%s'", value);
         free(dot_target_copy);
@@ -2104,6 +2112,12 @@ static int
 accept_resolver_search(struct ResolverConfig *resolver, const char *search) {
     if (*search == '\0') {
         err("Empty resolver search domain");
+        return -1;
+    }
+    /* "." alone is the root, but no other name has an empty label */
+    if ((search[0] == '.' && search[1] != '\0') ||
+            strstr(search, "..") != NULL) {
+        err("Invalid resolver search domain '%s'", search);
         return -1;
     }
     return append_to_string_vector(&resolver->search, search);

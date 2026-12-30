@@ -611,6 +611,21 @@ test_directives(void) {
         { "backend_acl deny_except deny_except { 10.0.0.0/8 }\n", 1 },
         { "backend_acl deny_except allow_except { 10.0.0.0/8 }\n", 0 },
         { "listen 127.0.0.1 8082 { acl deny_except allow_except }\n", 0 },
+        { "resolver { nameserver 192.0.2.1 }\n", 1 },
+        { "resolver { nameserver 192.0.2.1:53 }\n", 1 },
+        { "resolver { nameserver 192.0.2.1:0 }\n", 0 },
+        { "resolver { nameserver 2001:db8::1:0 }\n", 1 },
+        { "resolver { nameserver [2001:db8::1] }\n", 1 },
+        { "resolver { nameserver [2001:db8::1]:0 }\n", 0 },
+        { "resolver { nameserver dot://192.0.2.1/dns.example }\n", 1 },
+        { "resolver { nameserver dot://192.0.2.1:0/dns.example }\n", 0 },
+        { "resolver { nameserver dot://dns.example:0 }\n", 0 },
+        { "resolver { search example.com }\n", 1 },
+        { "resolver { search example.com. }\n", 1 },
+        { "resolver { search . }\n", 1 },
+        { "resolver { search .. }\n", 0 },
+        { "resolver { search .example.com }\n", 0 },
+        { "resolver { search example..com }\n", 0 },
     };
 
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
