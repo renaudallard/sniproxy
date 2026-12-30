@@ -1187,6 +1187,14 @@ int main(void) {
      * supported_versions, never by a GREASE or unknown value. */
     tls_set_min_client_hello_version(3, 4);
 
+    /* Nor by a hello without that extension, which is one of TLS 1.2 */
+    hostname = NULL;
+    padded_len = build_padded_client_hello(padded, 100);
+    result = tls_protocol->parse_packet((char *)padded, padded_len,
+            &hostname);
+    assert(result == TLS_ERR_UNSUPPORTED_CLIENT_HELLO);
+    assert(hostname == NULL);
+
     hostname = NULL;
     result = tls_protocol->parse_packet((char *)tls13_grease_client_hello,
             sizeof(tls13_grease_client_hello), &hostname);
