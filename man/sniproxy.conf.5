@@ -97,7 +97,8 @@ Limit how many new TCP connections and UDP sessions a single source IP
 address may open per second. The value is interpreted as connections per
 second and is applied globally across all listeners (both TCP and DTLS)
 using a token-bucket policy that allows short bursts up to the
-configured rate. The default is 30 connections per second. Set the value
+configured rate. The default is 30 connections per second, and a fraction
+such as 0.5 is allowed. Set the value
 to 0 to disable per-IP rate limiting entirely. Connections past the limit
 are closed, with a notice at most once a second. New UDP sessions are
 limited at the same rate with an allowance of their own, apart from TCP
@@ -182,8 +183,9 @@ and range as \fBconnection_buffer_limit\fR. The most recent directive for
 each side wins, so a configuration may set a shared limit and then
 override only one direction. On a tls listener, a ClientHello larger
 than the client buffer is refused, even with a fallback, since its
-version could not be checked against the \fB\-T\fR minimum; one can
-need up to about 129 KiB of it.
+version could not be checked against the \fB\-T\fR minimum. So is one of
+more than 64 KiB, or in more than 128 records, whatever the buffer; with
+the records it comes in, one can need up to about 129 KiB of it.
 .SS SERVER_BUFFER_LIMIT
 .nf
 server_buffer_limit 8M
@@ -209,7 +211,9 @@ host, the connection is handled as a request without a hostname. A
 cleartext HTTP/2 client that waits for the server's SETTINGS before its
 first request, as most gRPC clients do, cannot be routed: sniproxy sends
 none, and closes the connection after 5 seconds. Over TLS such clients
-work, through a tls listener.
+work, through a tls listener. A cleartext HTTP/2 client gets the 503 of a
+request that cannot be served as HTTP/1.1 text, which it takes for a
+protocol error.
 .SS IDLE_TIMEOUT
 .nf
 idle_timeout 3600
@@ -218,7 +222,9 @@ idle_timeout 3600
 Close a TCP connection after this many seconds without data moving in
 either direction. The default is 60. Values are whole seconds from 0 to
 86400, and 0 disables the timeout, so that a connection stays open until
-the client or the backend closes it. A client that stopped reading before
+the client or the backend closes it. On OpenBSD, where the kernel passes
+the data on, a quiet connection may stay open for up to twice as long.
+A client that stopped reading before
 its answer was complete is reset, so that it can tell the answer was cut
 short. Raise it for protocols that keep a
 connection quiet for long periods, such as WebSockets without pings or
@@ -658,7 +664,8 @@ Host header, with white space between Host and the colon or ahead of the
 first header, with a carriage return within a line, with a line that has no
 colon and does not continue the one before, or with a Host header
 continued on the next line: some servers would find another host there.
-An HTTP/2 request whose :authority and host differ is invalid as well.
+An HTTP/2 request whose :authority and host differ, or that takes more
+than 32 CONTINUATION frames, is invalid as well.
 The dtls protocol proxies DTLS (TLS over UDP) connections by extracting
 the SNI extension from the DTLS ClientHello, enabling proxying by
 hostname without decryption of DTLS protocols whose clients send SNI,
