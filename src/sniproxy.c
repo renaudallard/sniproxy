@@ -72,6 +72,7 @@
 static void usage(void);
 static void daemonize(void);
 static int write_pidfile(const char *, pid_t, int);
+static void raise_fd_limit(rlim_t);
 static rlim_t set_limits(rlim_t);
 static void drop_perms(uid_t, gid_t);
 static int lookup_user(const char *, const char *, uid_t *, gid_t *);
@@ -569,6 +570,10 @@ main(int argc, char **argv) {
      * which may already be gone when the next message goes to it. */
     signal(SIGPIPE, SIG_IGN);
 
+    /* The log files of the configuration take descriptors too. What cannot
+     * be had is reported once there is an error log. */
+    raise_fd_limit(max_nofiles);
+
     config = init_config(config_file, loop, 1);
     if (config == NULL) {
         err("Unable to load %s", config_file);
@@ -952,6 +957,21 @@ daemonize(void) {
     ev_default_fork();
 }
 
+/* Without privileges the hard limit cannot be raised, but the soft limit can
+ * still go up to it */
+static void
+raise_fd_limit(rlim_t max_nofiles) {
+    struct rlimit fd_limit;
+
+    if (getrlimit(RLIMIT_NOFILE, &fd_limit) == 0 &&
+            fd_limit.rlim_cur < fd_limit.rlim_max &&
+            fd_limit.rlim_cur < max_nofiles) {
+        fd_limit.rlim_cur = fd_limit.rlim_max < max_nofiles ?
+                fd_limit.rlim_max : max_nofiles;
+        (void)setrlimit(RLIMIT_NOFILE, &fd_limit);
+    }
+}
+
 /* Set the file descriptor limit to that of -n, or as near as allowed.
  * Returns the one in force afterwards. */
 static rlim_t
@@ -964,17 +984,7 @@ set_limits(rlim_t max_nofiles) {
     int result = setrlimit(RLIMIT_NOFILE, &fd_limit);
     if (result < 0) {
         warn("Failed to set file handle limit: %s", strerror(errno));
-
-        /* Without privileges the hard limit cannot be raised, but the
-         * soft limit can still go up to it */
-        if (getrlimit(RLIMIT_NOFILE, &fd_limit) == 0 &&
-                fd_limit.rlim_cur < fd_limit.rlim_max &&
-                fd_limit.rlim_cur < max_nofiles) {
-            fd_limit.rlim_cur = fd_limit.rlim_max < max_nofiles ?
-                    fd_limit.rlim_max : max_nofiles;
-            /* The limit this leaves is reported below */
-            (void)setrlimit(RLIMIT_NOFILE, &fd_limit);
-        }
+        raise_fd_limit(max_nofiles);
     }
 
     /* A failure leaves the previous limit, and OpenBSD silently caps it
