@@ -337,7 +337,8 @@ process does, so that log rotation has to create the new file with mode
 not change a file's mode at all.
 Read them as root, or grant their group read permission. Lines that a log
 file has no room for are lost; how many is written to the file once it has
-room again. The priority directive indicates what severity of
+room again, unless the logger process ends before.
+The priority directive indicates what severity of
 messages should be logged. Accepted priorities are the standard
 syslog priorities, in increasing verbosity: emergency, alert,
 critical, error, warning, notice, info, and debug. The default is
