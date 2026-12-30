@@ -588,7 +588,9 @@ Addresses may be specified as an IPv4 literal followed by a port
 number, an IPv6 literal followed by a port number, a bare port
 number, which listens on [::] (IPv4 included only where ipv6_v6only
 allows it), or an absolute unix socket path prefixed with
-\&'unix:'. The port may be left out when the listener has a protocol
+\&'unix:'. An IPv6 link-local address is refused, as it needs an
+interface, which cannot be given. The port may be left out when the
+listener has a protocol
 line, which then supplies its default port. An address may only be
 given to one listener, except that a TCP and a dtls listener may share
 it; with \fBreuseport\fR two blocks would otherwise both bind it and

@@ -396,6 +396,14 @@ accept_listener_arg(struct Listener *listener, const char *arg) {
             return -1;
         }
 
+        const struct sockaddr *sa = address_sa(listener->address);
+        if (sa->sa_family == AF_INET6 && IN6_IS_ADDR_LINKLOCAL(
+                    &((const struct sockaddr_in6 *)sa)->sin6_addr)) {
+            err("Listener address %s cannot be used: a link-local address "
+                    "needs an interface, which cannot be given", arg);
+            return -1;
+        }
+
         /* [::ffff:192.0.2.1] only gets IPv4, but FreeBSD cannot answer
          * datagrams there and OpenBSD does not bind it: take it as such */
         struct sockaddr_storage addr, plain;
