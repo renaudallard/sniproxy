@@ -1244,6 +1244,16 @@ parse_min_tls_version(const char *value, uint8_t *major, uint8_t *minor) {
     return 1;
 }
 
+/* Remove a pidfile just created, open as fd */
+static void
+discard_pidfile(const char *path, int fd) {
+    close(fd);
+    if (pidfile_fd >= 0)
+        close(pidfile_fd);
+    pidfile_fd = -1;
+    (void)unlink(path);
+}
+
 /* Create the pidfile with O_EXCL and write our pid into it. Returns 0 when
  * this process created the file (the caller should then arrange removal at
  * exit), or -1 when no pidfile was created by this call (e.g. it already
@@ -1271,13 +1281,14 @@ write_pidfile(const char *path, pid_t pid, int was_free) {
         return -1;
     }
 
-    pidfile_fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-
+    /* Without pidfile_fd the file would stay behind at exit */
     struct stat st;
-    if (fstat(fd, &st) != 0) {
-        err("fstat PID file: %s", strerror(errno));
-        close(fd);
-        return 0;
+    pidfile_fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (pidfile_fd < 0 || fstat(fd, &st) != 0) {
+        err("No PID file is written: cannot open %s again: %s", path,
+                strerror(errno));
+        discard_pidfile(path, fd);
+        return -1;
     }
 
     /* Defense-in-depth: verify file was just created and we own it */
@@ -1297,9 +1308,7 @@ write_pidfile(const char *path, pid_t pid, int was_free) {
 
     if (dprintf(fd, "%d\n", (int)pid) < 0) {
         err("write PID file %s: %s", path, strerror(errno));
-        close(fd);
-        close(pidfile_fd);
-        (void)unlink(path);
+        discard_pidfile(path, fd);
         return -1;
     }
     close(fd);
