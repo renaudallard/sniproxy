@@ -22,6 +22,16 @@ if [ "$1" = configure ] && [ -n "$2" ] &&
 	esac
 fi
 
+# The configuration of Debian's own package, up to 0.7.0, can be read by all,
+# which sniproxy refuses, and dpkg keeps the mode of the file.
+if [ "$1" = configure ] &&
+    [ "$(stat -c '%a %U:%G' /etc/sniproxy.conf 2>/dev/null)" = \
+	"644 root:root" ] &&
+    ! dpkg-statoverride --list /etc/sniproxy.conf >/dev/null; then
+	chgrp daemon /etc/sniproxy.conf
+	chmod 0640 /etc/sniproxy.conf
+fi
+
 #DEBHELPER#
 
 exit 0

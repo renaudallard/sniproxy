@@ -299,7 +299,10 @@ is refused when the configuration names a new one: run
 `sniproxy -t -g -c /etc/sniproxy.conf` as root first, which creates it. An
 upgrade of the `.apk` leaves an existing directory as it is; packages up to
 0.25.0 made it `daemon:adm`, which `chown root:daemon /var/log/sniproxy`
-puts right. The `.deb` and `.rpm` packages add a
+puts right. A configuration file left by another package of sniproxy keeps
+its mode, and one that all may read is refused: give it to `root:daemon` with
+mode 0640. The `.deb` does that itself for a `root:root` file of mode 0644,
+as in Debian's own package up to 0.7.0. The `.deb` and `.rpm` packages add a
 systemd unit and the `.apk` an OpenRC service, neither enabled. Both
 start sniproxy as root, which binds its listeners and drops to the
 `user` in the configuration, and pass `-g` so that user can read the
