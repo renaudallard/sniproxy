@@ -1077,7 +1077,8 @@ address family.
 
 A previous instance or another service is bound to the listener address.
 Inspect with `ss -tlnp` or `netstat -tlnp`. For multi-worker setups, set
-`reuseport yes` on the listener.
+`reuseport yes` on the listener. When the configuration has an `error_log`
+that names a file or syslog, the reason is only there, also with `-f`.
 
 **Clients behind one address are refused now and then**
 
