@@ -257,9 +257,13 @@ table https_hosts {
 ```
 
 The file must belong to root, or to the user that starts sniproxy, and
-grant nothing to others: `chmod 600 /etc/sniproxy.conf`, or 640 with
-`-g`. Validate with `sniproxy -t -c /etc/sniproxy.conf`, then start in
-foreground with `sniproxy -f -c /etc/sniproxy.conf`.
+grant nothing to others. A reload reads it as the user sniproxy runs as, so
+give it to that user's group and use `-g`: `chgrp daemon /etc/sniproxy.conf`
+and `chmod 640 /etc/sniproxy.conf`. Without `-g` the mode has to be 600.
+Only the packages make the log directory: without them, run
+`install -d -g daemon -m 750 /var/log/sniproxy`. Validate with
+`sniproxy -t -g -c /etc/sniproxy.conf`, then start in foreground with
+`sniproxy -f -g -c /etc/sniproxy.conf`.
 
 ## Usage
 
