@@ -101,18 +101,21 @@ wait_for(struct ev_loop *loop, const int *what) {
 }
 
 /* Every name has the address 127.0.0.1, which every host has a route to,
- * and no IPv6 one, and is not told so when it begins with "half" */
+ * and no IPv6 one, and is not told so when it begins with "half". One that
+ * begins with "mixed" has ::1 among link-local addresses. */
 static void
 serve_names(int sock) {
     static const uint8_t record[] = { 0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 0,
         0, 4, 127, 0, 0, 1 };
+    static const uint8_t aaaa_record[] = { 0xc0, 0x0c, 0, 28, 0, 1, 0, 0, 0, 0,
+        0, 16 };
     uint8_t packet[1024];
     struct sockaddr_storage from;
 
     for (;;) {
         socklen_t from_len = sizeof(from);
-        ssize_t len = recvfrom(sock, packet, sizeof(packet) - sizeof(record),
-                0, (struct sockaddr *)&from, &from_len);
+        ssize_t len = recvfrom(sock, packet, 512, 0,
+                (struct sockaddr *)&from, &from_len);
         if (len < 17)
             continue;
 
@@ -136,6 +139,18 @@ serve_names(int sock) {
             packet[7] = 1;
             memcpy(packet + end, record, sizeof(record));
             end += sizeof(record);
+        } else if (memcmp(packet + 13, "mixed", 5) == 0) {
+            packet[7] = 4;
+            for (int i = 0; i < 4; i++) {
+                struct in6_addr addr;
+
+                assert(inet_pton(AF_INET6, i == 2 ? "::1" : "fe80::1", &addr)
+                        == 1);
+                memcpy(packet + end, aaaa_record, sizeof(aaaa_record));
+                end += sizeof(aaaa_record);
+                memcpy(packet + end, &addr, sizeof(addr));
+                end += sizeof(addr);
+            }
         }
         (void)sendto(sock, packet, end, 0, (struct sockaddr *)&from, from_len);
     }
@@ -164,14 +179,19 @@ start_name_server(char *address, size_t size) {
 }
 
 static void
-expect_answer(struct ev_loop *loop, const char *name) {
-    struct lookup lookup = { "", 0, 0 };
+look_up(struct ev_loop *loop, const char *name, int mode, uint32_t seed,
+        struct lookup *lookup) {
+    memset(lookup, 0, sizeof(*lookup));
+    assert(resolv_query(name, mode, seed, answer_cb, done_cb, lookup) != NULL);
+    assert(wait_for(loop, &lookup->done));
+}
 
-    assert(resolv_query(name, RESOLV_MODE_DEFAULT, 0, answer_cb, done_cb,
-                &lookup) != NULL);
-    assert(wait_for(loop, &lookup.done));
-    assert(strcmp(lookup.address, "127.0.0.1:0") == 0 ||
-            strcmp(lookup.address, "127.0.0.1") == 0);
+static void
+expect_answer(struct ev_loop *loop, const char *name) {
+    struct lookup lookup;
+
+    look_up(loop, name, RESOLV_MODE_DEFAULT, 0, &lookup);
+    assert(strcmp(lookup.address, "127.0.0.1") == 0);
 }
 
 /* A message that finds no memory is sent a little later */
@@ -212,6 +232,24 @@ test_half_dead_name(struct ev_loop *loop) {
     assert(shared->questions > before);
 }
 
+/* Of several addresses one is taken that this host has a route to */
+static void
+test_addresses_without_route(struct ev_loop *loop) {
+    struct lookup lookup;
+    struct Address *address = new_address("[::1]");
+
+    assert(address != NULL);
+    if (resolver_child_has_route(address))
+        for (uint32_t seed = 0; seed < 40; seed++) {
+            look_up(loop, "mixed.example", seed % 2 ? RESOLV_MODE_IPV6_ONLY :
+                    RESOLV_MODE_IPV6_FIRST, seed / 4, &lookup);
+            assert(strcmp(lookup.address, "[::1]") == 0);
+        }
+    else
+        printf("no route to ::1, addresses without a route not tested\n");
+    free(address);
+}
+
 int
 main(void) {
     struct ev_loop *loop = EV_DEFAULT;
@@ -230,6 +268,7 @@ main(void) {
 
     test_no_memory(loop);
     test_half_dead_name(loop);
+    test_addresses_without_route(loop);
 
     resolv_shutdown(loop);
     kill(server, SIGKILL);

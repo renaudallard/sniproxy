@@ -469,6 +469,8 @@ struct ResolverChildQuery {
     struct Address **responses;
     size_t ipv4_response_count;
     size_t ipv6_response_count;
+    int ipv4_has_route;     /* Whether this host has one to its addresses */
+    int ipv6_has_route;
     int callback_completed;
     int pending_v4;
     int pending_v6;
@@ -3512,17 +3514,6 @@ resolver_child_address_family(const struct Address *addr) {
     return address_sa(addr)->sa_family;
 }
 
-/* Whether the first address of a family that answered can be reached */
-static int
-resolver_child_family_has_route(const struct ResolverChildQuery *query,
-        int family) {
-    for (size_t i = 0; i < query->response_count; i++)
-        if (resolver_child_address_family(query->responses[i]) == family)
-            return resolver_child_has_route(query->responses[i]);
-
-    return 0;
-}
-
 /* The family to take the answer from, or AF_UNSPEC while that depends on a
  * lookup still running, or when there is no address. The one the mode
  * prefers, or without a preference the first to answer, unless this host
@@ -3544,14 +3535,17 @@ resolver_child_choose_family(const struct ResolverChildQuery *query) {
             query->ipv6_response_count;
     int first_pending = v6_first ? query->pending_v6 : query->pending_v4;
     int other_pending = v6_first ? query->pending_v4 : query->pending_v6;
+    int first_has_route = v6_first ? query->ipv6_has_route :
+            query->ipv4_has_route;
+    int other_has_route = v6_first ? query->ipv4_has_route :
+            query->ipv6_has_route;
 
     if (first_count > 0 && ((other_count == 0 && !other_pending) ||
-                resolver_child_family_has_route(query, first)))
+                first_has_route))
         return first;
     if (first_pending)
         return AF_UNSPEC;
-    if (other_count > 0 && (first_count == 0 ||
-                resolver_child_family_has_route(query, other)))
+    if (other_count > 0 && (first_count == 0 || other_has_route))
         return other;
     if (other_pending)
         return AF_UNSPEC;
@@ -3613,6 +3607,8 @@ resolver_child_dns_query_v6_cb(void *arg, int status, int timeouts __attribute__
 static void
 resolver_child_handle_addrinfo(struct ResolverChildQuery *query, int status, struct ares_addrinfo *result, int family) {
     size_t responses_added = 0;
+    int *family_has_route = family == AF_INET ?
+            &query->ipv4_has_route : &query->ipv6_has_route;
 
     debug_log("resolver child: handle_addrinfo START query_id=%u family=%d status=%d pending_v4=%d pending_v6=%d callback_completed=%d",
               query->id, family, status, query->pending_v4, query->pending_v6, query->callback_completed);
@@ -3621,8 +3617,7 @@ resolver_child_handle_addrinfo(struct ResolverChildQuery *query, int status, str
         debug_log("resolver child: query_id=%u shutting down, ignoring response family=%d status=%d",
                 query->id, family, status);
     } else if (status == ARES_SUCCESS && result != NULL) {
-        size_t family_count = family == AF_INET ?
-                query->ipv4_response_count : query->ipv6_response_count;
+        size_t seen = 0;
 
         for (struct ares_addrinfo_node *node = result->nodes; node != NULL; node = node->ai_next) {
             if (node->ai_family != family || node->ai_addr == NULL)
@@ -3632,7 +3627,7 @@ resolver_child_handle_addrinfo(struct ResolverChildQuery *query, int status, str
              * malicious servers. Each family has its own limit, so that
              * the addresses of one cannot crowd out those of the other,
              * which ipv4_first and ipv6_first rely on. */
-            if (family_count + responses_added >= RESOLVER_MAX_DNS_RESPONSES) {
+            if (++seen > RESOLVER_MAX_DNS_RESPONSES) {
                 err("resolver child: more than %zu addresses of a family for %s, ignoring the others",
                     (size_t)RESOLVER_MAX_DNS_RESPONSES,
                     query->hostname != NULL ? query->hostname : "a name");
@@ -3642,6 +3637,18 @@ resolver_child_handle_addrinfo(struct ResolverChildQuery *query, int status, str
             struct Address *response = new_address_sa(node->ai_addr, (socklen_t)node->ai_addrlen);
             if (response == NULL) {
                 err("resolver child: failed to allocate memory for DNS query result address");
+                continue;
+            }
+
+            /* An address this host has no route to is only kept while it
+             * has a route to none, when connecting to it will say why */
+            int has_route = resolver_child_has_route(response);
+            if (has_route && !*family_has_route) {
+                *family_has_route = 1;
+                for (; responses_added > 0; responses_added--)
+                    free(query->responses[--query->response_count]);
+            } else if (!has_route && *family_has_route) {
+                free(response);
                 continue;
             }
 
