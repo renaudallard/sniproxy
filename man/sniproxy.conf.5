@@ -442,7 +442,8 @@ there gets an IPv6 one of the DNS, if there is any. The search domains are
 gone through for each family as well, so that a name with an address of
 one family only may get one of the other from a host in a later domain.
 .PP
-A plain \fBnameserver\fR must be an IP address. An IPv6 link-local one is not
+A plain \fBnameserver\fR must be an IP address, and its port, if one is given,
+not 0. An IPv6 link-local one is not
 used, which is logged, as it needs an interface: it can only be given in
 \fI/etc/resolv.conf\fR, which is read when there is no \fBnameserver\fR
 directive. Nor is one of the former site-local range fec0::/10, which c-ares
@@ -626,7 +627,7 @@ allows it), or an absolute unix socket path prefixed with
 interface, which cannot be given; only OpenBSD takes its number as the
 second group, as in fe80:3::1. The port may be left out when the
 listener has a protocol
-line, which then supplies its default port. An address may only be
+line, which then supplies its default port, as it does for port 0. An address may only be
 given to one listener, except that a TCP and a dtls listener may share
 it; with \fBreuseport\fR two blocks would otherwise both bind it and
 split the clients between their settings. The binder helper knows at
@@ -951,7 +952,7 @@ A '*' connects to the hostname the client
 asked for, looked up through the resolver, and may carry a port as in
 \fB*:443\fR.
 If no port is specified, the port of the listener that received the
-connection will be used; a table serving a unix socket listener, which
+connection will be used, as for port 0; a table serving a unix socket listener, which
 has none, must give a port in every entry that is not a unix socket,
 unless a listener with a port shares the table, in which case the
 entries without one are only good for that listener and a warning is
