@@ -73,7 +73,7 @@ static const unsigned char http2_authority_with_nul[] =
     "\x82\x87\x84\x41\x0e"
     "a.com:443\0evil";
 
-/* An empty port is refused, as in an HTTP/1 Host header */
+/* An empty port is taken off, as in an HTTP/1 Host header */
 static const unsigned char http2_authority_empty_port[] =
     "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
     "\x00\x00\x00\x04\x00\x00\x00\x00\x00"
@@ -265,6 +265,25 @@ static const struct http_request_case good[] = {
         "\r\n",
         "example.com"
     },
+    /* The port may be empty (RFC 3986 3.2.3) */
+    {
+        "GET / HTTP/1.1\r\n"
+        "Host: example.com:\r\n"
+        "\r\n",
+        "example.com"
+    },
+    {
+        "GET / HTTP/1.1\r\n"
+        "Host: [2001:db8::1]:\r\n"
+        "\r\n",
+        "[2001:db8::1]"
+    },
+    {
+        "GET http://example.com:/ HTTP/1.1\r\n"
+        "Host: example.com\r\n"
+        "\r\n",
+        "example.com"
+    },
     /* A folded header, and a body with what no header may hold */
     {
         "POST / HTTP/1.1\r\n"
@@ -372,16 +391,11 @@ static const char *bad[] = {
         "Host: 2001:db8::1\r\n"
         "Accept: */*\r\n"
         "\r\n",
-    "GET / HTTP/1.1\r\n"
-        "User-Agent: curl/7.21.0 (x86_64-pc-linux-gnu) libcurl/7.21.0 OpenSSL/0.9.8o zlib/1.2.3.4 libidn/1.18\r\n"
-        "Host: example.com:\r\n"
-        "Accept: */*\r\n"
-        "\r\n",
-    "GET / HTTP/1.1\r\n"
-        "User-Agent: curl/7.21.0 (x86_64-pc-linux-gnu) libcurl/7.21.0 OpenSSL/0.9.8o zlib/1.2.3.4 libidn/1.18\r\n"
-        "Host: [2001:db8::1]:\r\n"
-        "Accept: */*\r\n"
-        "\r\n",
+    /* Only one empty port is taken off */
+    "GET / HTTP/1.1\r\nHost: example.com::\r\n\r\n",
+    "GET / HTTP/1.1\r\nHost: example.com:80:\r\n\r\n",
+    "GET / HTTP/1.1\r\nHost: 2001:db8::\r\n\r\n",
+    "GET / HTTP/1.1\r\nHost: :\r\n\r\n",
     "GET / HTTP/1.1\r\n"
         "User-Agent: curl/7.21.0 (x86_64-pc-linux-gnu) libcurl/7.21.0 OpenSSL/0.9.8o zlib/1.2.3.4 libidn/1.18\r\n"
         "Host: example.com/evil\r\n"
@@ -722,8 +736,9 @@ int main(void) {
     hostname = NULL;
     result = http_protocol->parse_packet((const char *)http2_authority_empty_port,
             sizeof(http2_authority_empty_port) - 1, &hostname);
-    assert(result < 0);
-    assert(hostname == NULL);
+    assert(result == 9);
+    assert(strcmp("localhost", hostname) == 0);
+    free(hostname);
 
     hostname = NULL;
     result = http_protocol->parse_packet((const char *)http2_hostless_then_host,

@@ -165,8 +165,8 @@ sanitize_hostname(char *hostname, size_t *hostname_len) {
 /*
  * Remove the port that may follow the host of an HTTP Host header, request
  * target or :authority field, and sanitize what is left, which refuses any
- * other colon outside of brackets. An empty port is refused as well. host is
- * NUL terminated.
+ * other colon outside of brackets. The port may be empty (RFC 3986 3.2.3).
+ * host is NUL terminated.
  */
 static inline int
 sanitize_host_and_port(char *host, size_t *host_len) {
@@ -174,7 +174,7 @@ sanitize_host_and_port(char *host, size_t *host_len) {
 
     while (pos > 0 && isdigit((unsigned char)host[pos - 1]))
         pos--;
-    if (pos < *host_len && pos > 0 && host[pos - 1] == ':') {
+    if (pos > 0 && host[pos - 1] == ':') {
         *host_len = pos - 1;
         host[*host_len] = '\0';
     }
