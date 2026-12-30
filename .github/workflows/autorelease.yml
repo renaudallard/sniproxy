@@ -32,14 +32,19 @@ jobs:
           fi
           echo "version=$ver" >> "$GITHUB_OUTPUT"
 
-      - name: Check if tag exists
+      # The tag alone does not tell: the release may have failed after it
+      - name: Check if the release exists
         id: check
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
         run: |
-          if git tag -l "${{ steps.version.outputs.version }}" | grep -q .; then
+          if files=$(gh release view "${{ steps.version.outputs.version }}" \
+              --json assets --jq '.assets | length'); then
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
+          echo "files=${files:-0}" >> "$GITHUB_OUTPUT"
 
       - name: Extract release notes
         if: steps.check.outputs.exists == 'false'
@@ -58,6 +63,10 @@ jobs:
           ' NEWS)
           # Trim leading/trailing blank lines
           body=$(echo "$body" | sed -e '/./,$!d' -e :a -e '/^\n*$/{$d;N;ba;}')
+          if [ -z "$body" ]; then
+            echo "NEWS says nothing about $ver" >&2
+            exit 1
+          fi
           {
             echo "body<<RELEASE_NOTES_EOF"
             echo "$body"
@@ -71,18 +80,27 @@ jobs:
           RELEASE_NOTES: ${{ steps.notes.outputs.body }}
         run: |
           ver="${{ steps.version.outputs.version }}"
-          git tag "$ver"
-          git push origin "$ver"
+          if ! git rev-parse -q --verify "refs/tags/$ver" > /dev/null; then
+            git tag "$ver"
+            git push origin "$ver"
+          fi
           printf '%s\n' "$RELEASE_NOTES" > /tmp/release-notes.md
           gh release create "$ver" \
             --title "sniproxy $ver" \
             --notes-file /tmp/release-notes.md
 
       - name: Trigger package builds
-        if: steps.check.outputs.exists == 'false'
+        if: steps.check.outputs.files == '0'
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
         run: |
+          # A build that is still running has not attached its files yet
+          busy=$(gh run list --workflow release-packages.yml --json status \
+            --jq 'map(select(.status != "completed")) | length')
+          if [ "$busy" != 0 ]; then
+            echo "Packages are being built already" >&2
+            exit 1
+          fi
           gh workflow run release-packages.yml \
             -f ref="${{ steps.version.outputs.version }}" \
             -f release_tag="${{ steps.version.outputs.version }}"
