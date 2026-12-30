@@ -82,6 +82,11 @@ struct Connection {
      * activity that did not re-arm it; in the monotonic clock of the
      * timer, not wall clock time. */
     ev_tstamp idle_extend;
+#ifdef __linux__
+    /* What the peers of unix sockets had yet to read at the last idle
+     * check */
+    int client_unread, server_unread;
+#endif
     /* Snapshot at accept time, so that a reload changing idle_timeout
      * leaves the timers of existing connections alone */
     ev_tstamp idle_timeout;

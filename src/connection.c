@@ -161,7 +161,7 @@ static int backend_connect_pending(const struct Connection *);
 static int server_eof_pending(const struct Connection *);
 static int backend_answered(const struct Connection *);
 #ifdef __linux__
-static double data_moved_ago(int);
+static double data_moved_ago(int, int *);
 #endif
 static void read_server_rest(struct Connection *, struct ev_loop *);
 static void server_failed(struct Connection *, struct ev_loop *);
@@ -1240,6 +1240,11 @@ reset_idle_timer(struct Connection *con, struct ev_loop *loop) {
     if (con->idle_timeout <= 0.0)
         return;
 
+#ifdef __linux__
+    /* What is unread now has nothing to do with what was */
+    con->client_unread = con->server_unread = 0;
+#endif
+
     if (ev_is_active(&con->idle_timer)) {
         /* Skip the timer churn while more than half the timeout
          * remains, noting instead how much later it should expire.
@@ -2234,18 +2239,27 @@ connection_account_remove(void) {
  * heard from it. Linux only reports a socket writable once a third of its
  * send queue is free. That queue grows to megabytes for a fast peer: when
  * it becomes slow, nothing is written for minutes while it takes them.
+ * A unix socket is not writable either before most of it was read, and
+ * only tells how much was not: a change since the last check, whose value
+ * unread holds, counts as data that moves.
  */
 static double
-data_moved_ago(int fd) {
+data_moved_ago(int fd, int *unread) {
     struct tcp_info info;
     socklen_t len = sizeof(info);
+    int now_unread;
 
-    /* Not a TCP socket, or not connected yet */
-    if (getsockopt(fd, IPPROTO_TCP, TCP_INFO, &info, &len) < 0 ||
-            info.tcpi_state == TCP_SYN_SENT)
+    if (getsockopt(fd, IPPROTO_TCP, TCP_INFO, &info, &len) == 0) {
+        /* Not connected yet */
+        if (info.tcpi_state == TCP_SYN_SENT)
+            return 1e9;
+        return MAX(info.tcpi_last_data_sent, info.tcpi_last_ack_recv) / 1000.0;
+    }
+
+    if (ioctl(fd, TIOCOUTQ, &now_unread) < 0 || now_unread == *unread)
         return 1e9;
-
-    return MAX(info.tcpi_last_data_sent, info.tcpi_last_ack_recv) / 1000.0;
+    *unread = now_unread;
+    return 0.0;
 }
 #endif
 
@@ -2307,12 +2321,15 @@ connection_idle_cb(struct ev_loop *loop, struct ev_timer *w, int revents __attri
     }
 
 #ifdef __linux__
-    double ago = con->idle_timeout;
+    double client_ago = 1e9, server_ago = 1e9;
 
     if (client_socket_open(con))
-        ago = MIN(ago, data_moved_ago(con->client.watcher.fd));
+        client_ago = data_moved_ago(con->client.watcher.fd,
+                &con->client_unread);
     if (server_socket_open(con))
-        ago = MIN(ago, data_moved_ago(con->server.watcher.fd));
+        server_ago = data_moved_ago(con->server.watcher.fd,
+                &con->server_unread);
+    double ago = MIN(client_ago, server_ago);
     if (ago < con->idle_timeout) {
         ev_timer_set(&con->idle_timer, con->idle_timeout - ago, 0.0);
         ev_timer_start(loop, &con->idle_timer);
