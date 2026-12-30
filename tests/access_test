@@ -9,6 +9,7 @@ use File::Temp;
 use IO::Socket::INET;
 use IO::Socket::UNIX;
 use IO::Select;
+use POSIX qw(:sys_wait_h);
 
 my %port = map { $_ => find_free_port() } qw(acl header first dtls dtls_acl backend);
 
@@ -261,8 +262,37 @@ sub main {
                 $tail ? 'refused' : 'accepted');
     }
 
+    # A socket stays with a process that listens on it, but is behind with
+    # accepting connections
+    if ($socket) {
+        my $holder = IO::Socket::UNIX->new(Local => $socket, Listen => 1)
+            or die "listen: $!";
+        my $inode = (stat($socket))[1];
+        my @waiting;
+        for (1 .. 1000) {
+            my $client = IO::Socket::UNIX->new(Type => SOCK_STREAM)
+                or die "socket: $!";
+            $client->blocking(0);
+            push(@waiting, $client);
+            connect($client, pack_sockaddr_un($socket)) or last;
+        }
+        write_config('', %first);
+        my $pid = fork();
+        die "fork: $!" unless defined $pid;
+        proxy(@ARGV) if $pid == 0;
+        for (1 .. 100) {
+            last if waitpid($pid, WNOHANG) != 0;
+            select(undef, undef, undef, 0.1);
+        }
+        kill 15, $pid;
+        waitpid($pid, 0);
+        check('unix socket of a busy process',
+                (stat($socket))[1] // 'gone', $inode);
+    }
+
     # Nobody listens on this one any more
-    !$socket or IO::Socket::UNIX->new(Local => $socket, Listen => 1)
+    !$socket or unlink($socket) &&
+            IO::Socket::UNIX->new(Local => $socket, Listen => 1)
         or die "listen: $!";
 
     write_config('', %first);

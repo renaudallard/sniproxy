@@ -1252,27 +1252,21 @@ unix_listener_path(const struct Listener *listener, char *buf, size_t buf_len) {
     return 1;
 }
 
-/* Probe an AF_UNIX listener path that failed to bind: when no process
- * accepts connections on it, the socket file is a stale leftover. Only a
- * socket qualifies, as connect() also fails with ECONNREFUSED on a
- * regular file on Linux. */
+/* Probe an AF_UNIX listener path that failed to bind: when no process has
+ * a socket there, the file is a stale leftover. Only a socket qualifies,
+ * as connect() also fails with ECONNREFUSED on a regular file on Linux.
+ * The probe is a datagram socket, for which a listener is of the wrong
+ * type: the BSDs refuse a stream one with ECONNREFUSED too when the
+ * listener's queue is full. */
 static int
 unix_listener_is_stale(const struct Listener *listener, const char *path) {
     struct stat st;
     if (lstat(path, &st) != 0 || !S_ISSOCK(st.st_mode))
         return 0;
 
-    int fd = socket(AF_UNIX, listener->protocol->sock_type, 0);
+    int fd = socket(AF_UNIX, SOCK_DGRAM, 0);
     if (fd < 0)
         return 0;
-
-    /* A live listener with a full backlog makes a blocking connect()
-     * wait for it to accept, which would stall startup or the reload. */
-    int flags = fcntl(fd, F_GETFL);
-    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
-        close(fd);
-        return 0;
-    }
 
     int rc = connect(fd, address_sa(listener->address),
             address_sa_len(listener->address));
