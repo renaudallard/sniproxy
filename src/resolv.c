@@ -854,12 +854,8 @@ resolv_query(const char *hostname, int mode, uint32_t affinity_seed,
         new_pending->id = arc4random();
 
     resolver_attach_query(new_pending);
-    int send_result = resolver_submit_query(new_pending);
-
-    if (send_result < 0) {
+    if (resolver_submit_query(new_pending) < 0) {
         resolver_remove_pending(new_pending);
-        if (send_result == -2)
-            resolver_restart(0);
         goto fail;
     }
 
@@ -1365,7 +1361,8 @@ resolver_submit_query(struct ResolverPending *pending) {
 
     if (resolver_unsent_head == NULL) {
         int rc = resolver_emit_query(pending);
-        if (rc <= 0)
+        /* With the child gone it waits for the next one */
+        if (rc <= 0 && rc != -2)
             return rc;
     }
 

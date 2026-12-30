@@ -277,6 +277,18 @@ test_not_opened(struct ev_loop *loop) {
     assert(shared->unopened_child == 0);
 }
 
+/* A question that finds the resolver process gone goes to the next one */
+static void
+test_dead_child(struct ev_loop *loop) {
+    siginfo_t info;
+
+    /* Replaced again too soon it would start with a delay */
+    run_for(loop, 2.1);
+    assert(kill(resolver_pid, SIGKILL) == 0);
+    assert(waitid(P_PID, (id_t)resolver_pid, &info, WEXITED | WNOWAIT) == 0);
+    expect_answer(loop, "dead.example");
+}
+
 /* What libev does with a watcher when the kernel cannot watch its socket */
 static void
 test_not_watched(struct ev_loop *loop) {
@@ -344,6 +356,8 @@ main(void) {
     char address[32];
     char *nameservers[] = { address, NULL };
 
+    /* As sniproxy does, which writes to processes that may be gone */
+    signal(SIGPIPE, SIG_IGN);
     shared = mmap(NULL, sizeof(*shared), PROT_READ | PROT_WRITE,
             MAP_SHARED | MAP_ANON, -1, 0);
     assert(shared != MAP_FAILED);
@@ -361,6 +375,7 @@ main(void) {
     test_half_dead_name(loop);
     test_addresses_without_route(loop);
     test_errors(loop);
+    test_dead_child(loop);
 
     resolv_shutdown(loop);
     kill(server, SIGKILL);
