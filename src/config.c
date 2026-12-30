@@ -1591,7 +1591,7 @@ accept_http_max_headers(struct Config *config, const char *value) {
         return 0;
 
     if (parsed < MIN_HTTP_MAX_HEADERS || parsed > MAX_HTTP_MAX_HEADERS) {
-        err("http_max_headers must be between %u and %u",
+        err("http_max_headers must be between %d and %d",
                 MIN_HTTP_MAX_HEADERS, MAX_HTTP_MAX_HEADERS);
         return 0;
     }
