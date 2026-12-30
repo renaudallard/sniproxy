@@ -65,6 +65,7 @@ static void close_listener(struct ev_loop *, struct Listener *);
 static int bind_listener(int, const struct Listener *);
 static void listener_recv_dst_addr(int, const struct Listener *);
 static int unix_listener_path(const struct Listener *, char *, size_t);
+static void unlink_unix_listener(const struct Listener *);
 static int unix_listener_is_stale(const struct Listener *, const char *);
 static void accept_cb(struct ev_loop *, struct ev_io *, int);
 static void backoff_timer_cb(struct ev_loop *, struct ev_timer *, int);
@@ -757,6 +758,7 @@ init_listener(struct Listener *listener, const struct Table_head *tables,
         struct ev_loop *loop) {
     int sockfd = -1;
     int rc = -1;
+    int bound = 0;
     char address[ADDRESS_BUFFER_SIZE];
     struct Table *table = table_lookup(tables, listener->table_name);
     if (table == NULL) {
@@ -877,6 +879,7 @@ init_listener(struct Listener *listener, const struct Table_head *tables,
             rc = sockfd;
             goto error;
         }
+        bound = 1;
 
         if (set_cloexec(sockfd) < 0) {
             err("failed to set close-on-exec on bound listener socket: %s", strerror(errno));
@@ -895,6 +898,7 @@ init_listener(struct Listener *listener, const struct Table_head *tables,
         rc = result;
         goto error;
     }
+    bound = 1;
 
     if (!is_dgram) {
         /* Accepted sockets inherit SO_KEEPALIVE, so that abandoned client
@@ -955,6 +959,8 @@ init_listener(struct Listener *listener, const struct Table_head *tables,
 error:
     if (sockfd >= 0)
         close(sockfd);
+    if (bound)
+        unlink_unix_listener(listener);
     if (listener->table != NULL) {
         table_ref_put(listener->table);
         listener->table = NULL;
@@ -1240,6 +1246,19 @@ unix_listener_is_stale(const struct Listener *listener, const char *path) {
     return rc < 0 && saved_errno == ECONNREFUSED;
 }
 
+/* Remove the socket file of a listener so that the path can be bound again.
+ * This may fail when the binder created the file in a root-owned directory
+ * after privileges were dropped; such leftovers are removed by the stale
+ * check on the next start. */
+static void
+unlink_unix_listener(const struct Listener *listener) {
+    char path[sizeof(((struct sockaddr_un *)0)->sun_path) + 1];
+
+    if (unix_listener_path(listener, path, sizeof(path)) &&
+            unlink(path) < 0 && errno != ENOENT)
+        info("unix socket %s left in place: %s", path, strerror(errno));
+}
+
 static void
 close_listener(struct ev_loop *loop, struct Listener *listener) {
     ev_timer_stop(loop, &listener->backoff_timer);
@@ -1248,15 +1267,7 @@ close_listener(struct ev_loop *loop, struct Listener *listener) {
         ev_io_stop(loop, &listener->watcher);
         close(listener->watcher.fd);
         listener->watcher.fd = -1;
-
-        /* Remove the socket file so the path can be bound again on the
-         * next start. This may fail when the binder created the file in
-         * a root-owned directory after privileges were dropped; such
-         * leftovers are removed by the stale check on the next start. */
-        char path[sizeof(((struct sockaddr_un *)0)->sun_path) + 1];
-        if (unix_listener_path(listener, path, sizeof(path)) &&
-                unlink(path) < 0 && errno != ENOENT)
-            info("unix socket %s left in place: %s", path, strerror(errno));
+        unlink_unix_listener(listener);
     }
 }
 
