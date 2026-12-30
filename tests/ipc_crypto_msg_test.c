@@ -169,6 +169,29 @@ test_refused(void) {
     close_channel();
 }
 
+/* A message is taken once, and never after a later one */
+static void
+test_replay(void) {
+    uint8_t frames[3][MAX_FRAME];
+    size_t len[3];
+    char got[MAX_PAYLOAD + 1];
+
+    open_channel();
+    for (size_t i = 0; i < 3; i++)
+        assert(ipc_crypto_seal(&sender, (const uint8_t *)"012" + i, 1,
+                    frames[i], sizeof(frames[i]), &len[i]) == 0);
+
+    put_raw((uint32_t)len[0], frames[0], len[0]);
+    expect("0", 0);
+    put_raw((uint32_t)len[0], frames[0], len[0]);
+    assert(get(got, NULL) == -1 && errno == EBADMSG);
+    put_raw((uint32_t)len[2], frames[2], len[2]);
+    expect("2", 0);
+    put_raw((uint32_t)len[1], frames[1], len[1]);
+    assert(get(got, NULL) == -1 && errno == EBADMSG);
+    close_channel();
+}
+
 /* What cannot be read to its end is told from a refused message */
 static void
 test_out_of_step(void) {
@@ -333,6 +356,7 @@ main(void) {
     test_no_descriptor_left();
 #endif
     test_refused();
+    test_replay();
     test_out_of_step();
     test_too_long();
     test_descriptor_without_message();
