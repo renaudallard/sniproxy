@@ -33,21 +33,15 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef HAVE_BSD_UNISTD_H
+#include <bsd/unistd.h>
+#endif
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include "logger.h"
 #ifdef __linux__
 #include <sys/fsuid.h>
 #include <sys/prctl.h>
-#endif
-
-/*
- * musl libc (Alpine) has no closefrom(), it comes from libbsd there.
- * Declare it here, as <bsd/unistd.h> is not included.
- */
-#if defined(HAVE_CLOSEFROM) && !defined(__GLIBC__) && \
-    !defined(__OpenBSD__) && !defined(__FreeBSD__) && !defined(__NetBSD__)
-void closefrom(int);
 #endif
 
 static inline int

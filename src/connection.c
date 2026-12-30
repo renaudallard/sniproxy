@@ -48,9 +48,6 @@
 #ifdef HAVE_BSD_STDLIB_H
 #include <bsd/stdlib.h>
 #endif
-#ifdef HAVE_BSD_UNISTD_H
-#include <bsd/unistd.h>
-#endif
 #include "connection.h"
 #include "buffer.h"
 #include "resolv.h"
