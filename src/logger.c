@@ -761,9 +761,11 @@ reopen_loggers(void) {
                     FILE *file = open_log_file_checked(sink->filepath);
                     if (file == NULL) {
                         /* Keep the current mirror open rather than
-                         * silently losing the fallback sink. */
-                        err("failed to reopen local log file %s: %s; "
-                                "keeping current file",
+                         * silently losing the fallback sink. The logger
+                         * process still tries to open the new file. */
+                        err("failed to reopen log file %s: %s; should the "
+                                "logger process be replaced, the next one "
+                                "goes on with the current file",
                                 sink->filepath, strerror(errno));
                     } else {
                         fclose(sink->fd);
