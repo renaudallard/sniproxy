@@ -191,6 +191,10 @@ pidfile_remove_stale(const char *path) {
          * a process group or every process to kill(). */
         if (errno != 0 || end == line || pid <= 0 || pid > INT_MAX)
             pid = 0;
+    } else if (ferror(fp)) {
+        /* It may name an instance that runs */
+        fclose(fp);
+        return 1;
     }
 
     /* Treat an existing pid as live; EPERM means it exists but belongs
