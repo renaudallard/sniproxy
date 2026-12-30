@@ -450,6 +450,7 @@ static ares_channel child_channel = NULL;
  * entry for: looked up as it is, never with the search domains */
 static ares_channel child_channel_as_is = NULL;
 static int child_shutting_down = 0;
+static int child_stopping = 0;
 static struct ev_io child_ipc_watcher;
 static struct ev_timer child_dns_timeout_watcher;
 static struct ev_timer child_dot_apply_timer;
@@ -1824,7 +1825,8 @@ resolver_child_main(int sockfd, char **nameservers, char **search_domains,
     if (resolver_child_start_dot_bootstrap(child_loop) == 0)
         ev_io_start(child_loop, &child_ipc_watcher);
 
-    ev_run(child_loop, 0);
+    if (!child_stopping)
+        ev_run(child_loop, 0);
 
     child_shutting_down = 1;
     resolver_child_shutdown_dns(child_loop);
@@ -1837,6 +1839,15 @@ resolver_child_main(int sockfd, char **nameservers, char **search_domains,
     ev_loop_destroy(child_loop);
 
     resolver_child_exit(EXIT_SUCCESS);
+}
+
+/* End the event loop. It may not have started yet, and would forget an
+ * ev_break() then. */
+static void
+resolver_child_stop(void) {
+    child_stopping = 1;
+    if (child_loop != NULL)
+        ev_break(child_loop, EVBREAK_ALL);
 }
 
 static void
@@ -2016,13 +2027,13 @@ resolver_child_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
                 continue;
 
             err("resolver child recv failed: %s (errno=%d), exiting", strerror(errno), errno);
-            ev_break(loop, EVBREAK_ALL);
+            resolver_child_stop();
             break;
         }
 
         if (len == 0) {
             notice("resolver child: parent closed socket, exiting");
-            ev_break(loop, EVBREAK_ALL);
+            resolver_child_stop();
             break;
         }
 
@@ -2031,7 +2042,7 @@ resolver_child_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
         if (ipc_crypto_open(&resolver_ipc_crypto, buffer, (size_t)len,
                     plain, sizeof(plain), &plain_len) < 0) {
             /* A query is lost: the next process is asked it again */
-            ev_break(loop, EVBREAK_ALL);
+            resolver_child_stop();
             break;
         }
 
@@ -2071,7 +2082,7 @@ resolver_child_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
                 }
                 break;
             case RESOLVER_CMD_SHUTDOWN:
-                ev_break(loop, EVBREAK_ALL);
+                resolver_child_stop();
                 break;
             default:
                 break;
@@ -2276,8 +2287,7 @@ resolver_child_send(uint32_t type, uint32_t id, const uint8_t *payload,
     if (send_errno == ECONNRESET || send_errno == EPIPE ||
             send_errno == ENOTCONN) {
         notice("resolver child: parent socket dead, exiting");
-        if (child_loop != NULL)
-            ev_break(child_loop, EVBREAK_ALL);
+        resolver_child_stop();
     }
     return -1;
 }
@@ -2344,6 +2354,8 @@ resolver_child_watch_fd(struct ev_loop *loop, ares_socket_t fd, int events) {
         io = malloc(sizeof(*io));
         if (io == NULL) {
             err("resolver child: failed to allocate a DNS socket watcher");
+            /* c-ares would wait for nothing: the next process is asked */
+            resolver_child_stop();
             return;
         }
         io->fd = fd;

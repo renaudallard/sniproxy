@@ -23,6 +23,7 @@ static struct {
     volatile int fail_seal;     /* before they are sealed */
     volatile int unopened_main; /* messages that cannot be opened */
     volatile int unopened_child;
+    volatile size_t fail_malloc;    /* the size, in the resolver process */
     volatile int questions;     /* for an AAAA record */
 } *shared;
 
@@ -67,10 +68,23 @@ failing_open(struct ipc_crypto_state *state, const uint8_t *frame,
             plaintext_len);
 }
 
+static void *
+failing_malloc(size_t size) {
+    if (size == shared->fail_malloc && getpid() != shared->test) {
+        shared->fail_malloc = 0;
+        errno = ENOMEM;
+        return NULL;
+    }
+
+    return malloc(size);
+}
+
+#define malloc failing_malloc
 #define send failing_send
 #define ipc_crypto_seal failing_seal
 #define ipc_crypto_open failing_open
 #include "../src/resolv.c"
+#undef malloc
 #undef send
 #undef ipc_crypto_seal
 #undef ipc_crypto_open
@@ -220,6 +234,20 @@ expect_answer(struct ev_loop *loop, const char *name) {
     assert(strcmp(lookup.address, "127.0.0.1") == 0);
 }
 
+/* A name server is not waited for whose socket is not watched. Until it has
+ * had an answer, the resolver process would do so for two seconds. */
+static void
+test_no_watcher(struct ev_loop *loop) {
+    struct lookup lookup;
+    double start = monotonic_now();
+
+    shared->fail_malloc = sizeof(struct resolver_child_cares_io);
+    look_up(loop, "watcher.example", RESOLV_MODE_IPV4_ONLY, 0, &lookup);
+    assert(shared->fail_malloc == 0);
+    assert(strcmp(lookup.address, "127.0.0.1") == 0);
+    assert(monotonic_now() - start < 1.5);
+}
+
 /* A message that finds no memory is sent a little later */
 static void
 test_no_memory(struct ev_loop *loop) {
@@ -324,6 +352,7 @@ main(void) {
     assert(resolv_init(loop, nameservers, NULL, RESOLV_MODE_IPV4_FIRST,
                 DNSSEC_VALIDATION_OFF, 0) >= 0);
 
+    test_no_watcher(loop);
     test_no_memory(loop);
     test_not_opened(loop);
     test_not_watched(loop);
