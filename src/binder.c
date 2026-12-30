@@ -778,7 +778,9 @@ binder_handle_request(const struct binder_request *req, size_t len,
 
     if (!binder_validate_sockaddr(req->address, req->address_len,
             req->cmd == BINDER_CMD_BIND)) {
-        snprintf(error, error_size, "Address family or format not permitted");
+        snprintf(error, error_size, req->address->sa_family == AF_UNIX ?
+                "Only unix sockets below /run or /var/run are permitted" :
+                "Address family or format not permitted");
         return -1;
     }
 
