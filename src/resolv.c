@@ -1723,7 +1723,7 @@ resolver_child_main(int sockfd, char **nameservers, char **search_domains,
                 strerror(errno));
 #endif
 
-    child_loop = ev_loop_new(EVFLAG_AUTO);
+    child_loop = ev_loop_new(EVFLAG_AUTO | EVFLAG_NOENV);
     if (child_loop == NULL) {
         err("resolver child: ev_loop_new failed");
         resolver_child_exit(EXIT_FAILURE);

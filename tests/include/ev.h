@@ -32,6 +32,7 @@
 typedef double ev_tstamp;
 
 #define EVFLAG_AUTO        0u
+#define EVFLAG_NOENV       0x01000000u
 
 #define EV_READ  0x01u
 #define EV_WRITE 0x02u
