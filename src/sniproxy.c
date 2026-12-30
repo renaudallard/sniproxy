@@ -1226,32 +1226,12 @@ effective_max_connections(const struct Config *cfg) {
 
 static int
 parse_min_tls_version(const char *value, uint8_t *major, uint8_t *minor) {
-    char *endptr = NULL;
-    long parsed_major;
-    long parsed_minor;
-
-    errno = 0;
-    parsed_major = strtol(value, &endptr, 10);
-    if (errno != 0 || endptr == value || *endptr != '.')
-        return 0;
-
-    if (parsed_major != 1)
-        return 0;
-
-    const char *minor_str = endptr + 1;
-    if (*minor_str == '\0')
-        return 0;
-
-    errno = 0;
-    parsed_minor = strtol(minor_str, &endptr, 10);
-    if (errno != 0 || *endptr != '\0')
-        return 0;
-
-    if (parsed_minor < 0 || parsed_minor > 3)
+    if (strlen(value) != 3 || strncmp(value, "1.", 2) != 0 ||
+            value[2] < '0' || value[2] > '3')
         return 0;
 
     *major = 3;
-    *minor = (uint8_t)(parsed_minor + 1);
+    *minor = (uint8_t)(value[2] - '0' + 1);
 
     return 1;
 }
