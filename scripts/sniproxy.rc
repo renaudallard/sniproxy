@@ -35,12 +35,20 @@ required_files="${sniproxy_config}"
 extra_commands="reload"
 sig_reload="HUP"
 start_precmd="${name}_prestart"
+stop_postcmd="${name}_poststop"
 
 sniproxy_prestart()
 {
 	if [ ! -f "${sniproxy_config}" ]; then
 		err 1 "${sniproxy_config} not found"
 	fi
+}
+
+# Without its privileges sniproxy cannot remove the file itself, and would
+# not start again while another process has the number in it.
+sniproxy_poststop()
+{
+	rm -f "${pidfile}"
 }
 
 run_rc_command "$1"
