@@ -7,6 +7,7 @@ use lib dirname (__FILE__);
 use TestUtils qw(:DEFAULT proxy worker);
 use TestHTTPD;
 use File::Temp;
+use IO::Socket::IP;
 
 sub make_v6only_config($$) {
     my $proxy_port = shift;
@@ -58,6 +59,19 @@ sub main {
     # Wait for proxy to load and parse config
     wait_for_port(port => $local_httpd || $httpd_port);
     wait_for_port(port => $proxy_port);
+
+    # localhost may be of either family: each listener has to answer
+    my @addresses = ('127.0.0.1');
+    if (IO::Socket::IP->new(LocalHost => '::1', Listen => 1)) {
+        push(@addresses, '[::1]');
+    } else {
+        print "No ::1 here, IPv6 is not tested\n";
+    }
+    foreach my $address (@addresses) {
+        system('curl', '-g', '-s', '-S', '--fail', '-H', 'Host: localhost',
+                '-o', '/dev/null', "http://$address:$proxy_port/");
+        die "no answer on $address\n" if $?;
+    }
 
     for (my $i = 0; $i < $workers; $i++) {
         start_child('worker', \&worker, 'localhost', '', $proxy_port, $iterations);
