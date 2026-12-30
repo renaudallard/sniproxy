@@ -465,12 +465,10 @@ accept_connection(struct Listener *listener, struct ev_loop *loop) {
 #ifndef HAVE_ACCEPT4
     {
         int flags = fcntl(sockfd, F_GETFL, 0);
-        if (flags < 0) {
-            warn("fcntl F_GETFL failed on accepted socket: %s", strerror(errno));
-            goto cleanup;
-        }
-        if (fcntl(sockfd, F_SETFL, flags | O_NONBLOCK) < 0) {
-            warn("fcntl F_SETFL O_NONBLOCK failed on accepted socket: %s", strerror(errno));
+        if (flags < 0 || fcntl(sockfd, F_SETFL, flags | O_NONBLOCK) < 0) {
+            int saved_errno = errno;
+            warn("fcntl(O_NONBLOCK) failed on accepted socket: %s", strerror(errno));
+            errno = saved_errno;
             goto cleanup;
         }
     }
