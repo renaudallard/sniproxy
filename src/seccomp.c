@@ -43,6 +43,9 @@
 #include <unistd.h>
 #include "util.h"
 
+/* The macros of libseccomp leave fields out, which clang warns of */
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+
 /* The lists name each call in all its forms: 32-bit ABIs such as i386 and
  * ARM have their own for some of them (mmap2, fcntl64, getuid32, _llseek,
  * the *_time64 calls). allow_syscall() skips the names the architecture
