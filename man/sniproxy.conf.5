@@ -55,7 +55,9 @@ Specify the path to the pid file, which must be absolute and contain no
 .BR -f :
 startup is refused while the file names a running process, or when
 another instance started at the same time creates it first, and
-otherwise it is written before privileges are dropped\&. It is removed at
+otherwise it is written before privileges are dropped\&. When it cannot
+be, as in a directory that does not exist or where a symbolic link has its
+name, an error is logged and sniproxy runs without one\&. It is removed at
 exit by the unprivileged process, so its directory must be writable by
 the user sniproxy runs as for that to work. In a directory only root can
 write, such as \fI/var/run\fR, the file stays behind after a stop and the

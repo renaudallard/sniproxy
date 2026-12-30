@@ -1256,7 +1256,8 @@ write_pidfile(const char *path, pid_t pid, int was_free) {
             fatal("PID file %s was just created: another instance is "
                     "starting", path);
         else if (errno == EEXIST)
-            err("PID file %s already exists (possible race or stale file)", path);
+            err("No PID file is written: %s exists and cannot be replaced",
+                    path);
         else
             err("open PID file %s: %s", path, strerror(errno));
         return -1;

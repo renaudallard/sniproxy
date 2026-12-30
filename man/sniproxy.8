@@ -299,11 +299,13 @@ and
 \fBsniproxy\fR
 exits 0 on success, and >0 if an error occurs\&. Without
 .BR -f ,
-it returns once the daemon has bound its listeners, dropped its
-privileges and written its pidfile, or has failed to, for which the
-reason is in the error log, or shown with
+it returns once the daemon has bound its listeners and dropped its
+privileges, or has failed to, for which the reason is in the error log, or
+shown with
 .B -f
-if there is none\&.
+if there is none\&. A pidfile that cannot be written is no such failure\&.
+What is wrong with the configuration is told on standard error only, but
+at a reload in the error log\&.
 .SH "SEE ALSO"
 \fBsniproxy.conf\fR(5)\fR,
 \fBrc.subr\fR(8)\fR,
