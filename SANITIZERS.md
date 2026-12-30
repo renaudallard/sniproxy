@@ -70,8 +70,10 @@ make check
 
 ### ThreadSanitizer
 
+Without the seccomp sandbox, which forbids the thread TSAN starts in each process:
+
 ```bash
-./configure --enable-tsan
+./configure --enable-tsan --disable-seccomp
 make -j$(nproc)
 make check
 ```
