@@ -1191,7 +1191,11 @@ usage(void) {
     fprintf(stderr, "       -g allow group-read (0640) config permissions for SIGHUP reload\n");
 #endif
     fprintf(stderr, "       -i allow a read-only config readable by all (immutable stores such as Nix)\n");
+    fprintf(stderr, "       -c configuration file (default /etc/sniproxy.conf)\n");
+    fprintf(stderr, "       -f run in the foreground\n");
+    fprintf(stderr, "       -n file descriptor limit (default 65536)\n");
     fprintf(stderr, "       -t test configuration and exit\n");
+    fprintf(stderr, "       -V print the version and exit\n");
     fprintf(stderr, "       -T <1.0|1.1|1.2|1.3> set minimum TLS client hello version (default 1.2)\n");
     fprintf(stderr, "       -d enable resolver debug logging\n");
 }

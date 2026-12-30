@@ -356,7 +356,8 @@ The priority directive indicates what severity of
 messages should be logged. Accepted priorities are the standard
 syslog priorities, in increasing verbosity: emergency, alert,
 critical, error, warning, notice, info, and debug. The default is
-notice. The number of messages lost is logged at any priority.
+notice. The number of messages lost is logged at any priority. A message
+of more than about 1000 bytes is cut.
 .PP
 Without an \fBerror_log\fR block messages go to standard error at
 debug priority, which a daemonized sniproxy has redirected to
@@ -425,8 +426,9 @@ Multiple \fBnameserver\fR directives may be supplied. Optional
 them: a hostname with at least as many dots as the ndots option there
 (1 by default) is first looked up as it is, and the search domains are
 appended in turn only if there is no such name; a hostname with fewer dots
-is tried with the search domains first. A search domain that is no hostname,
-such as one with a space, is refused, as it would end each search.
+is tried with the search domains first. A search domain that is no hostname
+is refused, as one with a space, for example, would end each search. A
+hostname with a final dot is only looked up as it is.
 Unlike the system resolver may, the
 search does not go on past a name whose servers fail or refuse the query.
 The search domains only apply to the hostnames
@@ -904,7 +906,8 @@ deny_except (deny every client except the listed ranges):
 .fi
 .PP
 When an acl block is omitted every client is accepted, and a listener
-may have only one. Multiple statements may be provided in a block, each
+may have only one. A TCP client it refuses is logged at info priority, a
+datagram at debug priority. Multiple statements may be provided in a block, each
 a range with its prefix length, optionally preceded by the keyword
 \fBcidr\fR. IPv4 and IPv6 ranges may be mixed
 freely, and IPv4-mapped IPv6 addresses are matched against IPv4 ranges;
@@ -1041,7 +1044,8 @@ The optional proxy_protocol option will prepend a HAProxy PROXY v1 (text)
 protocol header to the proxied connection, allowing supporting
 webservers to obtain the source and destination IP and port of the
 original incoming TCP connection. Use proxy_protocol_v2 instead to send
-the binary v2 format.
+the binary v2 format. For a client of a unix socket listener, which has no
+address, the header is PROXY UNKNOWN, or in v2 the LOCAL command.
 .PP
 The \fBbackend_affinity\fR directive, given inside a \fBtable\fR
 block as \fBbackend_affinity yes\fR (or true or on; no, false or off
