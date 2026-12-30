@@ -29,6 +29,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <signal.h>
 #include <string.h>
 #include <time.h>
@@ -77,9 +78,10 @@ close_descriptors_from(int lowfd)
 #ifdef HAVE_CLOSEFROM
     closefrom(lowfd);
 #else
+    /* Unlimited, it is the largest number there is */
     long max_fd = sysconf(_SC_OPEN_MAX);
-    if (max_fd < 0)
-        max_fd = 256;
+    if (max_fd < 0 || max_fd > INT_MAX)
+        max_fd = 65536;
 
     for (int current = (int)max_fd - 1; current >= lowfd; current--)
         close(current);
