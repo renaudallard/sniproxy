@@ -2033,9 +2033,12 @@ accept_resolver_nameserver(struct ResolverConfig *resolver, const char *nameserv
             if (strcasecmp(sni_buf, "insecure") != 0) {
                 struct Address *sni_address = new_address(sni_buf);
                 if (sni_address == NULL || !address_is_hostname(sni_address)) {
+                    err("resolver nameserver '%s' has an invalid TLS "
+                            "hostname '%s': %s", nameserver, sni_buf,
+                            errno == ENOMEM ? "out of memory" :
+                            "not a hostname");
                     free(dot_target_copy);
                     free(sni_address);
-                    err("resolver nameserver '%s' has an invalid TLS hostname '%s'", nameserver, sni_buf);
                     return -1;
                 }
                 free(sni_address);
@@ -2056,7 +2059,8 @@ accept_resolver_nameserver(struct ResolverConfig *resolver, const char *nameserv
         ns_address = NULL;
     }
     if (ns_address == NULL) {
-        err("Unable to parse resolver nameserver '%s'", value);
+        err("Unable to parse resolver nameserver '%s': %s", value,
+                address_error());
         free(dot_target_copy);
         return -1;
     }

@@ -107,7 +107,7 @@ accept_backend_arg(struct Backend *backend, const char *arg) {
 
         backend->address = new_address(arg);
         if (backend->address == NULL) {
-            err("invalid address: %s", arg);
+            err("invalid address: %s: %s", arg, address_error());
             return -1;
         }
 

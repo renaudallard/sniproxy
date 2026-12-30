@@ -392,7 +392,7 @@ accept_listener_arg(struct Listener *listener, const char *arg) {
 
         if (listener->address == NULL ||
                 !address_is_sockaddr(listener->address)) {
-            err("Invalid listener argument %s", arg);
+            err("Invalid listener argument %s: %s", arg, address_error());
             return -1;
         }
 
@@ -551,7 +551,8 @@ accept_listener_fallback_address(struct Listener *listener, const char *fallback
 
     struct Address *fallback_address = new_address(fallback);
     if (fallback_address == NULL) {
-        err("Unable to parse fallback address: %s", fallback);
+        err("Unable to parse fallback address: %s: %s", fallback,
+                address_error());
         return 0;
     } else if (address_is_sockaddr(fallback_address)) {
         listener->fallback_address = fallback_address;
@@ -593,7 +594,8 @@ accept_listener_source_address(struct Listener *listener, const char *source) {
 
     listener->source_address = new_address(source);
     if (listener->source_address == NULL) {
-        err("Unable to parse source address: %s", source);
+        err("Unable to parse source address: %s: %s", source,
+                address_error());
         return 0;
     }
     if (!address_is_sockaddr(listener->source_address) ||
@@ -1019,7 +1021,6 @@ listener_lookup_server_address(const struct Listener *listener,
         return fallback;
     } else if (address_is_wildcard(table_result.address)) {
         /* Wildcard table entry, create a new address from hostname */
-        errno = 0;
         struct Address *new_addr = new_address(name);
         if (new_addr == NULL && errno == ENOMEM) {
             warn_refused_name(listener, "Out of memory for", name, name_len);

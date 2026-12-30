@@ -77,6 +77,9 @@ apply_port_if_needed(struct Address *addr, int has_port, uint16_t port) {
 
 struct Address *
 new_address(const char *hostname_or_ip) {
+    /* See address_error() */
+    errno = 0;
+
     if (hostname_or_ip == NULL)
         return NULL;
 

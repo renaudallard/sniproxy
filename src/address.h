@@ -27,6 +27,7 @@
 #ifndef ADDRESS_H
 #define ADDRESS_H
 
+#include <errno.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -63,5 +64,11 @@ uint32_t sockaddr_hash_addr_port(const struct sockaddr_storage *, uint64_t);
 int sockaddr_addr_port_equal(const struct sockaddr_storage *,
         const struct sockaddr_storage *);
 int is_numeric(const char *);
+
+/* Why new_address() has just returned NULL */
+static inline const char *
+address_error(void) {
+    return errno == ENOMEM ? "out of memory" : "not an address";
+}
 
 #endif
