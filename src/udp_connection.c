@@ -1252,8 +1252,10 @@ udp_session_idle_cb(struct ev_loop *loop,
     struct UDPSession *session = (struct UDPSession *)w->data;
 
     /* Late, as the process stood still: read first what came meanwhile */
-    if (ev_timer_remaining(loop, w) < UDP_DEFAULT_IDLE_TIMEOUT - 1.0)
+    if (ev_timer_remaining(loop, w) < UDP_DEFAULT_IDLE_TIMEOUT - 1.0) {
+        ev_timer_again(loop, w);
         return;
+    }
 
     udp_session_destroy(session, loop);
 }
