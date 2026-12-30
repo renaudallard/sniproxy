@@ -63,6 +63,7 @@ idle_timeout $idle_timeout
 
 resolver {
     nameserver 127.0.0.1:@{[$silent->sockport()]}
+    max_concurrent_queries_per_client 3
 }
 
 listen 127.0.0.1 $proxy_port {
@@ -194,6 +195,24 @@ sub check_timeouts($$$$) {
             unless $answer =~ /\AHTTP\/1\.1 503 /;
         $waiting->close();
     }
+
+    # No client has more lookups under way than it is allowed, the one from
+    # above included, which may still be
+    my @lookups;
+    for (1 .. 4) {
+        my $socket = IO::Socket::INET->new(PeerAddr => '127.0.0.1',
+                                           PeerPort => $proxy_port,
+                                           Proto => 'tcp')
+            or die "couldn't connect: $!";
+        $socket->syswrite("GET / HTTP/1.1\r\nHost: unknown\r\n\r\n");
+        sleep 0.2;
+        push(@lookups, $socket);
+    }
+    IO::Select->new($lookups[3])->can_read(0.5)
+        or die "a 4th lookup is not refused with 3 allowed\n";
+    IO::Select->new(@lookups[0, 1])->can_read(0)
+        and die "a 3rd lookup is refused with 3 allowed\n";
+    $_->close() foreach @lookups;
 
     # What comes while the proxy stands still past the timeouts is read
     my $late = idle_connection($proxy_port);
