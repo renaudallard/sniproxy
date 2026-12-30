@@ -512,8 +512,13 @@ binder_sync_allowlist_to_child(void) {
  * have gone to all processes, to stop sniproxy. */
 void
 binder_child_ended(pid_t pid, int status) {
-    if (pid > 0 && pid == binder_pid &&
-            !(WIFSIGNALED(status) && WTERMSIG(status) == SIGTERM))
+    if (pid <= 0 || pid != binder_pid)
+        return;
+
+    /* Another process may be given its number */
+    binder_pid = -1;
+
+    if (!(WIFSIGNALED(status) && WTERMSIG(status) == SIGTERM))
         warn("The binder process ended: a reload may no longer be able to "
                 "bind privileged ports");
 }
