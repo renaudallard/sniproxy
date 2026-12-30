@@ -2120,9 +2120,6 @@ accept_resolver_mode(struct ResolverConfig *resolver, const char *mode) {
 
 static int
 accept_resolver_dnssec_validation(struct ResolverConfig *resolver, const char *value) {
-    if (*value == '\0')
-        return -1;
-
     if (strcasecmp(value, "off") == 0 || strcasecmp(value, "no") == 0 ||
             strcasecmp(value, "false") == 0 || strcasecmp(value, "disable") == 0 ||
             strcasecmp(value, "disabled") == 0) {
