@@ -136,6 +136,7 @@ static int resolve_server_address(struct Connection *, struct ev_loop *);
 static void initiate_server_connect(struct Connection *, struct ev_loop *);
 static void close_connection(struct Connection *, struct ev_loop *);
 static void finish_connection(struct Connection *, struct ev_loop *);
+static void reset_on_close(int);
 static void close_client_socket(struct Connection *, struct ev_loop *);
 static void abort_connection(struct Connection *, struct ev_loop *);
 static void close_server_socket(struct Connection *, struct ev_loop *);
@@ -147,7 +148,7 @@ static int cache_client_local_addr(struct Connection *, int);
 static int client_reset(int);
 static void print_connection(FILE *, const struct Connection *);
 static void free_resolv_cb_data(void *);
-static void log_client_failed(const struct Connection *, int);
+static void client_failed(struct Connection *, struct ev_loop *, int);
 static void warn_backend_failed(const struct Connection *, const char *);
 static void connection_idle_cb(struct ev_loop *, struct ev_timer *, int);
 static void connection_header_timeout_cb(struct ev_loop *, struct ev_timer *, int);
@@ -522,10 +523,7 @@ accept_connection(struct Listener *listener, struct ev_loop *loop) {
          * the connection it comes from sees a backend that failed, and
          * its client gets the protocol's error rather than an empty
          * answer */
-        struct linger reset = { .l_onoff = 1, .l_linger = 0 };
-        if (setsockopt(sockfd, SOL_SOCKET, SO_LINGER, &reset,
-                    sizeof(reset)) < 0)
-            warn("setsockopt SO_LINGER failed: %s", strerror(errno));
+        reset_on_close(sockfd);
         rc = 1;
         goto cleanup;
     }
@@ -638,6 +636,17 @@ free_connections(struct ev_loop *loop) {
 #endif
         finish_connection(iter, loop);
     }
+}
+
+/* Have the close of a socket reset its connection. macOS gives EINVAL for
+ * one that has ended both ways, as by the peer's own reset. */
+static void
+reset_on_close(int fd) {
+    struct linger reset = { .l_onoff = 1, .l_linger = 0 };
+
+    if (setsockopt(fd, SOL_SOCKET, SO_LINGER, &reset, sizeof(reset)) < 0 &&
+            errno != EINVAL)
+        warn("setsockopt SO_LINGER failed: %s", strerror(errno));
 }
 
 static int tempdir_fd = -1;
@@ -895,8 +904,7 @@ connection_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
 
         if (bytes_received < 0 && !IS_TEMPORARY_SOCKERR(errno)) {
             if (is_client) {
-                log_client_failed(con, errno);
-                close_client_socket(con, loop);
+                client_failed(con, loop, errno);
             } else {
                 warn_backend_failed(con, strerror(errno));
                 server_failed(con, loop);
@@ -938,8 +946,7 @@ connection_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
 
         if (bytes_transmitted < 0 && !IS_TEMPORARY_SOCKERR(errno)) {
             if (is_client) {
-                log_client_failed(con, errno);
-                close_client_socket(con, loop);
+                client_failed(con, loop, errno);
             } else {
                 warn_backend_failed(con, strerror(errno));
                 read_server_rest(con, loop);
@@ -2209,15 +2216,21 @@ data_moved_ago(int fd) {
 }
 #endif
 
-/* A client that resets its connection is nothing unusual */
+/*
+ * The client socket failed, by a reset in general, which is nothing
+ * unusual: close it. A client that is still there is reset, as the rest
+ * of its answer goes no further.
+ */
 static void
-log_client_failed(const struct Connection *con, int error) {
+client_failed(struct Connection *con, struct ev_loop *loop, int error) {
     char client[ADDRESS_BUFFER_SIZE];
 
     (IS_PEER_GONE_SOCKERR(error) ? info : warn)("Client %s: %s, closing connection",
             display_sockaddr(&con->client.addr, con->client.addr_len,
                 client, sizeof(client)),
             strerror(error));
+    con->reset_client = 1;
+    close_client_socket(con, loop);
 }
 
 static void
@@ -3457,12 +3470,8 @@ close_client_socket(struct Connection *con, struct ev_loop *loop) {
     ev_io_stop(loop, &con->client.watcher);
 
     /* A reset tells the client its answer was cut short */
-    if (con->reset_client) {
-        struct linger reset = { .l_onoff = 1, .l_linger = 0 };
-        if (setsockopt(con->client.watcher.fd, SOL_SOCKET, SO_LINGER,
-                    &reset, sizeof(reset)) < 0)
-            warn("setsockopt SO_LINGER failed: %s", strerror(errno));
-    }
+    if (con->reset_client)
+        reset_on_close(con->client.watcher.fd);
 
     if (close(con->client.watcher.fd) < 0)
         warn("close failed: %s", strerror(errno));
