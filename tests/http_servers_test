@@ -43,6 +43,12 @@ require('http').createServer({ insecureHTTPParser: true }, (req, res) => {
 }).listen(process.argv[1], '127.0.0.1');
 END
 
+my $php = <<'END';
+<?php
+$hosts = explode(', ', $_SERVER['HTTP_HOST'] ?? '');
+header('X-Hosts: ' . implode('|', array_map('rawurlencode', $hosts)));
+END
+
 sub perl_server($) {
     my $port = shift;
 
@@ -60,6 +66,8 @@ sub perl_server($) {
         $client->close;
     }
 }
+
+my $php_dir = File::Temp::tempdir(CLEANUP => 1);
 
 # Whether a command runs: there are placeholders that only say what to install
 sub works($) {
@@ -79,6 +87,13 @@ sub servers() {
         if works('python3 -c "import http.server"');
     $servers{'node'} = sub { exec('node', '-e', $node, @_) }
         if works('node -e 0');
+    $servers{'php'} = sub {
+        my ($fh, $script) = File::Temp::tempfile(SUFFIX => '.php',
+                DIR => $php_dir);
+        print $fh $php;
+        close($fh);
+        exec('php', '-S', "127.0.0.1:$_[0]", $script);
+    } if works('php -v');
 
     return %servers;
 }
@@ -128,6 +143,8 @@ sub odd_requests($) {
         "$line\r\n${good}X-Pad: a\r\n$byte$evil\r\n",
         "$line\r\nHost: good.test$byte$evil\r\n",
         "$line\r\n${good}${byte}evil.test\r\n\r\n",
+        "$line\r\nH${byte}ost: evil.test\r\n$good\r\n",
+        "$line\r\n${good}H${byte}ost: evil.test\r\n\r\n",
     );
 }
 
@@ -163,7 +180,7 @@ sub compare($$$) {
 sub main {
     my %servers = servers();
     unless (%servers) {
-        print STDERR "None of HTTP::Daemon, python3 and node is installed\n";
+        print STDERR "None of HTTP::Daemon, python3, node and php is installed\n";
         exit 77;
     }
     print "Comparing with " . join(', ', sort keys %servers) . "\n";

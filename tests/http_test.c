@@ -332,6 +332,16 @@ static const char *bad[] = {
         "\fHost: example.com\r\n"
         "Host: localhost\r\n"
         "\r\n",
+    /* A line without a colon, which php -S joins with the next one */
+    "GET / HTTP/1.1\r\n"
+        "H\r\n"
+        "ost: example.com\r\n"
+        "Host: localhost\r\n"
+        "\r\n",
+    "GET http://localhost/ HTTP/1.1\n"
+        "Host: localhost\n"
+        "Host\n"
+        "\n",
     /* A wildcard table entry would take "*" as its own wildcard */
     "GET / HTTP/1.1\r\n"
         "Host: *\r\n"

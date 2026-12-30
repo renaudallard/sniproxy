@@ -297,8 +297,11 @@ get_header(const char *header, size_t header_len, const char *data, size_t data_
          * the first header, and would find a Host header there that is not
          * seen here. Neither is valid (RFC 9112 2.2). A line led by white
          * space continues the header before it: many servers would add it
-         * to the host (RFC 9112 5.2). */
+         * to the host (RFC 9112 5.2). A line without a colon is no header,
+         * and php -S puts it together with the next one. */
         if (memchr(data, '\r', len) != NULL ||
+                (!isblank((unsigned char)data[0]) &&
+                memchr(data, ':', len) == NULL) ||
                 ((header_count == 1 || after_host) &&
                 isspace((unsigned char)data[0]))) {
             free(found_value);
