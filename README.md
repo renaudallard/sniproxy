@@ -1209,6 +1209,13 @@ with that name is not enough: a TLS 1.3 client can be asked for a second
 ClientHello and name another host in it, which sniproxy does not look at
 and which some TLS libraries, OpenSSL and GnuTLS among them, then use.
 
+A proxy in front of an `http` listener does the same without any ill will
+when it shares its connections to sniproxy between hosts: a request then
+goes to the backend of the host that opened the connection. In HAProxy use
+`option http-server-close`, and in nginx a `proxy_pass` to the address of
+sniproxy rather than to an `upstream` block, which keeps connections by
+default since 1.29.7.
+
 ### Debug mode
 
 ```sh

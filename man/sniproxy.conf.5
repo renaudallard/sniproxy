@@ -786,7 +786,9 @@ When enabled, sniproxy parses the PROXY header from the upstream proxy or
 load balancer, extracts the original client address, and uses it for
 access logging and any outgoing PROXY protocol headers to backends. This
 allows chaining sniproxy behind load balancers (e.g. AWS NLB, HAProxy)
-or other sniproxy instances while preserving the real client IP. Note
+or other sniproxy instances while preserving the real client IP. A
+connection is routed by its first request, so a proxy in front of an http
+listener must not send requests for several hosts on one. Note
 that the ACL, \fBper_ip_connection_rate\fR and
 \fBper_ip_max_connections\fR are applied to the direct peer address
 (the upstream proxy), while \fBmax_concurrent_queries_per_client\fR and
