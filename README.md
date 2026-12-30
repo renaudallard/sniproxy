@@ -177,8 +177,8 @@ SNIProxy runs as four cooperating processes:
    compromised main loop cannot have it take over the port of another
    service. It never binds a multicast group, whose ports the kernel
    lets root share with any user's socket. Only there could a
-   compromised binder hold up the main loop, by making a listening
-   socket it handed over blocking.
+   compromised binder hold up the main loop for good, by making a
+   listening socket it handed over blocking.
 3. **`sniproxy-logger`**: writes the log files. The main loop sends it
    log lines over an encrypted, authenticated Unix socket.
 4. **`sniproxy-resolver`**: runs c-ares for async DNS and DNS-over-TLS.
