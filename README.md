@@ -993,8 +993,8 @@ make check
 ```
 
 One of its tests sends odd HTTP requests through sniproxy and checks that
-the server finds the same host in them, with Perl's HTTP::Daemon, python3
-and node, or those of them that are installed.
+the server finds the same host in them, with Perl's HTTP::Daemon, python3,
+node and php, or those of them that are installed.
 
 ASan, MSan, UBSan and a combined ASan+UBSan build all run on every push
 and pull request via the
