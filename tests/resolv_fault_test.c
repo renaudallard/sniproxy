@@ -24,6 +24,7 @@ static struct {
     volatile int fail_seal;     /* before they are sealed */
     volatile int unopened_main; /* messages that cannot be opened */
     volatile int unopened_child;
+    volatile int fail_recv;     /* answers the main process cannot read */
     volatile size_t fail_malloc;    /* the size, in the resolver process */
     volatile int questions;     /* for an AAAA record */
 } *shared;
@@ -43,6 +44,17 @@ fails(void) {
 static ssize_t
 failing_send(int fd, const void *data, size_t len, int flags) {
     return !shared->fail_seal && fails() ? -1 : send(fd, data, len, flags);
+}
+
+static ssize_t
+failing_recv(int fd, void *data, size_t len, int flags) {
+    if (getpid() == shared->test && shared->fail_recv > 0) {
+        shared->fail_recv--;
+        errno = EACCES;
+        return -1;
+    }
+
+    return recv(fd, data, len, flags);
 }
 
 static int
@@ -82,11 +94,13 @@ failing_malloc(size_t size) {
 
 #define malloc failing_malloc
 #define send failing_send
+#define recv failing_recv
 #define ipc_crypto_seal failing_seal
 #define ipc_crypto_open failing_open
 #include "../src/resolv.c"
 #undef malloc
 #undef send
+#undef recv
 #undef ipc_crypto_seal
 #undef ipc_crypto_open
 
@@ -288,6 +302,12 @@ test_dead_child(struct ev_loop *loop) {
     assert(kill(resolver_pid, SIGKILL) == 0);
     assert(waitid(P_PID, (id_t)resolver_pid, &info, WEXITED | WNOWAIT) == 0);
     expect_answer(loop, "dead.example");
+
+    /* So is one whose answers cannot be read */
+    pid_t pid = resolver_pid;
+    shared->fail_recv = 1;
+    expect_answer(loop, "unread.example");
+    assert(resolver_pid != pid);
 }
 
 /* What libev does with a watcher when the kernel cannot watch its socket */

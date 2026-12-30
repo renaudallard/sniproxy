@@ -1074,10 +1074,7 @@ resolver_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
 
             int saved_errno = reset ? ECONNRESET : errno;
             err("resolver recv failed: %s", strerror(saved_errno));
-            /* Trigger restart on recv failures indicating dead child */
-            if (saved_errno == ECONNRESET || saved_errno == ENOTCONN ||
-                    saved_errno == EPIPE)
-                resolver_restart(0);
+            resolver_restart(0);
             break;
         }
 
