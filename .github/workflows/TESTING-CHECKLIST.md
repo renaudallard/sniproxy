@@ -87,7 +87,7 @@ Before pushing, developers can test locally:
 ./autogen.sh
 CC=clang ./configure --enable-asan --enable-ubsan
 make -j$(nproc)
-make check
+SNIPROXY_DISABLE_SECCOMP=1 make check
 ```
 
 ## Maintenance Notes

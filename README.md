@@ -1229,7 +1229,7 @@ default since 1.29.7.
 ### Debug mode
 
 ```sh
-sniproxy -f -d -c /etc/sniproxy.conf
+sniproxy -f -g -d -c /etc/sniproxy.conf
 ```
 
 `-f` keeps the process in the foreground; `-d` turns on verbose resolver

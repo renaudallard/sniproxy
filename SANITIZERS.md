@@ -145,7 +145,7 @@ LDFLAGS="-fsanitize=address" \
 ./configure --disable-hardening
 
 make -j$(nproc)
-make check
+SNIPROXY_DISABLE_SECCOMP=1 make check
 ```
 
 ### UndefinedBehaviorSanitizer
@@ -166,7 +166,7 @@ make check
 CC=clang \
 CFLAGS="-fsanitize=thread -fno-omit-frame-pointer -g -O1" \
 LDFLAGS="-fsanitize=thread" \
-./configure --disable-hardening
+./configure --disable-hardening --disable-seccomp
 
 make -j$(nproc)
 make check
