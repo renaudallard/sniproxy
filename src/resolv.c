@@ -106,7 +106,8 @@
 #define RESOLVER_IPC_FRAMES_PER_READ      64
 /* Frames of the child that do nothing tolerated in a second: answers to
  * no query, malformed ones, messages over the log cap. A genuine child
- * sends few, answers to queries given up long ago; one sending more is
+ * sends answers to queries given up long ago, as many at once as
+ * max_concurrent_queries allows, 512 by default; one sending more is
  * taken for compromised and replaced, as a child forked anew from the main
  * process is not. */
 #define RESOLVER_USELESS_FRAMES_PER_SECOND 1000
