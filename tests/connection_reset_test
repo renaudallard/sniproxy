@@ -147,7 +147,7 @@ sub main {
     unlink($config);
 
     # All of its output, what it logs while stopping included
-    wait_for_type('sniproxy');
+    wait_for_type('sniproxy', 30);
     my $lines = proxy_log_lines($proxy_log);
 
     # Kill off any remaining children

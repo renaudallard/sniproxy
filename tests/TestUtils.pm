@@ -97,28 +97,34 @@ sub start_child {
 }
 
 sub reap_children {
-    my $attempts = 0;
+    # Not counted in sleeps, which the end of a child cuts short
+    my $end = time() + 10;
+    my %stuck;
     while (my @hit_list = grep($children{$_}->{'running'}, keys %children)) {
-        if ($attempts >= 3) {
+        if (time() > $end) {
             kill 9, @hit_list;
+            $stuck{$_} = 1 foreach @hit_list;
         } else {
             kill 15, @hit_list;
         }
         sleep 1;
         REAPER(); # actively reap in case SIGCHLD was lost
-        $attempts++;
     }
 
-    # Check that all our children exited cleanly. The harness itself only
-    # sends SIGTERM and SIGKILL, so death from any other signal is a crash
-    # even when no core was dumped (core dumps may be disabled).
+    # Check that all our children exited cleanly, and by themselves or when
+    # told to. The harness itself only sends SIGTERM and SIGKILL, so death
+    # from any other signal is a crash even when no core was dumped (core
+    # dumps may be disabled).
     my @failures = grep($_->{'exit_code'} != 0 || $_->{'core_dumped'} ||
+            $stuck{$_->{'pid'}} ||
             ($_->{'signal'} && $_->{'signal'} != 15 && $_->{'signal'} != 9),
             values %children);
     if (@failures) {
         print "Test failed.\n";
         foreach (@failures) {
-            if ($_->{'signal'}) {
+            if ($stuck{$_->{'pid'}}) {
+                print "$_->{'type'} did not end when told to\n";
+            } elsif ($_->{'signal'}) {
                 printf "%s died with signal %d, %s coredump\n", $_->{'type'}, $_->{'signal'}, $_->{'core_dumped'} ? 'with' : 'without';
             } else {
                 print "$_->{'type'} failed with exit code $_->{'exit_code'}\n";
@@ -131,10 +137,12 @@ sub reap_children {
     }
 }
 
-sub wait_for_type($) {
-    my $type = shift;
+# Wait for the children of a type, at most the given number of seconds if any
+sub wait_for_type($;$) {
+    my ($type, $seconds) = @_;
+    my $end = defined $seconds ? time() + $seconds : undef;
 
-    while (grep($children{$_}->{'running'} && $children{$_}->{'type'} eq $type, keys %children) > 0) {
+    while (!(defined $end && time() > $end) && grep($children{$_}->{'running'} && $children{$_}->{'type'} eq $type, keys %children) > 0) {
         sleep 1;
         REAPER(); # actively reap in case SIGCHLD was lost
     }
