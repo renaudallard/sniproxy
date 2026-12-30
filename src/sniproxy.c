@@ -569,7 +569,6 @@ main(int argc, char **argv) {
     config = init_config(config_file, loop, 1);
     if (config == NULL) {
         err("Unable to load %s", config_file);
-        usage();
         return EXIT_FAILURE;
     }
 
