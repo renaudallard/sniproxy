@@ -129,6 +129,17 @@ static volatile sig_atomic_t early_sigusr1 = 0;
  * whether the daemon came up, -1 when there is none */
 static int daemon_ready_fd = -1;
 static const char *pidfile_path_at_exit = NULL;
+static int pidfile_fd = -1;
+
+/* Whether path still names the file open as fd. While it is open no other
+ * file gets its inode number. */
+static int
+path_names_file(const char *path, int fd) {
+    struct stat st, now;
+
+    return fstat(fd, &st) == 0 && lstat(path, &now) == 0 &&
+            now.st_dev == st.st_dev && now.st_ino == st.st_ino;
+}
 
 /* Remove a leftover pidfile, unless it names a process that is alive:
  * then returns -1, as another instance runs. Returns 0 when the path is
@@ -190,11 +201,8 @@ pidfile_remove_stale(const char *path) {
         return -1;
     }
 
-    /* Another instance starting now may have replaced it already. While
-     * the old one is open its inode number is not used again. */
-    struct stat now;
-    int same = lstat(path, &now) == 0 && now.st_dev == st.st_dev &&
-            now.st_ino == st.st_ino;
+    /* Another instance starting now may have replaced it already */
+    int same = path_names_file(path, fd);
     int failed = same && remove(path) != 0 && errno != ENOENT;
     fclose(fp);
     if (same && !failed)
@@ -219,7 +227,9 @@ static void
 pidfile_cleanup(void) {
     if (pidfile_path_at_exit == NULL)
         return;
-    (void)remove(pidfile_path_at_exit);
+    /* It may have been removed, and another instance have made its own */
+    if (path_names_file(pidfile_path_at_exit, pidfile_fd))
+        (void)unlink(pidfile_path_at_exit);
     pidfile_path_at_exit = NULL;
 }
 
@@ -1250,7 +1260,8 @@ parse_min_tls_version(const char *value, uint8_t *major, uint8_t *minor) {
  * this process created the file (the caller should then arrange removal at
  * exit), or -1 when no pidfile was created by this call (e.g. it already
  * existed). Post-creation validation failures still return 0: we own the
- * freshly created file and want it cleaned up. */
+ * freshly created file and want it cleaned up. pidfile_fd is left open for
+ * reading only, as the pid in it is not for this process to change. */
 static int
 write_pidfile(const char *path, pid_t pid, int was_free) {
     /* O_EXCL refuses an existing file, a hard or symbolic link included */
@@ -1270,6 +1281,8 @@ write_pidfile(const char *path, pid_t pid, int was_free) {
             err("open PID file %s: %s", path, strerror(errno));
         return -1;
     }
+
+    pidfile_fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 
     struct stat st;
     if (fstat(fd, &st) != 0) {
@@ -1296,6 +1309,7 @@ write_pidfile(const char *path, pid_t pid, int was_free) {
     if (dprintf(fd, "%d\n", (int)pid) < 0) {
         err("write PID file %s: %s", path, strerror(errno));
         close(fd);
+        close(pidfile_fd);
         (void)unlink(path);
         return -1;
     }

@@ -2,7 +2,8 @@
 
 # Without -f the command ends well once sniproxy serves in the background.
 # The pidfile names that process until it ends, and another sniproxy with the
-# same pidfile refuses to start and leaves it alone.
+# same pidfile refuses to start and leaves it alone. Once that file is gone
+# another one starts, and keeps its own when the first ends.
 
 use strict;
 use warnings;
@@ -21,10 +22,10 @@ if ($> == 0) {
     chown((test_ids())[0], 0, $dir) or die "chown $dir: $!\n";
 }
 my $pidfile = "$dir/pid";
-my $daemon;
+my @daemons;
 
 END {
-    kill 9, $daemon if $daemon;
+    kill 9, @daemons;
 }
 
 # Start sniproxy on a port and return how the command ended
@@ -75,6 +76,18 @@ sub listens($) {
     return IO::Socket::INET->new(PeerAddr => '127.0.0.1', PeerPort => shift);
 }
 
+# End the daemon started first
+sub stop {
+    my $pid = $daemons[0];
+
+    kill(15, $pid) or die "kill: $!\n";
+    for (my $i = 0; $i < 100 && kill(0, $pid); $i++) {
+        select(undef, undef, undef, 0.1);
+    }
+    !kill(0, $pid) or die "it did not end when told to\n";
+    shift(@daemons);
+}
+
 sub show_log {
     open(my $fh, '<', "$dir/error.log") or return;
     print <$fh>;
@@ -86,7 +99,8 @@ $SIG{CHLD} = 'DEFAULT';
 my $status = start($port);
 show_log();
 $status == 0 or die "the command ended with $status\n";
-$daemon = pid_in_file() or die "no process in the pidfile\n";
+my $daemon = pid_in_file() or die "no process in the pidfile\n";
+push(@daemons, $daemon);
 kill(0, $daemon) or die "process $daemon of the pidfile: $!\n";
 listens($port) or die "nothing listens once the command has ended\n";
 
@@ -99,10 +113,11 @@ $status != 0 or die "a second one started with the same pidfile\n";
 listens($port) or die "the first one ended\n";
 !listens($other_port) or die "the second one serves\n";
 
-kill(15, $daemon) or die "kill: $!\n";
-for (my $i = 0; $i < 100 && kill(0, $daemon); $i++) {
-    select(undef, undef, undef, 0.1);
-}
-!kill(0, $daemon) or die "it did not end when told to\n";
-$daemon = undef;
+unlink($pidfile) or die "unlink: $!\n";
+start($other_port) == 0 or die "none starts once the pidfile is gone\n";
+$daemon = pid_in_file() or die "no process in the new pidfile\n";
+push(@daemons, $daemon);
+stop();
+pid_in_file() == $daemon or die "the first one took away the new pidfile\n";
+stop();
 !-e $pidfile or die "it left its pidfile\n";
