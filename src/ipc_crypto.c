@@ -614,6 +614,19 @@ ipc_crypto_seal(struct ipc_crypto_state *state, const uint8_t *plaintext,
     return 0;
 }
 
+static int
+ipc_crypto_refuse(const struct ipc_crypto_state *state, uint32_t payload_len,
+        const char *reason) {
+    char name[5];
+
+    if (ipc_crypto_report_refusal())
+        warn("IPC message on channel %s refused: %s",
+                channel_name(state, name), reason);
+    ipc_crypto_mask_failure(payload_len);
+
+    return -1;
+}
+
 int
 ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
         size_t frame_len, uint8_t *plaintext, size_t plaintext_size,
@@ -621,33 +634,25 @@ ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
     if (state == NULL || frame == NULL || plaintext == NULL || plaintext_len == NULL)
         return -1;
 
-    if (frame_len < IPC_CRYPTO_OVERHEAD) {
-        ipc_crypto_mask_failure(0);
-        return -1;
-    }
+    if (frame_len < IPC_CRYPTO_OVERHEAD)
+        return ipc_crypto_refuse(state, 0, "too short");
 
     struct ipc_frame_header header;
 
     memcpy(&header, frame, sizeof(header));
 
-    if (ntohl(header.magic) != IPC_CRYPTO_MAGIC) {
-        ipc_crypto_mask_failure(0);
-        return -1;
-    }
+    if (ntohl(header.magic) != IPC_CRYPTO_MAGIC)
+        return ipc_crypto_refuse(state, 0, "not a message");
 
     uint32_t payload_len = ntohl(header.length);
     uint32_t msg_generation = ntohl(header.generation);
 
     /* Validate payload_len against the room and INT_MAX (OpenSSL API limit) */
-    if (payload_len > plaintext_size || payload_len > INT_MAX) {
-        ipc_crypto_mask_failure(payload_len);
-        return -1;
-    }
+    if (payload_len > plaintext_size || payload_len > INT_MAX)
+        return ipc_crypto_refuse(state, payload_len, "too long");
 
-    if (frame_len != IPC_CRYPTO_OVERHEAD + payload_len) {
-        ipc_crypto_mask_failure(payload_len);
-        return -1;
-    }
+    if (frame_len != IPC_CRYPTO_OVERHEAD + payload_len)
+        return ipc_crypto_refuse(state, payload_len, "wrong length");
 
     /* Extract counter from nonce for replay protection */
     uint64_t msg_counter = extract_counter_from_nonce(header.nonce);
@@ -656,10 +661,8 @@ ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
     const uint8_t *tag = frame + IPC_CRYPTO_HEADER_LEN + payload_len;
 
     EVP_CIPHER_CTX *ctx = state->open_ctx;
-    if (ctx == NULL) {
-        ipc_crypto_mask_failure(payload_len);
-        return -1;
-    }
+    if (ctx == NULL)
+        return ipc_crypto_refuse(state, payload_len, "no cipher context");
 
     int ok = 0;
     int len = 0;
@@ -746,11 +749,10 @@ done:
         state->recv_counter = saved_recv_counter;
         memcpy(state->recv_key, saved_recv_key, sizeof(state->recv_key));
         OPENSSL_cleanse(plaintext, payload_len);
-        ipc_crypto_mask_failure(payload_len);
     }
     OPENSSL_cleanse(saved_recv_key, sizeof(saved_recv_key));
     if (!ok)
-        return -1;
+        return ipc_crypto_refuse(state, payload_len, "it cannot be decrypted");
 
     /* Update recv_counter to enforce monotonicity for next message */
     state->recv_counter = msg_counter;
