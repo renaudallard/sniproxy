@@ -904,12 +904,6 @@ reload_config(struct Config *config, struct ev_loop *loop) {
         warn("ignoring changed pidfile directive on reload "
              "(requires restart)");
 
-    /* TCP_FASTOPEN is set on the listening socket when it is created, so a
-     * change only reaches listeners that are created by this reload. */
-    if (config->tcp_fastopen != new_config->tcp_fastopen)
-        warn("ignoring changed tcp_fastopen directive on reload for existing "
-             "listeners (requires restart)");
-
     /* The resolver process reads its settings, and resolv.conf, only when it
      * starts. The current ones outlive it, so take over the new vectors. */
     struct ResolverConfig *cur = &config->resolver;
@@ -977,7 +971,6 @@ reload_config(struct Config *config, struct ev_loop *loop) {
     config->max_connections = new_config->max_connections;
     config->io_collect_interval = new_config->io_collect_interval;
     config->timeout_collect_interval = new_config->timeout_collect_interval;
-    config->tcp_fastopen = new_config->tcp_fastopen;
 
     free_config(new_config, loop);
 }

@@ -68,6 +68,7 @@ static int unix_listener_path(const struct Listener *, char *, size_t);
 static int unix_listener_is_stale(const struct Listener *, const char *);
 static void accept_cb(struct ev_loop *, struct ev_io *, int);
 static void backoff_timer_cb(struct ev_loop *, struct ev_timer *, int);
+static int listener_wants_tcp_fastopen(const struct Listener *);
 static int init_listener(struct Listener *, const struct Table_head *, struct ev_loop *);
 static void listener_update(struct Listener *, struct Listener *,  const struct Table_head *);
 static void free_listener(struct Listener *);
@@ -221,6 +222,7 @@ listeners_reload(struct Listener_head *existing_listeners,
     struct Listener *iter_existing = SLIST_FIRST(existing_listeners);
     struct Listener *iter_new = SLIST_FIRST(new_listeners);
     char address[ADDRESS_BUFFER_SIZE];
+    int tcp_fastopen_kept = 0;
 
     /* Close the listeners the new config drops before adding any: one of
      * them may hold a port an added listener needs, as 127.0.0.1:443 does
@@ -277,11 +279,19 @@ listeners_reload(struct Listener_head *existing_listeners,
                             address, sizeof(address)));
 
             listener_update(iter_existing, iter_new, tables);
+            if (iter_existing->tcp_fastopen !=
+                    listener_wants_tcp_fastopen(iter_existing))
+                tcp_fastopen_kept = 1;
 
             iter_existing = SLIST_NEXT(iter_existing, entries);
             iter_new = SLIST_NEXT(iter_new, entries);
         }
     }
+
+    /* It is set on the socket when that is opened */
+    if (tcp_fastopen_kept)
+        warn("ignoring changed tcp_fastopen directive on reload for existing "
+                "listeners (requires restart)");
 }
 
 /*
@@ -734,6 +744,14 @@ valid_listener(const struct Listener *listener) {
     return 1;
 }
 
+/* Whether a socket opened now for the listener gets TCP_FASTOPEN */
+static int
+listener_wants_tcp_fastopen(const struct Listener *listener) {
+    return listener_tcp_fastopen &&
+            listener->protocol->sock_type == SOCK_STREAM &&
+            address_sa(listener->address)->sa_family != AF_UNIX;
+}
+
 static int
 init_listener(struct Listener *listener, const struct Table_head *tables,
         struct ev_loop *loop) {
@@ -895,9 +913,9 @@ init_listener(struct Listener *listener, const struct Table_head *tables,
             goto error;
         }
 
+        listener->tcp_fastopen = listener_wants_tcp_fastopen(listener);
 #ifdef TCP_FASTOPEN
-        if (listener_tcp_fastopen &&
-                address_sa(listener->address)->sa_family != AF_UNIX) {
+        if (listener->tcp_fastopen) {
             int tfo_qlen = 256;
             if (setsockopt(sockfd, IPPROTO_TCP, TCP_FASTOPEN,
                     &tfo_qlen, sizeof(tfo_qlen)) < 0)
