@@ -48,7 +48,7 @@ http_set_max_headers(size_t max_headers) {
 
 static int parse_http_header(const char *, size_t, char **);
 static int http_token_char(char);
-static const char *absolute_form_authority(const char *, size_t, size_t *);
+static const char *absolute_form_authority(const char *, const char *, size_t *);
 static int http_request_may_complete(const char *, size_t, size_t);
 static int get_header(const char *, size_t, const char *, size_t, char **);
 static size_t next_header(const char **, size_t *);
@@ -157,7 +157,7 @@ parse_http_header(const char* data, size_t data_len, char **hostname) {
      * target of a CONNECT request, so the request is routed on that host,
      * and refused when the Host header names another */
     size_t authority_len;
-    const char *authority = absolute_form_authority(data, data_len,
+    const char *authority = absolute_form_authority(data, line_end,
             &authority_len);
     if (authority == NULL) {
         if (host == NULL)
@@ -219,12 +219,7 @@ authority_length(const char *p, const char *end) {
  * with which data starts, has a target of another form.
  */
 static const char *
-absolute_form_authority(const char *data, size_t data_len, size_t *len) {
-    const char *end = memchr(data, '\n', data_len);
-
-    if (end == NULL)
-        return NULL;
-
+absolute_form_authority(const char *data, const char *end, size_t *len) {
     /* The method, then the target after any blanks */
     const char *p = data;
     while (p < end && *p != ' ' && *p != '\t')

@@ -281,9 +281,6 @@ parse_frames(const unsigned char *data, size_t data_len, char **hostname) {
                     idx += 5;
                 }
 
-                if (length < idx)
-                    idx = length;
-
                 fragment += idx;
                 fragment_len -= idx;
                 if (pad_length > fragment_len) {
@@ -581,10 +578,9 @@ hpack_set_dynamic_size(struct hpack_decoder *decoder, size_t size) {
     if (size > HTTP2_MAX_DYNAMIC_TABLE_SIZE)
         return 0;
 
+    /* No entry has to go: a size update comes ahead of the first field, and
+     * only one header block is decoded */
     decoder->max_dynamic_size = size;
-
-    while (decoder->dynamic_size > decoder->max_dynamic_size && decoder->dynamic_count > 0)
-        hpack_drop_last_entry(decoder);
 
     return 1;
 }
