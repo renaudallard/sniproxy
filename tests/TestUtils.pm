@@ -14,6 +14,9 @@ our $VERSION = '0.01';
 
 $SIG{CHLD} = \&REAPER;
 
+# curl would ask a proxy for localhost as well
+delete @ENV{grep(/^(https?|all)_proxy$/i, keys %ENV)};
+
 my %children;
 my %early_exits; # status of children that exited before start_child registered them
 my $MAIN_PID = $$;
