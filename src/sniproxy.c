@@ -1293,8 +1293,12 @@ write_pidfile(const char *path, pid_t pid, int was_free) {
         return 0;
     }
 
-    if (dprintf(fd, "%d\n", (int)pid) < 0)
+    if (dprintf(fd, "%d\n", (int)pid) < 0) {
         err("write PID file %s: %s", path, strerror(errno));
+        close(fd);
+        (void)unlink(path);
+        return -1;
+    }
     close(fd);
 
     return 0;
