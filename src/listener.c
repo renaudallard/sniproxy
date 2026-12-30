@@ -1422,6 +1422,13 @@ cleanup_listener(void *listener_ptr) {
     listener_ref_put(listener);
 }
 
+/* Whether accept() failed for want of descriptors or memory */
+static int
+accept_lacks_resources(int error) {
+    return error == EMFILE || error == ENFILE ||
+            error == ENOMEM || error == ENOBUFS;
+}
+
 static void
 accept_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
     struct Listener *listener = (struct Listener *)w->data;
@@ -1448,10 +1455,10 @@ accept_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
 
         last_errno = errno;
 
-        /* A client that went away before it was accepted leaves the
-         * others still waiting */
-        if (last_errno != EINTR && last_errno != ECONNABORTED &&
-                last_errno != EPROTO)
+        /* Any other error may concern one client, such as one that went
+         * away before it was accepted, and leaves the others waiting */
+        if (last_errno == EAGAIN || last_errno == EWOULDBLOCK ||
+                accept_lacks_resources(last_errno))
             break;
     }
 
@@ -1459,15 +1466,19 @@ accept_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
     if (accepted > 0)
         listener->backoff_seconds = 0;
 
-    /* Out of descriptors or of memory, the client stays queued and the
-     * listener readable: without a pause the loop would spin on it */
-    if (last_errno == EMFILE || last_errno == ENFILE ||
-            last_errno == ENOMEM || last_errno == ENOBUFS) {
+    /* Out of descriptors or of memory, or refused each time as by a security
+     * module, the client stays queued and the listener readable: without a
+     * pause the loop would spin on it */
+    if (last_errno != 0 && last_errno != EAGAIN &&
+            last_errno != EWOULDBLOCK && last_errno != EINTR &&
+            last_errno != ECONNABORTED && last_errno != EPROTO) {
         char address_buf[ADDRESS_BUFFER_SIZE];
 
         err("%s! Suspending accepting new connections on %s for %d seconds",
             last_errno == EMFILE || last_errno == ENFILE ?
-                "File descriptor limit reached" : "Out of memory",
+                "File descriptor limit reached" :
+            accept_lacks_resources(last_errno) ?
+                "Out of memory" : strerror(last_errno),
             display_address(listener->address, address_buf, sizeof(address_buf)),
             listener_back_off(listener, loop));
     }
