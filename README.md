@@ -796,9 +796,10 @@ afterthought.
   there.
 - **Regex DoS mitigation**: PCRE2 match limits scale with the lengths
   of the hostname and of the pattern, so a crafted SNI cannot trigger
-  catastrophic backtracking while large alternations still match. A
-  hostname that runs into the limit is refused rather than tried
-  against the next entries or sent to the fallback.
+  catastrophic backtracking while large alternations still match, also
+  those behind a `.*`, which cost the most. A hostname that runs into
+  the limit is refused rather than tried against the next entries or
+  sent to the fallback.
 - **DTLS amplification defense**: a new UDP session is held until a
   second datagram arrives from the same source address and port within
   30 seconds, and nothing is sent to the client or a backend before that.

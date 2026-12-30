@@ -38,17 +38,17 @@
 #define BACKEND_REGEX_DEPTH_LIMIT 1000
 
 /* Without JIT, a match of a name against an alternation tries every
- * alternative at each label, so the steps a match needs grow with the
- * length of both. One step per hostname character is allowed for every
- * PATTERN_CHARS characters of the pattern, which leaves an alternation
- * filling the longest word the configuration takes about twice what it
- * needs, while a short pattern that backtracks stays bounded by the
- * length of the name. The limit only guards the arithmetic, as names
- * and patterns are too short to reach it. */
+ * alternative at each label, or at each character behind a ".*", so the
+ * steps a match needs grow with the length of both. One step per hostname
+ * character is allowed for every PATTERN_CHARS characters of the pattern,
+ * which is enough for alternatives of two characters and more, while a
+ * short pattern that backtracks stays bounded by the length of the name.
+ * The limit only guards the arithmetic, as names and patterns are too short
+ * to reach it. */
 #define BACKEND_REGEX_MATCH_LIMIT 1000000
 #define BACKEND_REGEX_MATCH_BASE 256
 #define BACKEND_REGEX_MATCH_PER_CHAR 32
-#define BACKEND_REGEX_MATCH_PATTERN_CHARS 8
+#define BACKEND_REGEX_MATCH_PATTERN_CHARS 2
 
 static const char *backend_config_options(const struct Backend *);
 static int pattern_has_regex_metachar(const char *);

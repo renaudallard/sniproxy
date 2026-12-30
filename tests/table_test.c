@@ -28,6 +28,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <assert.h>
+
 #include "table.h"
 #include "backend.h"
 
@@ -44,6 +45,7 @@ static void test_many_tables_reload(void);
 static int count_tables(const struct Table_head *);
 static void test_table_validation(void);
 static void test_literal_hostname(void);
+static void test_long_alternation(void);
 static void test_pattern_case_insensitive(void);
 static void test_first_match_wins(void);
 
@@ -60,6 +62,7 @@ int main(void) {
     test_literal_hostname();
     test_pattern_case_insensitive();
     test_first_match_wins();
+    test_long_alternation();
 }
 
 /* Entries are tried in the order of the table, and the first one that
@@ -390,6 +393,46 @@ test_match_error_refused(void) {
     assert(!result.refused);
 
     table_ref_put(table);
+}
+
+/* Ordinary names are not refused for the time that many alternatives take,
+ * also when these are tried at each character */
+static void
+test_long_alternation(void) {
+    /* The limits count for the interpreter, which runs without JIT, as on
+     * OpenBSD or in the packaged systemd unit */
+    static const char *const forms[] = { "(%s)", ".*(%s)", "^.*(%s).*$",
+        "(*NO_JIT)(%s)", "(*NO_JIT).*(%s)", "(*NO_JIT)^.*(%s).*$" };
+    const char *names[] = { "www.example.com", "a.example",
+        "mail.service.internal.example.org" };
+    char words[4000];
+    char pattern[4096];
+
+    for (size_t len = 2; len <= 8; len++)
+        for (size_t f = 0; f < sizeof(forms) / sizeof(forms[0]); f++) {
+            struct Table *table = new_table();
+            assert(table != NULL);
+            table_ref_get(table);
+
+            /* Not all the same: PCRE2 looks for a letter they share first */
+            unsigned int next = 1;
+            for (size_t i = 0; i < sizeof(words); i++) {
+                next = next * 1103515245u + 12345u;
+                words[i] = i % (len + 1) == len ? '|' :
+                        (char)('a' + (next >> 16) % 26);
+            }
+            words[sizeof(words) - sizeof(words) % (len + 1) - 1] = '\0';
+            snprintf(pattern, sizeof(pattern), forms[f], words);
+            append_entry(table, pattern, "192.0.2.10");
+            append_entry(table, ".*", "192.0.2.11");
+
+            for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+                struct LookupResult result = table_lookup_server_address(
+                        table, names[i], strlen(names[i]));
+                assert(!result.refused && result.address != NULL);
+            }
+            table_ref_put(table);
+        }
 }
 
 static void
