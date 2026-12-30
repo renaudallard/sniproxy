@@ -993,6 +993,8 @@ connection_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
     /* Attempt kernel-level splice once both buffers have been flushed,
      * while both directions are still open */
     if (con->state == CONNECTED && !con->spliced &&
+            con->peer_addr.ss_family != AF_UNIX &&
+            con->server.addr.ss_family != AF_UNIX &&
             !con->client_eof && !con->server_eof &&
             buffer_len(con->client.buffer) == 0 &&
             buffer_len(con->server.buffer) == 0) {
