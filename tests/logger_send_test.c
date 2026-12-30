@@ -117,8 +117,11 @@ test_full_log(const char *path, const char *rotated, const char *marks_path) {
     log_200_lines(marks, marks_path);
     logger_ref_put(marks);
 
-    /* Not every system writes a part of a line */
+#ifndef __APPLE__
+    /* macOS checks the limit at the end of the last write, not of the file,
+     * so that cutting the file short makes no room there */
     read_file(path, text, sizeof(text));
+    /* Not every system writes a part of a line */
     if (text[strlen(text) - 1] != '\n') {
         size_t len = (size_t)(strchr(text + 1000, '\n') - text) + 5;
 
@@ -131,6 +134,7 @@ test_full_log(const char *path, const char *rotated, const char *marks_path) {
         assert(whole - 2 + lost_lines(text + len) == 200);
         assert(whole_lines(text + len) == 3);
     }
+#endif
 }
 
 int
