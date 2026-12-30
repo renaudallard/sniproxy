@@ -480,7 +480,8 @@ in place. They are read at the first connection, and again once a
 certificate does not verify, at most every 5 seconds; one that is no
 longer to be trusted is still used until sniproxy is restarted.
 .PP
-All configured nameservers form a single failover pool. One
+All configured nameservers form a single failover pool. Beside a
+\fBdot://\fR one, the plain ones are asked over TCP only. One
 \fBdot://\fR hostname that cannot be looked up stops every lookup all the
 same, also those another server could answer, so give addresses when
 listing more than one server. Listing a cleartext

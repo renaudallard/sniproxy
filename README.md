@@ -565,7 +565,7 @@ resolver {
 
     # Or cleartext upstreams. Do not mix them with dot:// entries: c-ares
     # uses all servers as one failover pool, so once the dot:// server
-    # fails a query, others go out as unauthenticated DNS.
+    # fails a query, others go out as unauthenticated DNS, over TCP only.
     # nameserver 8.8.8.8
     # nameserver 2001:4860:4860::8888
 
