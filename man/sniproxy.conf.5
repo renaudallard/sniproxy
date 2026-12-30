@@ -381,8 +381,11 @@ sessions are not written to the access log.
 Inside a listener the file may also be given on one line, as
 \fBaccess_log /var/log/sniproxy/access.log\fR.
 .PP
-Each line ends with the seconds from accepting the connection to closing
-it.
+Each line gives the addresses of the client, the listener and the backend
+and the hostname, then the bytes sent to the client and received from the
+backend, the bytes sent to the backend, a PROXY header included, and
+received from the client, and the seconds from accepting the connection to
+closing it.
 .PP
 Only one global \fBaccess_log\fR block may be given; a second one is a
 configuration error. This does not affect the per-listener
