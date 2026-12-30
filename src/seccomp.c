@@ -23,6 +23,7 @@
  * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
  * POSSIBILITY OF SUCH DAMAGE.
  */
+#include <unistd.h>
 #include "seccomp_filter.h"
 
 #if defined(__linux__) && defined(HAVE_SECCOMP)
@@ -40,7 +41,6 @@
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
-#include <unistd.h>
 #include "util.h"
 
 /* The macros of libseccomp leave fields out, which clang warns of */
@@ -969,6 +969,22 @@ caps_drop_all(void) {
     return caps_set(NULL, 0);
 }
 
+/* Whether this process may bind privileged ports */
+int
+caps_bind_privileged(void) {
+    struct __user_cap_header_struct hdr;
+    struct __user_cap_data_struct cur[_LINUX_CAPABILITY_U32S_3];
+
+    memset(&hdr, 0, sizeof(hdr));
+    memset(cur, 0, sizeof(cur));
+    hdr.version = _LINUX_CAPABILITY_VERSION_3;
+    if (syscall(SYS_capget, &hdr, cur) < 0)
+        return geteuid() == 0;
+
+    return (cur[CAP_TO_INDEX(CAP_NET_BIND_SERVICE)].effective &
+            CAP_TO_MASK(CAP_NET_BIND_SERVICE)) != 0;
+}
+
 /* What the binder uses of the capabilities it holds: binding privileged
  * ports, and, with keep_dac_override, unix sockets in a directory under
  * /run that another user may own. Started as root it switches to the user
@@ -1034,6 +1050,11 @@ caps_limit_to_net_raw(void) {
 int
 caps_drop_all(void) {
     return 0;
+}
+
+int
+caps_bind_privileged(void) {
+    return geteuid() == 0;
 }
 
 int

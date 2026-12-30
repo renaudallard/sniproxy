@@ -43,6 +43,7 @@ int seccomp_install_filter(enum seccomp_process_type type);
 int caps_keep_on_setuid(void);
 int caps_limit_to_net_raw(void);
 int caps_drop_all(void);
+int caps_bind_privileged(void);
 int caps_limit_binder(uid_t, gid_t, int);
 
 #endif /* SNIPROXY_SECCOMP_FILTER_H */
