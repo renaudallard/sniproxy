@@ -930,7 +930,7 @@ until a match is found and that server is used. Matches are bounded by
 a step limit that grows with the lengths of the hostname and of the
 pattern; a hostname whose
 match against an entry runs into it is refused, with a warning naming
-the pattern, and goes neither to a later entry nor to the fallback.
+the pattern at most once a second, and goes neither to a later entry nor to the fallback.
 The server address may
 be either an IP, an IP and port, an absolute unix socket path prefixed
 with \&'unix:', a hostname, or '*'. An IPv6 link-local address cannot be

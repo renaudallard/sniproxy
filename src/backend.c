@@ -34,6 +34,7 @@
 #include "address.h"
 #include "hostname_sanitize.h"
 #include "logger.h"
+#include "util.h"
 
 #define BACKEND_REGEX_DEPTH_LIMIT 1000
 
@@ -330,10 +331,12 @@ lookup_backend(const struct Backend_head *head, const char *name,
             return iter;
         if (ret != PCRE2_ERROR_NOMATCH) {
             PCRE2_UCHAR msg[128];
+            static double last_logged;
 
-            warn("Matching %.*s against pattern %s failed: %s, refusing",
-                    (int)name_len, name, iter->pattern,
-                    pattern_error(ret, msg, sizeof(msg)));
+            if (log_due(&last_logged, monotonic_now()))
+                warn("Matching %.*s against pattern %s failed: %s, refusing",
+                        (int)name_len, name, iter->pattern,
+                        pattern_error(ret, msg, sizeof(msg)));
             *match_error = 1;
             return NULL;
         }

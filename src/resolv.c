@@ -941,10 +941,16 @@ resolver_overdue_cb(struct ev_loop *loop, struct ev_timer *w,
     }
 
     resolver_free_pending_list(expired, 0);
-    for (struct ResolverPending *pending = unanswered; pending != NULL;
-            pending = pending->next_host)
-        warn("No answer from the resolver for %s after %.0f seconds, "
-                "giving up", pending->hostname, RESOLVER_ANSWER_TIMEOUT);
+    if (unanswered != NULL) {
+        size_t others = 0;
+
+        for (struct ResolverPending *pending = unanswered->next_host;
+                pending != NULL; pending = pending->next_host)
+            others++;
+        warn("No answer from the resolver for %s and %zu more after "
+                "%.0f seconds, giving up", unanswered->hostname, others,
+                RESOLVER_ANSWER_TIMEOUT);
+    }
     int silent = unanswered != NULL &&
             now - resolver_heard >= RESOLVER_ANSWER_TIMEOUT;
     resolver_free_pending_list(unanswered, 1);
@@ -3689,9 +3695,13 @@ resolver_child_handle_addrinfo(struct ResolverChildQuery *query, int status, str
              * the addresses of one cannot crowd out those of the other,
              * which ipv4_first and ipv6_first rely on. */
             if (++seen > RESOLVER_MAX_DNS_RESPONSES) {
-                err("resolver child: more than %zu addresses of a family for %s, ignoring the others",
-                    (size_t)RESOLVER_MAX_DNS_RESPONSES,
-                    query->hostname != NULL ? query->hostname : "a name");
+                static ev_tstamp last_logged;
+                if (log_due(&last_logged, monotonic_now()))
+                    err("resolver child: more than %zu addresses of a family "
+                            "for %s, ignoring the others",
+                            (size_t)RESOLVER_MAX_DNS_RESPONSES,
+                            query->hostname != NULL ?
+                                    query->hostname : "a name");
                 break;
             }
 

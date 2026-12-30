@@ -1518,7 +1518,10 @@ rate_limit_allow_connection(const struct sockaddr_storage *addr, ev_tstamp now,
             if (bucket == NULL) {
                 /* Untracked: a TCP connection is refused, a DTLS
                  * session let through */
-                err("rate limit bucket allocation failed: %s", strerror(errno));
+                static ev_tstamp last_logged;
+                if (log_due(&last_logged, monotonic_now()))
+                    err("rate limit bucket allocation failed: %s",
+                            strerror(errno));
                 return -1;
             }
         }
@@ -1862,8 +1865,10 @@ conn_count_increment(const struct sockaddr_storage *addr,
     }
 
     if (chain_length >= CONN_COUNT_MAX_CHAIN_LENGTH) {
-        warn("Per-IP connection count hash chain too long (bucket %zu)",
-                (size_t)(key.addr_hash % CONN_COUNT_TABLE_SIZE));
+        static ev_tstamp last_logged;
+        if (log_due(&last_logged, monotonic_now()))
+            warn("Per-IP connection count hash chain too long (bucket %zu)",
+                    (size_t)(key.addr_hash % CONN_COUNT_TABLE_SIZE));
         return 0;
     }
 

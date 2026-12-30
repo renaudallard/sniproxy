@@ -633,13 +633,21 @@ udp_session_lookup(const struct sockaddr_storage *addr, uint32_t hash,
     return NULL;
 }
 
+static void
+udp_log_no_memory(struct ev_loop *loop) {
+    static ev_tstamp last_logged;
+
+    if (log_due(&last_logged, ev_now(loop)))
+        err("UDP: out of memory, dropping a session");
+}
+
 static struct UDPSession *
 udp_session_create(struct Listener *listener,
         const struct sockaddr_storage *addr, socklen_t addr_len,
         uint32_t hash, struct ev_loop *loop) {
     struct UDPSession *s = calloc(1, sizeof(*s));
     if (s == NULL) {
-        err("calloc: %s", strerror(errno));
+        udp_log_no_memory(loop);
         return NULL;
     }
 
@@ -792,7 +800,7 @@ udp_parse_and_resolve(struct UDPSession *session, const char *data,
     if (result == -4) {
         /* The name may have a backend of its own, so the fallback must
          * not get the session */
-        warn("UDP: out of memory, dropping a session");
+        udp_log_no_memory(loop);
         udp_session_destroy(session, loop);
         return;
     }
@@ -829,7 +837,7 @@ udp_parse_and_resolve(struct UDPSession *session, const char *data,
     if (data_len <= UDP_MAX_PENDING_DGRAM) {
         session->pending_dgram = malloc(data_len);
         if (session->pending_dgram == NULL) {
-            err("malloc: %s", strerror(errno));
+            udp_log_no_memory(loop);
             if (lookup.caller_free_address)
                 free((void *)lookup.address);
             udp_session_destroy(session, loop);
@@ -843,7 +851,7 @@ udp_parse_and_resolve(struct UDPSession *session, const char *data,
         /* Need DNS resolution */
         struct udp_resolv_cb_data *cb_data = calloc(1, sizeof(*cb_data));
         if (cb_data == NULL) {
-            err("calloc: %s", strerror(errno));
+            udp_log_no_memory(loop);
             if (lookup.caller_free_address)
                 free((void *)lookup.address);
             udp_session_destroy(session, loop);
@@ -854,7 +862,7 @@ udp_parse_and_resolve(struct UDPSession *session, const char *data,
         cb_data->loop = loop;
         cb_data->address = copy_address(lookup.address);
         if (cb_data->address == NULL) {
-            err("copy_address: %s", strerror(errno));
+            udp_log_no_memory(loop);
             if (lookup.caller_free_address)
                 free((void *)lookup.address);
             free(cb_data);
@@ -1118,14 +1126,17 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
 
     fd = socket(session->server_addr.ss_family, socket_type, 0);
     if (fd < 0) {
-        err("UDP: socket(): %s", strerror(errno));
+        static ev_tstamp last_logged;
+        udp_log_failure(session, loop, &last_logged, "no socket to reach");
         udp_session_destroy(session, loop);
         return;
     }
 
 #ifndef SOCK_CLOEXEC
     if (set_cloexec(fd) < 0) {
-        err("UDP: set_cloexec: %s", strerror(errno));
+        static ev_tstamp last_logged;
+        udp_log_failure(session, loop, &last_logged,
+                "cannot set close-on-exec on the socket to");
         close(fd);
         udp_session_destroy(session, loop);
         return;
@@ -1135,7 +1146,9 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
     /* Set nonblocking */
     int flags = fcntl(fd, F_GETFL, 0);
     if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
-        err("UDP: fcntl O_NONBLOCK: %s", strerror(errno));
+        static ev_tstamp last_logged;
+        udp_log_failure(session, loop, &last_logged,
+                "cannot set O_NONBLOCK on the socket to");
         close(fd);
         udp_session_destroy(session, loop);
         return;
@@ -1152,7 +1165,9 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
                 session->client_addr_len, &source);
         int on = 1;
         if (setsockopt(fd, SOL_IP, IP_TRANSPARENT, &on, sizeof(on)) < 0) {
-            err("UDP: setsockopt IP_TRANSPARENT: %s", strerror(errno));
+            static ev_tstamp last_logged;
+            udp_log_failure(session, loop, &last_logged,
+                    "cannot set IP_TRANSPARENT to reach");
             close(fd);
             udp_session_destroy(session, loop);
             return;
@@ -1197,7 +1212,9 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
 
         if (getpeername(fd, (struct sockaddr *)&peer, &peer_len) < 0 ||
                 peer_len > sizeof(session->server_addr)) {
-            err("UDP: getpeername(): %s", strerror(errno));
+            static ev_tstamp last_logged;
+            udp_log_failure(session, loop, &last_logged,
+                    "cannot tell the address of");
             close(fd);
             udp_session_destroy(session, loop);
             return;
