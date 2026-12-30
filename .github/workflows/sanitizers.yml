@@ -13,6 +13,10 @@ jobs:
     name: AddressSanitizer
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # The leak check traces the process, which the seccomp filters forbid.
+      # seccomp_test turns them on again.
+      SNIPROXY_DISABLE_SECCOMP: 1
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -24,7 +28,7 @@ jobs:
           sudo apt-get install -y \
             build-essential autoconf automake libtool pkg-config \
             libev-dev libpcre2-dev libc-ares-dev libssl-dev \
-            libbsd-dev clang
+            libbsd-dev libseccomp-dev clang
 
       - name: Generate build system
         run: |
@@ -36,7 +40,7 @@ jobs:
           CC: clang
         run: |
           set -euo pipefail
-          ./configure --disable-dependency-tracking --enable-asan
+          ./configure --disable-dependency-tracking --enable-seccomp --enable-asan
 
       - name: Build
         run: make -j$(nproc)
@@ -304,7 +308,7 @@ jobs:
           sudo apt-get install -y \
             build-essential autoconf automake libtool pkg-config \
             libev-dev libpcre2-dev libc-ares-dev libssl-dev \
-            libbsd-dev clang iptables tcpdump
+            libbsd-dev libseccomp-dev clang iptables tcpdump
 
       - name: Generate build system
         run: |
@@ -316,7 +320,7 @@ jobs:
           CC: clang
         run: |
           set -euo pipefail
-          ./configure --disable-dependency-tracking --enable-ubsan
+          ./configure --disable-dependency-tracking --enable-seccomp --enable-ubsan
 
       - name: Build
         run: make -j$(nproc)
@@ -349,6 +353,10 @@ jobs:
     name: ASAN+UBSAN Combined
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # The leak check traces the process, which the seccomp filters forbid.
+      # seccomp_test turns them on again.
+      SNIPROXY_DISABLE_SECCOMP: 1
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -360,7 +368,7 @@ jobs:
           sudo apt-get install -y \
             build-essential autoconf automake libtool pkg-config \
             libev-dev libpcre2-dev libc-ares-dev libssl-dev \
-            libbsd-dev clang iptables tcpdump
+            libbsd-dev libseccomp-dev clang iptables tcpdump
 
       - name: Generate build system
         run: |
@@ -372,7 +380,7 @@ jobs:
           CC: clang
         run: |
           set -euo pipefail
-          ./configure --disable-dependency-tracking --enable-asan --enable-ubsan
+          ./configure --disable-dependency-tracking --enable-seccomp --enable-asan --enable-ubsan
 
       - name: Build
         run: make -j$(nproc)
@@ -392,6 +400,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo env ASAN_OPTIONS="$ASAN_OPTIONS" UBSAN_OPTIONS="$UBSAN_OPTIONS" \
+            SNIPROXY_DISABLE_SECCOMP="$SNIPROXY_DISABLE_SECCOMP" \
             make -C tests check TESTS="binder_test transparent_proxy_test"
 
       - name: Upload test logs
