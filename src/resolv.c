@@ -1741,6 +1741,22 @@ resolv_reload(char **nameservers, char **search, int mode, int dnssec_mode,
     resolver_last_restart.tv_sec = 0;
 }
 
+/* c-ares goes on without a file it cannot read and does not tell */
+static void
+resolver_child_check_files(void) {
+    static const char *const files[] = { "/etc/resolv.conf", "/etc/hosts" };
+
+    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+        int fd = open(files[i], O_RDONLY | O_CLOEXEC);
+
+        if (fd >= 0)
+            close(fd);
+        else if (errno != ENOENT)
+            warn("Names are looked up without %s: %s", files[i],
+                    strerror(errno));
+    }
+}
+
 static void __attribute__((noreturn))
 resolver_child_exit(int status) {
     ipc_crypto_state_clear(&resolver_ipc_crypto);
@@ -1835,6 +1851,8 @@ resolver_child_main(int sockfd, char **nameservers, char **search_domains,
         resolver_child_exit(EXIT_FAILURE);
     }
 #endif
+
+    resolver_child_check_files();
 
     /* Queries from the main process are read once the nameservers are
      * set, which waits for any DoT server names to be looked up. */
