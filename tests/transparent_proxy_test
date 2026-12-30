@@ -80,10 +80,6 @@ sub proxy {
     exec('ip', 'netns', 'exec', $PROXY_NAMESPACE, @_, '../src/sniproxy', '-f', '-c', $config);
 }
 
-sub exec_cmd {
-    exec(@_);
-}
-
 sub worker($$$$$) {
     my ($hostname, $path, $ip, $port, $requests) = @_;
 
@@ -253,8 +249,6 @@ sub main {
                     print $sock "\r\n";
                 };
             });
-    my $tcpdump1_pid = start_child('tcpdump', \&exec_cmd, 'ip', 'netns', 'exec', $proxy_namespace, 'tcpdump', '-npi' ,'veth-proxy-clt', '-s', '0', '-w', 'veth-proxy-clt.pcap');
-    my $tcpdump2_pid = start_child('tcpdump', \&exec_cmd, 'ip', 'netns', 'exec', $proxy_namespace, 'tcpdump', '-npi' ,'veth-proxy-srv', '-s', '0', '-w', 'veth-proxy-srv.pcap');
 
     #checked_system('ip', 'netns', 'exec', 'ns-test-proxy', 'ss', '-lptn');
 
@@ -275,8 +269,6 @@ sub main {
     # Orderly shutdown of the server
     kill 15, $proxy_pid;
     kill 15, $httpd_pid;
-    kill 15, $tcpdump1_pid;
-    kill 15, $tcpdump2_pid;
     sleep 1;
 
     # Delete our test configuration
