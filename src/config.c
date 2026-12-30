@@ -1505,10 +1505,16 @@ parse_limit(const char *name, const char *value, size_t *out) {
 static int
 parse_fraction(const char *name, const char *value, double *out) {
     char *end;
+    errno = 0;
     double parsed = strtod(value, &end);
 
     if (end == value || *end != '\0') {
         err("Unable to parse %s '%s'", name, value);
+        return 0;
+    }
+    /* Which would be no limit at all */
+    if (parsed == 0.0 && errno == ERANGE) {
+        err("%s is too small: %s", name, value);
         return 0;
     }
     if (parsed < 0.0) {
