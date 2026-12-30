@@ -68,6 +68,7 @@ struct LoggerBuilder {
 
 struct ListenerACLBuilder {
     enum ListenerACLMode mode;
+    int mode_given;
     struct ListenerACLRule_head rules;
 };
 
@@ -339,7 +340,6 @@ static const struct Keyword listener_stanza_grammar[] = {
     },
     {
         .keyword="acl",
-        .single=1,
         .create=new_listener_acl_builder,
         .parse_arg=kw_parse_accept_listener_acl_policy,
         .block_grammar=listener_acl_stanza_grammar,
@@ -498,7 +498,6 @@ static struct Keyword global_grammar[] = {
     },
     {
         .keyword="backend_acl",
-        .single=1,
         .create=new_listener_acl_builder,
         .parse_arg=kw_parse_accept_backend_acl_policy,
         .block_grammar=listener_acl_stanza_grammar,
@@ -1245,14 +1244,23 @@ end_listener_acl_value(struct ListenerACLBuilder *builder, struct ListenerACLRul
 static int
 accept_acl_policy(struct ListenerACLBuilder *builder, const char *policy,
         const char *name) {
+    enum ListenerACLMode mode;
+
     if (strcasecmp(policy, "allow_except") == 0) {
-        builder->mode = LISTENER_ACL_MODE_ALLOW_EXCEPT;
+        mode = LISTENER_ACL_MODE_ALLOW_EXCEPT;
     } else if (strcasecmp(policy, "deny_except") == 0) {
-        builder->mode = LISTENER_ACL_MODE_DENY_EXCEPT;
+        mode = LISTENER_ACL_MODE_DENY_EXCEPT;
     } else {
         err("Unknown %s policy: %s", name, policy);
         return 0;
     }
+
+    if (builder->mode_given && builder->mode != mode) {
+        err("%s takes one policy, allow_except or deny_except", name);
+        return 0;
+    }
+    builder->mode = mode;
+    builder->mode_given = 1;
 
     return 1;
 }
@@ -1275,7 +1283,7 @@ same_listener_acl_policy(enum ListenerACLMode mode) {
 
 static int
 accept_listener_acl_policy(struct ListenerACLBuilder *builder, const char *policy) {
-    return accept_acl_policy(builder, policy, "ACL") &&
+    return accept_acl_policy(builder, policy, "acl") &&
             same_listener_acl_policy(builder->mode);
 }
 
