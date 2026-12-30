@@ -1,0 +1,108 @@
+#!/usr/bin/env perl
+
+# Without -f the command ends well once sniproxy serves in the background.
+# The pidfile names that process until it ends, and another sniproxy with the
+# same pidfile refuses to start and leaves it alone.
+
+use strict;
+use warnings;
+use File::Basename;
+use lib dirname (__FILE__);
+use TestUtils;
+use File::Temp;
+use IO::Socket::INET;
+
+# Root only makes a pidfile where no one else can write
+my ($root_dir) = $> == 0 ? grep(-d, '/run', '/var/run') : ();
+my $dir = File::Temp::tempdir('sniproxy-test-XXXXXX', CLEANUP => 1,
+        $root_dir ? (DIR => $root_dir) : (TMPDIR => 1));
+# and the user it serves as removes it
+if ($> == 0) {
+    chown((test_ids())[0], 0, $dir) or die "chown $dir: $!\n";
+}
+my $pidfile = "$dir/pid";
+my $daemon;
+
+END {
+    kill 9, $daemon if $daemon;
+}
+
+# Start sniproxy on a port and return how the command ended
+sub start($) {
+    my $port = shift;
+    my $config = "$dir/$port.conf";
+
+    open(my $fh, '>', $config) or die "open $config: $!\n";
+    print $fh <<END;
+user @{[test_user()]}
+group @{[test_group()]}
+pidfile "$pidfile"
+error_log {
+    filename "$dir/error.log"
+}
+
+listen 127.0.0.1 $port {
+    proto http
+}
+
+table {
+    localhost 127.0.0.1 1
+}
+END
+    close($fh);
+    chmod(0600, $config);
+
+    # What reads its output is not to wait for the daemon
+    local $SIG{ALRM} = sub { die "the command does not end\n" };
+    alarm(30);
+    open(my $out, '-|', @ARGV, '../src/sniproxy', '-c', $config)
+        or die "sniproxy: $!\n";
+    print <$out>;
+    close($out);
+    alarm(0);
+
+    return $?;
+}
+
+sub pid_in_file {
+    open(my $fh, '<', $pidfile) or return 0;
+    my $line = <$fh>;
+
+    return defined $line && $line =~ /^(\d+)$/ ? $1 : 0;
+}
+
+sub listens($) {
+    return IO::Socket::INET->new(PeerAddr => '127.0.0.1', PeerPort => shift);
+}
+
+sub show_log {
+    open(my $fh, '<', "$dir/error.log") or return;
+    print <$fh>;
+}
+
+my ($port, $other_port) = (find_free_port(), find_free_port());
+
+$SIG{CHLD} = 'DEFAULT';
+my $status = start($port);
+show_log();
+$status == 0 or die "the command ended with $status\n";
+$daemon = pid_in_file() or die "no process in the pidfile\n";
+kill(0, $daemon) or die "process $daemon of the pidfile: $!\n";
+listens($port) or die "nothing listens once the command has ended\n";
+
+$status = start($other_port);
+if (pid_in_file() != $daemon) {
+    push(@daemons, pid_in_file() || ());
+    die "the second one changed the pidfile\n";
+}
+$status != 0 or die "a second one started with the same pidfile\n";
+listens($port) or die "the first one ended\n";
+!listens($other_port) or die "the second one serves\n";
+
+kill(15, $daemon) or die "kill: $!\n";
+for (my $i = 0; $i < 100 && kill(0, $daemon); $i++) {
+    select(undef, undef, undef, 0.1);
+}
+!kill(0, $daemon) or die "it did not end when told to\n";
+$daemon = undef;
+!-e $pidfile or die "it left its pidfile\n";
