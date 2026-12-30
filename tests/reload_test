@@ -7,6 +7,7 @@ use lib dirname (__FILE__);
 use TestUtils qw(:DEFAULT worker);
 use TestHTTPD;
 use File::Temp;
+use IO::Socket::INET;
 
 sub proxy {
     my $config = shift;
@@ -118,11 +119,19 @@ END
 sub main {
     my $proxy_port1 = $ENV{SNI_PROXY_PORT} || find_free_port();
     my $proxy_port2 = $ENV{SNI_PROXY_PORT2} || find_free_port();
-    my $proxy_port3 = $ENV{SNI_PROXY_PORT3} || find_free_port();
     my $httpd_port1 = $ENV{TEST_HTTPD_PORT} || find_free_port();
     my $httpd_port2 = $ENV{TEST_HTTPD_PORT2} || find_free_port();
     my $workers = $ENV{WORKERS} || 10;
     my $iterations = $ENV{ITERATIONS} || 10;
+
+    # Hold the port of the listener the reload adds: it is to be opened
+    # later, without another reload
+    my $holder = IO::Socket::INET->new(LocalAddr => '127.0.0.1',
+                                       LocalPort => $ENV{SNI_PROXY_PORT3} || 0,
+                                       Listen => 5,
+                                       Proto => 'tcp')
+        or die "listen: $!\n";
+    my $proxy_port3 = $holder->sockport();
 
     my $config = make_reload_config($proxy_port1, $proxy_port2, $httpd_port1);
     my $proxy_pid = start_child('server', \&proxy, $config, @ARGV);
@@ -149,6 +158,13 @@ sub main {
     alter_config($config, $proxy_port2, $proxy_port3, $httpd_port2);
 
     kill 1, $proxy_pid;
+
+    # A child that ends cuts sleep() short
+    my $end = time + 2;
+    sleep 1 while time < $end;
+    close($holder);
+    wait_for_port(port => $proxy_port3)
+        or die "The listener whose port was in use is still not open\n";
 
     $httpd_pid = start_child('server', \&TestHTTPD::httpd, port => $httpd_port2);
     wait_for_port(port => $httpd_port2);

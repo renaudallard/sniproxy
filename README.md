@@ -443,7 +443,11 @@ zero-downtime reload. A few settings only change on restart, and the
 reload logs a warning when it ignores one: `user`, `group`, `pidfile`,
 and, for listeners that already exist, `tcp_fastopen`, `reuseport` and
 `ipv6_v6only`. So does a `source client` added by a reload when sniproxy
-was started as root with no listener using it. When `/etc/resolv.conf` or
+was started as root with no listener using it. A listener that a reload
+cannot open, as its address is in use, is tried again, after 2 seconds first
+and up to a minute apart later; on OpenBSD this also happens to one that
+moves between a specific and the wildcard address, until the connections it
+had accepted are gone or sniproxy is restarted. When `/etc/resolv.conf` or
 a setting of the `resolver` block has changed, a reload starts a new
 resolver process, which reads them and takes over the lookups under way.
 The resolver and binder processes take a raised `error_log` priority, or a

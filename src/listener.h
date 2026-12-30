@@ -72,7 +72,7 @@ struct Listener {
     int reference_count;
     struct ev_io watcher;
     struct ev_timer backoff_timer;
-    int backoff_seconds;  /* While descriptors or memory run out */
+    int backoff_seconds;  /* While it cannot accept, or be opened */
     int tcp_fastopen;     /* The socket was opened with it */
     struct Table *table;
     SLIST_ENTRY(Listener) entries;

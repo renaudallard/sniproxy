@@ -71,6 +71,8 @@ static void accept_cb(struct ev_loop *, struct ev_io *, int);
 static void backoff_timer_cb(struct ev_loop *, struct ev_timer *, int);
 static int listener_wants_tcp_fastopen(const struct Listener *);
 static int init_listener(struct Listener *, const struct Table_head *, struct ev_loop *);
+static int open_listener(struct Listener *, struct ev_loop *);
+static int listener_back_off(struct Listener *, struct ev_loop *);
 static void listener_update(struct Listener *, struct Listener *,  const struct Table_head *);
 static void free_listener(struct Listener *);
 static void remove_listener(struct Listener_head *, struct Listener *, struct ev_loop *);
@@ -225,6 +227,17 @@ listeners_reload(struct Listener_head *existing_listeners,
     char address[ADDRESS_BUFFER_SIZE];
     int tcp_fastopen_kept = 0;
 
+    /* Forget the listeners waiting to be opened: those that the new
+     * configuration has are added again below, which tries at once */
+    while (iter_existing != NULL) {
+        struct Listener *next = SLIST_NEXT(iter_existing, entries);
+
+        if (iter_existing->watcher.fd < 0)
+            remove_listener(existing_listeners, iter_existing, loop);
+        iter_existing = next;
+    }
+    iter_existing = SLIST_FIRST(existing_listeners);
+
     /* Close the listeners the new config drops before adding any: one of
      * them may hold a port an added listener needs, as 127.0.0.1:443 does
      * for 0.0.0.0:443. */
@@ -265,12 +278,14 @@ listeners_reload(struct Listener_head *existing_listeners,
              * config */
             SLIST_REMOVE(new_listeners, new_listener, Listener, entries);
             add_listener(existing_listeners, new_listener);
-            if (init_listener(new_listener, tables, loop) < 0) {
-                err("Failed to initialize listener %s",
+            /* Its address may be in use for a while yet: on OpenBSD by the
+             * connections of a listener opened as root at the start */
+            if (init_listener(new_listener, tables, loop) < 0)
+                err("Failed to initialize listener %s, trying again in "
+                        "%d seconds",
                         display_address(new_listener->address,
-                                address, sizeof(address)));
-                remove_listener(existing_listeners, new_listener, loop);
-            }
+                                address, sizeof(address)),
+                        listener_back_off(new_listener, loop));
 
             /* -1 for removing from new_listeners */
             listener_ref_put(new_listener);
@@ -372,6 +387,8 @@ new_listener(void) {
      * are not active */
     ev_io_init(&listener->watcher, accept_cb, -1, EV_READ);
     ev_timer_init(&listener->backoff_timer, backoff_timer_cb, 0.0, 0.0);
+    listener->watcher.data = listener;
+    listener->backoff_timer.data = listener;
 
     return listener;
 }
@@ -756,10 +773,6 @@ listener_wants_tcp_fastopen(const struct Listener *listener) {
 static int
 init_listener(struct Listener *listener, const struct Table_head *tables,
         struct ev_loop *loop) {
-    int sockfd = -1;
-    int rc = -1;
-    int bound = 0;
-    char address[ADDRESS_BUFFER_SIZE];
     struct Table *table = table_lookup(tables, listener->table_name);
     if (table == NULL) {
         err("Table \"%s\" not defined", listener->table_name);
@@ -774,6 +787,15 @@ init_listener(struct Listener *listener, const struct Table_head *tables,
         address_set_port(listener->fallback_address,
                 address_port(listener->address));
 
+    return open_listener(listener, loop);
+}
+
+static int
+open_listener(struct Listener *listener, struct ev_loop *loop) {
+    int sockfd = -1;
+    int rc = -1;
+    int bound = 0;
+    char address[ADDRESS_BUFFER_SIZE];
     int is_dgram = listener->protocol->sock_type == SOCK_DGRAM;
     int socket_type = listener->protocol->sock_type;
 #ifdef SOCK_CLOEXEC
@@ -949,8 +971,6 @@ init_listener(struct Listener *listener, const struct Table_head *tables,
         ev_io_init(&listener->watcher, udp_recv_cb, sockfd, EV_READ);
     else
         ev_io_init(&listener->watcher, accept_cb, sockfd, EV_READ);
-    listener->watcher.data = listener;
-    listener->backoff_timer.data = listener;
 
     ev_io_start(loop, &listener->watcher);
 
@@ -961,10 +981,6 @@ error:
         close(sockfd);
     if (bound)
         unlink_unix_listener(listener);
-    if (listener->table != NULL) {
-        table_ref_put(listener->table);
-        listener->table = NULL;
-    }
     return rc;
 }
 
@@ -1415,30 +1431,51 @@ accept_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
             last_errno == ENOMEM || last_errno == ENOBUFS) {
         char address_buf[ADDRESS_BUFFER_SIZE];
 
-        /* Exponential backoff: start at 2s, double each time, cap at 60s */
-        if (listener->backoff_seconds == 0)
-            listener->backoff_seconds = 2;
-        else if (listener->backoff_seconds < 60)
-            listener->backoff_seconds = listener->backoff_seconds * 2;
-        if (listener->backoff_seconds > 60)
-            listener->backoff_seconds = 60;
-
+        ev_io_stop(loop, w);
         err("%s! Suspending accepting new connections on %s for %d seconds",
             last_errno == EMFILE || last_errno == ENFILE ?
                 "File descriptor limit reached" : "Out of memory",
             display_address(listener->address, address_buf, sizeof(address_buf)),
-            listener->backoff_seconds);
-        ev_io_stop(loop, w);
-
-        ev_timer_set(&listener->backoff_timer, listener->backoff_seconds, 0.0);
-        ev_timer_start(loop, &listener->backoff_timer);
+            listener_back_off(listener, loop));
     }
+}
+
+/* Try again later: after 2 seconds first, then twice as long each time, up
+ * to a minute. Returns the seconds. */
+static int
+listener_back_off(struct Listener *listener, struct ev_loop *loop) {
+    if (listener->backoff_seconds == 0)
+        listener->backoff_seconds = 2;
+    else if (listener->backoff_seconds < 60)
+        listener->backoff_seconds = listener->backoff_seconds * 2;
+    if (listener->backoff_seconds > 60)
+        listener->backoff_seconds = 60;
+
+    ev_timer_set(&listener->backoff_timer, listener->backoff_seconds, 0.0);
+    ev_timer_start(loop, &listener->backoff_timer);
+
+    return listener->backoff_seconds;
 }
 
 static void
 backoff_timer_cb(struct ev_loop *loop, struct ev_timer *w,
         int revents __attribute__((unused))) {
     struct Listener *listener = (struct Listener *)w->data;
+    char address[ADDRESS_BUFFER_SIZE];
 
-    ev_io_start(loop, &listener->watcher);
+    if (listener->watcher.fd >= 0) {
+        ev_io_start(loop, &listener->watcher);
+        return;
+    }
+
+    /* A reload could not open it */
+    if (open_listener(listener, loop) < 0) {
+        err("Failed to initialize listener %s, trying again in %d seconds",
+                display_address(listener->address, address, sizeof(address)),
+                listener_back_off(listener, loop));
+        return;
+    }
+    listener->backoff_seconds = 0;
+    notice("Listener %s opened.",
+            display_address(listener->address, address, sizeof(address)));
 }
