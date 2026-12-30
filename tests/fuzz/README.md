@@ -40,7 +40,7 @@ support; set `FUZZ_OPTIONAL=0` to make that a hard error (the CI default).
 
 ```
 clang -fsanitize=fuzzer,address,undefined -Isrc \
-    tests/fuzz/tls_fuzz.c \
+    tests/fuzz/tls_fuzz.c tests/fuzz/stub_logger.c \
     src/tls.c
 ```
 
