@@ -228,17 +228,6 @@ listeners_reload(struct Listener_head *existing_listeners,
     char address[ADDRESS_BUFFER_SIZE];
     int tcp_fastopen_kept = 0;
 
-    /* Forget the listeners waiting to be opened: those that the new
-     * configuration has are added again below, which tries at once */
-    while (iter_existing != NULL) {
-        struct Listener *next = SLIST_NEXT(iter_existing, entries);
-
-        if (iter_existing->watcher.fd < 0)
-            remove_listener(existing_listeners, iter_existing, loop);
-        iter_existing = next;
-    }
-    iter_existing = SLIST_FIRST(existing_listeners);
-
     /* Close the listeners the new config drops before adding any: one of
      * them may hold a port an added listener needs, as 127.0.0.1:443 does
      * for 0.0.0.0:443. */
@@ -246,20 +235,22 @@ listeners_reload(struct Listener_head *existing_listeners,
         int compare_result = iter_new == NULL ? -1 :
                 listener_compare(iter_existing, iter_new);
 
-        if (compare_result < 0) {
-            struct Listener *removed_listener = iter_existing;
-            iter_existing = SLIST_NEXT(iter_existing, entries);
-
-            notice("Listener %s removed.",
-                    display_address(removed_listener->address,
-                            address, sizeof(address)));
-
-            remove_listener(existing_listeners, removed_listener, loop);
-        } else {
-            if (compare_result == 0)
-                iter_existing = SLIST_NEXT(iter_existing, entries);
+        if (compare_result >= 0)
             iter_new = SLIST_NEXT(iter_new, entries);
-        }
+        if (compare_result > 0)
+            continue;
+
+        struct Listener *listener = iter_existing;
+        iter_existing = SLIST_NEXT(iter_existing, entries);
+
+        if (compare_result < 0)
+            notice("Listener %s removed.",
+                    display_address(listener->address,
+                            address, sizeof(address)));
+        /* One waiting to be opened is added again below, which tries at
+         * once */
+        if (compare_result < 0 || listener->watcher.fd < 0)
+            remove_listener(existing_listeners, listener, loop);
     }
 
     iter_existing = SLIST_FIRST(existing_listeners);
