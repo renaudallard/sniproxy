@@ -1103,10 +1103,13 @@ jobs:
           VERSION=$(./src/sniproxy -V 2>&1 | awk '{print $2}')
           ARCH=$(uname -m)
 
-          # Create tarball with binary, man pages, and config example
+          # Create tarball with binary, man pages and config example
           STAGING="sniproxy-${VERSION}-macos-${ARCH}"
-          mkdir -p "${STAGING}/bin" "${STAGING}/share/man/man5" "${STAGING}/share/man/man8"
+          mkdir -p "${STAGING}/bin" "${STAGING}/share/man/man5" \
+                   "${STAGING}/share/man/man8" \
+                   "${STAGING}/share/examples/sniproxy"
           cp src/sniproxy "${STAGING}/bin/"
+          cp sniproxy.conf "${STAGING}/share/examples/sniproxy/"
           cp COPYING COPYING.huffman "${STAGING}/"
           cp man/sniproxy.8 "${STAGING}/share/man/man8/"
           cp man/sniproxy.conf.5 "${STAGING}/share/man/man5/"
@@ -1159,8 +1162,10 @@ jobs:
             mkdir -p "${STAGING}/sbin" \
                      "${STAGING}/etc/rc.d" \
                      "${STAGING}/share/man/man5" \
-                     "${STAGING}/share/man/man8"
+                     "${STAGING}/share/man/man8" \
+                     "${STAGING}/share/examples/sniproxy"
             cp src/sniproxy "${STAGING}/sbin/"
+            cp sniproxy.conf "${STAGING}/share/examples/sniproxy/"
             cp COPYING COPYING.huffman "${STAGING}/"
             cp man/sniproxy.8 "${STAGING}/share/man/man8/"
             cp man/sniproxy.conf.5 "${STAGING}/share/man/man5/"
