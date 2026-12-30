@@ -487,8 +487,8 @@ main(int argc, char **argv) {
     }
 
     if (ipc_crypto_system_init() < 0) {
-        fatal("Unable to initialize IPC crypto, which needs "
-                "ChaCha20-Poly1305 and so does not work in FIPS mode: %s",
+        fatal("Unable to initialize IPC crypto: %s (it needs "
+                "ChaCha20-Poly1305, which FIPS mode does not have)",
                 ERR_error_string(ERR_peek_last_error(), NULL));
     }
 
