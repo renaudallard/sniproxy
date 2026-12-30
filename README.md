@@ -480,8 +480,9 @@ timeout_collect_interval 0.005
 
 # Cap simultaneous TCP connections; a DTLS session with its backend
 # socket open counts as half of one. 0 (the default) derives it from
-# the file descriptor limit: 20% of it, at least 256 descriptors, is
-# kept in reserve, and each connection takes two of the rest.
+# the file descriptor limit: 20% of it, at least 256 descriptors or
+# half of a smaller limit, is kept in reserve, and each connection
+# takes two of the rest.
 max_connections 20000
 
 # Per-IP token-bucket rate, for TCP connections and for UDP sessions
