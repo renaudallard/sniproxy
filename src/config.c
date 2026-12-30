@@ -2061,6 +2061,14 @@ accept_resolver_nameserver(struct ResolverConfig *resolver, const char *nameserv
         return -1;
     }
 
+    const struct sockaddr *sa = address_is_sockaddr(ns_address) ?
+            address_sa(ns_address) : NULL;
+    if (sa != NULL && sa->sa_family == AF_INET6 && IN6_IS_ADDR_LINKLOCAL(
+                &((const struct sockaddr_in6 *)sa)->sin6_addr))
+        warn("resolver nameserver '%s' is not used: a link-local address "
+                "needs an interface, which only resolv.conf can give",
+                nameserver);
+
     /* Mirror the resolver child's rules so an entry it would refuse is
      * rejected at config load instead of crashing the child at startup:
      * an IP literal needs a TLS hostname (or an explicit /insecure),
