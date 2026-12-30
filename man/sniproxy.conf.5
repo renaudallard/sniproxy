@@ -665,7 +665,8 @@ still waiting, is dropped to make room, so a trickle of spoofed first
 datagrams cannot keep new clients out; otherwise the new datagram is
 dropped. A flood of more than about 16000 new first datagrams a second
 still can, as a session then waits less than the second DTLS clients
-take to send their next datagram.
+take to send their next datagram, and so can some 550 sessions a second
+opened with two matching datagrams each, as these last 30 seconds.
 .PP
 Reuseport directive controls if the port is opened in SO_REUSEPORT mode,
 which allows one to run several sniproxy instances on the same
