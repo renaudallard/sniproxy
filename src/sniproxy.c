@@ -1351,4 +1351,5 @@ static void
 child_cb(struct ev_loop *loop __attribute__((unused)), struct ev_child *w,
         int revents __attribute__((unused))) {
     helper_report_status(w->rpid, w->rstatus);
+    binder_child_ended(w->rpid, w->rstatus);
 }

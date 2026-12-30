@@ -43,6 +43,7 @@ int binder_unix_path_allowed(const char *);
 int bind_socket(const struct sockaddr *, size_t, int sock_type, int ipv6_v6only,
         int reuseport);
 void stop_binder(void);
+void binder_child_ended(pid_t, int);
 void binder_parent_capsicum_limit_rights(void);
 
 #endif
