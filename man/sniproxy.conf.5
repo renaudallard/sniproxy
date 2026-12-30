@@ -336,7 +336,7 @@ room again. The priority directive indicates what severity of
 messages should be logged. Accepted priorities are the standard
 syslog priorities, in increasing verbosity: emergency, alert,
 critical, error, warning, notice, info, and debug. The default is
-notice.
+notice. The number of messages lost is logged at any priority.
 .PP
 Without an \fBerror_log\fR block messages go to standard error at
 debug priority, which a daemonized sniproxy has redirected to

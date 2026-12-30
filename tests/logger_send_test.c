@@ -163,6 +163,15 @@ main(void) {
     assert(strstr(text, "line two") == NULL);
     assert(strstr(text, "line three") != NULL);
 
+    /* The count is not hidden by the priority of the log */
+    set_logger_priority(logger, LOG_ERR);
+    for (int i = 0; i < 3; i++) {
+        fail_sends(FAIL_MAIN, i < 2 ? 60000 : 0);
+        err("line of an error");
+    }
+    assert(appears(path, "2 log messages were dropped"));
+    set_logger_priority(logger, LOG_DEBUG);
+
     /* A rotation is not given up at once */
     assert(rename(path, rotated) == 0);
     fail_sends(FAIL_MAIN, 40);

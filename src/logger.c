@@ -1144,6 +1144,14 @@ vlog_msg(struct Logger *logger, int priority, const char *format, va_list args) 
     }
 }
 
+/* For reports of lost messages: a warning, or as severe as the error log
+ * asks for, so that its priority never hides them */
+static int
+report_priority(void) {
+    return default_logger != NULL && default_logger->priority < LOG_WARNING ?
+            default_logger->priority : LOG_WARNING;
+}
+
 /* Say how many messages were lost, once they go through again */
 static void
 report_dropped(unsigned long *count, const char *reason) {
@@ -1153,7 +1161,9 @@ report_dropped(unsigned long *count, const char *reason) {
         return;
 
     *count = 0;
-    warn("%lu log messages were dropped while %s", dropped, reason);
+    init_default_logger();
+    log_msg(default_logger, report_priority(),
+            "%lu log messages were dropped while %s", dropped, reason);
     /* The report was dropped as well: keep the count */
     if (*count > 0)
         *count += dropped - 1;
@@ -2737,8 +2747,9 @@ log_helper_message(const char *helper, int priority, const uint8_t *msg,
 
     init_default_logger();
     if (dropped > 0) {
-        log_msg(default_logger, LOG_WARNING, "at least %lu messages of the "
-                "helper processes were dropped, more than %d came in a second",
+        log_msg(default_logger, report_priority(), "at least %lu messages "
+                "of the helper processes were dropped, more than %d came in "
+                "a second",
                 dropped, LOG_HELPER_MAX_PER_SECOND);
         dropped = 0;
     }
