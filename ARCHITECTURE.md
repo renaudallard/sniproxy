@@ -154,7 +154,8 @@ Backends represent destination servers with pattern-based routing rules.
 - Other patterns: compiled as they are, as unanchored PCRE2 regular
   expressions rather than glob wildcards
 - All patterns match case insensitively
-- Security: Regex match limits prevent algorithmic complexity attacks
+- Security: Regex match limits bound the work at each place in the hostname
+  a pattern is tried at; one that starts with a repeated group needs a `^`
 - NUL bytes in patterns are rejected
 
 ### Connection

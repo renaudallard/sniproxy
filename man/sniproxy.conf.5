@@ -1003,6 +1003,11 @@ every dot matches any character and the pattern therefore also matches
 hostnames such as "evilexample.com", a different domain. Literal hostnames need no
 backslashes at all.
 .PP
+Begin a pattern that starts with a repeated or optional group with ^, as in
+\fB^(.*\e\e.)?example\e\e.com$\fR. Without it the pattern is tried at each
+place in the hostname, which takes a hundred times longer for a long one: a few
+clients can then keep the processor busy.
+.PP
 Since { and } end a word, a pattern using them must be quoted or have
 its braces escaped, with its other backslashes still doubled:
 \fB"^[a-z]{3}\e\e.example\e\e.com$"\fR or

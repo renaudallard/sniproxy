@@ -251,6 +251,8 @@ table https_hosts {
     # PCRE2 regular expression. The config parser consumes one
     # backslash, so double them, and end with $: a regex is not
     # anchored and would also match "example.net.attacker.org".
+    # Begin one that starts with a group with ^, see "Security and
+    # hardening".
     .*\\.example\\.net$     192.0.2.11:443
 
     # Wildcard backend: connect to whatever the client asked for
@@ -810,7 +812,11 @@ afterthought.
   catastrophic backtracking while large alternations still match, also
   those behind a `.*`, which cost the most. A hostname that runs into
   the limit is refused rather than tried against the next entries or
-  sent to the fallback.
+  sent to the fallback. PCRE2 counts anew for each place in the hostname
+  it tries: begin a pattern that starts with a repeated or optional group
+  with `^`, as in `^(.*\\.)?example\\.com$`. Without it a long hostname
+  takes a hundred times longer, and a few clients can keep the processor
+  busy.
 - **DTLS amplification defense**: a new UDP session is held until a
   second datagram arrives from the same source address and port within
   30 seconds, and nothing is sent to the client or a backend before that.
