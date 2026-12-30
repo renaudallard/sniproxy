@@ -2052,9 +2052,11 @@ accept_resolver_nameserver(struct ResolverConfig *resolver, const char *nameserv
     struct Address *ns_address = new_address(value);
     struct in6_addr in6;
     const char *port = strrchr(value, ':');
-    /* A port of 0, which the last group of an IPv6 address is not */
-    if (ns_address != NULL && port != NULL && address_port(ns_address) == 0 &&
-            is_numeric(port + 1) && inet_pton(AF_INET6, value, &in6) != 1) {
+    /* A port of 0, which the last group of an IPv6 address is not, or with
+     * leading zeros past the five digits c-ares takes */
+    if (ns_address != NULL && port != NULL && is_numeric(port + 1) &&
+            (address_port(ns_address) == 0 || strlen(port + 1) > 5) &&
+            inet_pton(AF_INET6, value, &in6) != 1) {
         free(ns_address);
         ns_address = NULL;
     }
