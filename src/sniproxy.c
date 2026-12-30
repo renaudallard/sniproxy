@@ -888,7 +888,8 @@ daemonize(void) {
         while ((len = read(ready[0], &byte, 1)) < 0 && errno == EINTR)
             ;
         if (len != 1)
-            fprintf(stderr, "sniproxy did not start, see its error log\n");
+            fprintf(stderr, "sniproxy did not start, see its error log, "
+                    "or run it with -f if it has none\n");
         _exit(len == 1 ? EXIT_SUCCESS : EXIT_FAILURE);
     }
     close(ready[0]);
