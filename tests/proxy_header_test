@@ -8,11 +8,16 @@ use TestUtils qw(:DEFAULT proxy worker);
 use TestHTTPD;
 use File::Temp;
 use IO::Socket::INET;
+use IO::Socket::IP;
+use IO::Select;
+use Socket qw(AF_INET6 inet_pton);
 
-sub make_proxy_config($$$) {
+sub make_proxy_config($$$$$) {
     my $proxy_port = shift;
     my $httpd_port = shift;
     my $httpd2_port = shift;
+    my $v2_port = shift;
+    my $ipv6_port = shift;
 
     my ($fh, $filename) = File::Temp::tempfile();
     my $logfile = log_tempfile();
@@ -29,9 +34,10 @@ listen 127.0.0.1 $proxy_port {
     proto http
     access_log "$logfile"
 }
-
+@{[$ipv6_port ? "listen [::1] $ipv6_port {\n    proto http\n}\n" : '']}
 table {
     proxy-protocol.local 127.0.0.1:$httpd2_port proxy_protocol
+    v2.local 127.0.0.1:$v2_port proxy_protocol_v2
     localhost 127.0.0.1:$httpd_port
 }
 END
@@ -47,6 +53,32 @@ sub valid_port($) {
     return $port eq int($port) && $port > 0 && $port <= 65535;
 }
 
+# Whether the binary header names both ends of a connection to address
+sub check_v2($$$) {
+    my ($backend, $address, $proxy_port) = @_;
+    my $is_v6 = $address =~ /:/;
+
+    my $client = IO::Socket::IP->new(PeerHost => $address,
+            PeerPort => $proxy_port) or die "connect to $address: $@\n";
+    $client->syswrite("GET / HTTP/1.1\r\nHost: v2.local\r\n\r\n");
+    IO::Select->new($backend)->can_read(10) or die "no connection for v2\n";
+    my $socket = $backend->accept() or die "accept: $!\n";
+
+    my $ip = $is_v6 ? inet_pton(AF_INET6, $address) : pack('C4', 127, 0, 0, 1);
+    my $expected = "\r\n\r\n\0\r\nQUIT\n" .
+            pack('C C n/a*', 0x21, $is_v6 ? 0x21 : 0x11,
+                $ip . $ip . pack('n n', $client->sockport(), $proxy_port)) .
+            'GET / ';
+    my $got = '';
+    while (length($got) < length($expected) &&
+            IO::Select->new($socket)->can_read(10)) {
+        $socket->sysread($got, length($expected) - length($got),
+                length($got)) or last;
+    }
+    $got eq $expected or die "header for a client of $address: " .
+            unpack('H*', $got) . "\n";
+}
+
 sub main {
     my $proxy_port = $ENV{SNI_PROXY_PORT} || find_free_port();
     my $httpd_port = $ENV{TEST_HTTPD_PORT} || find_free_port();
@@ -55,7 +87,14 @@ sub main {
     my $iterations = $ENV{ITERATIONS} || 10;
     my $local_httpd = $ENV{LOCAL_HTTPD_PORT};
 
-    my $config = make_proxy_config($proxy_port, $local_httpd || $httpd_port, $httpd2_port);
+    my $v2_backend = IO::Socket::INET->new(LocalAddr => '127.0.0.1',
+            Listen => 5) or die "listen: $!\n";
+    my $ipv6_port = IO::Socket::IP->new(LocalHost => '::1', Listen => 1) ?
+            find_free_port() : 0;
+    print "No ::1 here, IPv6 is not tested\n" unless $ipv6_port;
+
+    my $config = make_proxy_config($proxy_port, $local_httpd || $httpd_port,
+            $httpd2_port, $v2_backend->sockport(), $ipv6_port);
     my $proxy_pid = start_child('server', \&proxy, $config, @ARGV);
     my $httpd_pid = start_child('server', \&TestHTTPD::httpd, port => $httpd_port) unless $local_httpd;
     my $httpd2_pid = start_child('server', \&TestHTTPD::httpd, port => $httpd2_port, parser => sub {
@@ -85,6 +124,9 @@ sub main {
     wait_for_port(port => $local_httpd || $httpd_port);
     wait_for_port(port => $httpd2_port);
     wait_for_port(port => $proxy_port);
+
+    check_v2($v2_backend, '127.0.0.1', $proxy_port);
+    check_v2($v2_backend, '::1', $ipv6_port) if $ipv6_port;
 
     for (my $i = 0; $i < $workers; $i++) {
         my $req_hostname = ($i % 2) ? 'proxy-protocol.local' : 'localhost';
