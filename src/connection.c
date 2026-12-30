@@ -2238,10 +2238,9 @@ warn_backend_failed(const struct Connection *con, const char *reason) {
     char client[ADDRESS_BUFFER_SIZE];
     char server[ADDRESS_BUFFER_SIZE];
 
-    warn("Backend %s for %.*s from %s: %s, closing connection",
+    warn("Backend %s for %s from %s: %s, closing connection",
             display_sockaddr(&con->server.addr, con->server.addr_len,
                 server, sizeof(server)),
-            con->hostname != NULL ? (int)con->hostname_len : 1,
             con->hostname != NULL ? con->hostname : "-",
             display_sockaddr(&con->client.addr, con->client.addr_len,
                 client, sizeof(client)),
@@ -3300,12 +3299,11 @@ initiate_server_connect(struct Connection *con, struct ev_loop *loop) {
     if (refusal != NULL) {
         char server[ADDRESS_BUFFER_SIZE];
         char client[INET6_ADDRSTRLEN + 8];
-        warn("%s %s for %.*s from %s", refusal,
+        warn("%s %s for %s from %s", refusal,
                 display_sockaddr(&con->server.addr,
                     con->server.addr_len,
                     server, sizeof(server)),
-                (int)con->hostname_len,
-                con->hostname ? con->hostname : "",
+                con->hostname ? con->hostname : "-",
                 display_sockaddr(&con->client.addr,
                     con->client.addr_len,
                     client, sizeof(client)));

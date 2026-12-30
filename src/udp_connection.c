@@ -278,13 +278,12 @@ udp_recv_one(struct ev_loop *loop, struct Listener *listener, int fd) {
                 if (log_due(&last_logged, ev_now(loop))) {
                     char client[INET6_ADDRSTRLEN + 8];
                     warn("UDP: dropping a datagram that came back to the "
-                            "session of %s for %.*s, as if its backend "
+                            "session of %s for %s, as if its backend "
                             "led to this host",
                             display_sockaddr(&session->client_addr,
                                     session->client_addr_len,
                                     client, sizeof(client)),
-                            (int)session->hostname_len,
-                            session->hostname ? session->hostname : "");
+                            session->hostname ? session->hostname : "-");
                 }
                 break;
             }
@@ -735,15 +734,14 @@ udp_session_destroy(struct UDPSession *session, struct ev_loop *loop) {
     if (session->state == UDP_CONNECTED) {
         char client[INET6_ADDRSTRLEN + 8];
         char server[INET6_ADDRSTRLEN + 8];
-        info("UDP session closed: %s -> %s [%.*s]",
+        info("UDP session closed: %s -> %s [%s]",
                 display_sockaddr(&session->client_addr,
                         session->client_addr_len,
                         client, sizeof(client)),
                 display_sockaddr(&session->server_addr,
                         session->server_addr_len,
                         server, sizeof(server)),
-                (int)session->hostname_len,
-                session->hostname ? session->hostname : "");
+                session->hostname ? session->hostname : "-");
     }
 
     listener_ref_put(session->listener);
@@ -1027,12 +1025,11 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
         char client[INET6_ADDRSTRLEN + 8];
         static ev_tstamp last_logged;
         if (log_due(&last_logged, ev_now(loop)))
-            warn("UDP: refusing multicast backend address %s for %.*s from %s",
+            warn("UDP: refusing multicast backend address %s for %s from %s",
                     display_sockaddr(&session->server_addr,
                         session->server_addr_len,
                         server, sizeof(server)),
-                    (int)session->hostname_len,
-                    session->hostname ? session->hostname : "",
+                    session->hostname ? session->hostname : "-",
                     display_sockaddr(&session->client_addr,
                         session->client_addr_len,
                         client, sizeof(client)));
@@ -1047,10 +1044,9 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
         char client[INET6_ADDRSTRLEN + 8];
         static ev_tstamp last_logged;
         if (log_due(&last_logged, ev_now(loop)))
-            warn("UDP: dtls sessions cannot use the unix socket backend of %.*s, "
+            warn("UDP: dtls sessions cannot use the unix socket backend of %s, "
                     "refusing %s",
-                    (int)session->hostname_len,
-                    session->hostname ? session->hostname : "",
+                    session->hostname ? session->hostname : "-",
                     display_sockaddr(&session->client_addr,
                         session->client_addr_len,
                         client, sizeof(client)));
@@ -1063,12 +1059,11 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
         char client[INET6_ADDRSTRLEN + 8];
         static ev_tstamp last_logged;
         if (log_due(&last_logged, ev_now(loop)))
-            warn("UDP: backend ACL denied connection to %s for %.*s from %s",
+            warn("UDP: backend ACL denied connection to %s for %s from %s",
                     display_sockaddr(&session->server_addr,
                         session->server_addr_len,
                         server, sizeof(server)),
-                    (int)session->hostname_len,
-                    session->hostname ? session->hostname : "",
+                    session->hostname ? session->hostname : "-",
                     display_sockaddr(&session->client_addr,
                         session->client_addr_len,
                         client, sizeof(client)));
@@ -1214,13 +1209,12 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
 
     char client[INET6_ADDRSTRLEN + 8];
     char server[INET6_ADDRSTRLEN + 8];
-    info("UDP session established: %s -> %s [%.*s]",
+    info("UDP session established: %s -> %s [%s]",
             display_sockaddr(&session->client_addr, session->client_addr_len,
                     client, sizeof(client)),
             display_sockaddr(&session->server_addr, session->server_addr_len,
                     server, sizeof(server)),
-            (int)session->hostname_len,
-            session->hostname ? session->hostname : "");
+            session->hostname ? session->hostname : "-");
 }
 
 static void
@@ -1248,14 +1242,13 @@ udp_print_sessions(FILE *file) {
             default:             state_str = "UNKNOWN"; break;
             }
 
-            fprintf(file, "  %s -> %s [%.*s] state=%s\n",
+            fprintf(file, "  %s -> %s [%s] state=%s\n",
                     display_sockaddr(&s->client_addr, s->client_addr_len,
                             client, sizeof(client)),
                     s->server_fd >= 0 ?
                         display_sockaddr(&s->server_addr, s->server_addr_len,
                                 server, sizeof(server)) : "(none)",
-                    (int)s->hostname_len,
-                    s->hostname ? s->hostname : "",
+                    s->hostname ? s->hostname : "-",
                     state_str);
 
             s = s->next;
