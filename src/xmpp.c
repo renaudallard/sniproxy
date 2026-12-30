@@ -128,7 +128,7 @@ find_stream_tag(const char *data, size_t data_len, size_t *tag_len) {
 
     while (p < end) {
         if (*p == '<') {
-            if (p + 1 < end && p[1] == '?') {
+            if (!in_xml_decl && p + 1 < end && p[1] == '?') {
                 in_xml_decl = 1;
                 p += 2;
                 continue;

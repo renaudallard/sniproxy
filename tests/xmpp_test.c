@@ -90,6 +90,12 @@ static const struct xmpp_test_case good[] = {
         "<stream:stream to=\"example.com\" xmlns=\"jabber:client\">",
         "example.com"
     },
+    /* A declaration ends at its first end, whatever it holds */
+    {
+        "<?xml version='1.0' <?>"
+        "<stream:stream to=\"example.com\" xmlns=\"jabber:client\">",
+        "example.com"
+    },
     /* Whitespace before stream tag */
     {
         "  \n\t<?xml version='1.0'?>\n"
