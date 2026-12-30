@@ -3836,6 +3836,9 @@ try_splice(struct Connection *con, struct ev_loop *loop) {
     /* Splice server -> client */
     sp.sp_fd = client_fd;
     if (setsockopt(server_fd, SOL_SOCKET, SO_SPLICE, &sp, sizeof(sp)) < 0) {
+        off_t moved = 0;
+        socklen_t moved_len = sizeof(moved);
+
         /* Undo the first splice. A backend that failed in between has
          * ended it already, which gives EPROTO here, and the kernel
          * copied an error onto the client socket: clear it while the
@@ -3844,6 +3847,11 @@ try_splice(struct Connection *con, struct ev_loop *loop) {
         if (setsockopt(client_fd, SOL_SOCKET, SO_SPLICE, NULL, 0) < 0 &&
                 errno != EPROTO)
             warn("failed to unsplice client socket: %s", strerror(errno));
+        if (getsockopt(client_fd, SOL_SOCKET, SO_SPLICE, &moved,
+                    &moved_len) == 0) {
+            con->client.buffer->rx_bytes += (uint64_t)moved;
+            con->client.buffer->tx_bytes += (uint64_t)moved;
+        }
         if (!socket_disconnected(client_fd)) {
             int error;
             socklen_t len = sizeof(error);
