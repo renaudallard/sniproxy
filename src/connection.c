@@ -540,7 +540,7 @@ accept_connection(struct Listener *listener, struct ev_loop *loop) {
                     ip);
         else
             (log_due(&last_limit_notice, now) ? notice : info)(
-                    "Per-IP connection rate (%.0f a second) exceeded for %s",
+                    "Per-IP connection rate (%.12g a second) exceeded for %s",
                     per_ip_connection_rate_limit, ip);
         rc = 1;
         goto cleanup;
