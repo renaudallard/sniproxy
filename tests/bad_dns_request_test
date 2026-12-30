@@ -18,10 +18,10 @@ my $bad_requests = [
     {
         # Invalid hostname
         request => "GET / HTTP/1.1\r\nHost: ...........\r\n\r\n",
-        client => \&http_client,
+        client => \&http_client_503,
     },
     {
-        # Exceed buffer size
+        # Exceed buffer size: a reset may overtake the answer
         request => "PUT / HTTP/1.1\r\nHost: example.com\r\nContent-Length: 65536\r\n\r\n" . 'x' x 65536,
         client => \&http_client,
     },
@@ -33,12 +33,12 @@ my $bad_requests = [
     {
         # Invalid hostname
         request => "GET / HTTP/1.1\r\nHost: \0example.com\r\n\r\n",
-        client => \&http_client,
+        client => \&http_client_503,
     },
     {
         # Exceed hostname buffer size
         request => "GET / HTTP/1.1\r\nHost: [" . 'long.' x 60 . "example.com]\r\n\r\n",
-        client => \&http_client,
+        client => \&http_client_503,
     },
     {
         # Test client aborting connection before DNS response received
@@ -87,7 +87,7 @@ sub http_client_503($$) {
 
     $socket->close();
 
-    return "expected a 503 for a failed lookup, got \"" .
+    return "expected a 503, got \"" .
             substr($response, 0, 40) . "\""
         unless $response =~ m{^HTTP/1\.1 503 };
 
