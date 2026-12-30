@@ -1017,7 +1017,9 @@ client_lingers(struct Connection *con, struct ev_loop *loop) {
             con->server_eof || con->server.buffer->rx_bytes > 0)
         return 0;
 
-    buffer_pop(con->client.buffer, NULL, buffer_len(con->client.buffer));
+    /* Dropped, not sent to the backend: keep it out of the access log */
+    con->client.buffer->tx_bytes -= buffer_pop(con->client.buffer, NULL,
+            buffer_len(con->client.buffer));
     if (!con->client_shut) {
         if (shutdown(con->client.watcher.fd, SHUT_WR) < 0)
             return 0;
