@@ -1057,28 +1057,6 @@ accept_server_buffer_limit(struct Config *config, const char *value) {
 }
 
 static int
-accept_http_max_headers(struct Config *config, const char *value) {
-    char *endptr = NULL;
-    unsigned long parsed;
-
-    errno = 0;
-    parsed = strtoul(value, &endptr, 10);
-    if (errno != 0 || endptr == value || *endptr != '\0') {
-        err("Invalid http_max_headers '%s'", value);
-        return -1;
-    }
-
-    if (parsed < MIN_HTTP_MAX_HEADERS || parsed > MAX_HTTP_MAX_HEADERS) {
-        err("http_max_headers must be between %u and %u",
-                MIN_HTTP_MAX_HEADERS, MAX_HTTP_MAX_HEADERS);
-        return -1;
-    }
-
-    config->http_max_headers = (size_t)parsed;
-    return 1;
-}
-
-static int
 accept_tcp_fastopen(struct Config *config, const char *value) {
     int enabled = parse_boolean(value);
     if (enabled < 0) {
@@ -1601,6 +1579,23 @@ accept_per_ip_ipv6_prefix(struct Config *config, const char *value) {
     }
 
     config->per_ip_ipv6_prefix = (unsigned int)prefix;
+    return 1;
+}
+
+static int
+accept_http_max_headers(struct Config *config, const char *value) {
+    unsigned long long parsed;
+
+    if (!parse_setting("http_max_headers", value, &parsed))
+        return 0;
+
+    if (parsed < MIN_HTTP_MAX_HEADERS || parsed > MAX_HTTP_MAX_HEADERS) {
+        err("http_max_headers must be between %u and %u",
+                MIN_HTTP_MAX_HEADERS, MAX_HTTP_MAX_HEADERS);
+        return 0;
+    }
+
+    config->http_max_headers = (size_t)parsed;
     return 1;
 }
 

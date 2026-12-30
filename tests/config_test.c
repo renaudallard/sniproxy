@@ -596,6 +596,44 @@ test_resolver_cache_ttl(void) {
     return 0;
 }
 
+/* Lines at the end of a small configuration, and whether it loads with them */
+static int
+test_directives(void) {
+    static const struct {
+        const char *text;
+        int accepted;
+    } cases[] = {
+        { "", 1 },
+        { "http_max_headers 100\n", 1 },
+        { "http_max_headers -18446744073709551516\n", 0 },
+        { "http_max_headers 100x\n", 0 },
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char text[512];
+        snprintf(text, sizeof(text),
+                "listen 127.0.0.1 8080 {\n"
+                "    proto http\n"
+                "}\n"
+                "table {\n"
+                "    localhost 127.0.0.1 8081\n"
+                "}\n"
+                "%s", cases[i].text);
+
+        struct Config *config = load_test_config(text);
+        int accepted = config != NULL;
+        if (config != NULL)
+            free_config(config, EV_DEFAULT);
+        if (accepted != cases[i].accepted) {
+            fprintf(stderr, "'%s' was %s\n", cases[i].text,
+                    accepted ? "accepted" : "refused");
+            return 1;
+        }
+    }
+
+    return 0;
+}
+
 /* A name with an entry in the table is refused when there is no memory for
  * the address of its server, and does not go to the fallback */
 static int
@@ -718,6 +756,9 @@ int main(int argc, char **argv) {
         return 1;
 
     if (test_config_permissions() != 0)
+        return 1;
+
+    if (test_directives() != 0)
         return 1;
 
     if (test_lookup_out_of_memory() != 0)
