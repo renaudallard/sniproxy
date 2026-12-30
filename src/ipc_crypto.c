@@ -914,8 +914,9 @@ ipc_crypto_drain_fds(const struct msghdr *msg, int *out_fd) {
 }
 
 /* Wait for data until the deadline, and no longer after it: then only what is
- * there already is read. SO_RCVTIMEO would not do, as with MSG_WAITALL
- * OpenBSD starts it again with each byte. */
+ * there already is read. -1 without data, as the read would then block for
+ * good. SO_RCVTIMEO would not do, as with MSG_WAITALL OpenBSD starts it again
+ * with each byte. */
 static int
 ipc_crypto_wait_data(int sockfd, double deadline) {
     struct pollfd pfd = { .fd = sockfd, .events = POLLIN };
@@ -924,10 +925,14 @@ ipc_crypto_wait_data(int sockfd, double deadline) {
         double left = deadline - monotonic_now();
         int rc = poll(&pfd, 1, left > 0 ? (int)(left * 1000) + 1 : 0);
 
-        if (rc > 0 || (rc < 0 && errno != EINTR))
-            return 1;
-        if (rc == 0 && left <= 0)
+        if (rc > 0)
             return 0;
+        if (rc < 0 && errno != EINTR)
+            return -1;
+        if (rc == 0 && left <= 0) {
+            errno = EAGAIN;
+            return -1;
+        }
     }
 }
 
@@ -955,10 +960,8 @@ ipc_crypto_recv_all(int sockfd, double deadline, void *buf, size_t len,
         msg.msg_control = control_buf.buf;
         msg.msg_controllen = sizeof(control_buf.buf);
 
-        if (deadline > 0 && !ipc_crypto_wait_data(sockfd, deadline)) {
-            errno = EAGAIN;
+        if (deadline > 0 && ipc_crypto_wait_data(sockfd, deadline) < 0)
             return -1;
-        }
 
         ssize_t ret = recvmsg(sockfd, &msg, deadline > 0 ? 0 : MSG_WAITALL);
         if (ret < 0 && errno == EINTR)

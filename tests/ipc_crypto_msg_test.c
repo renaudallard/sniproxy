@@ -301,6 +301,29 @@ test_deadline(void) {
     close_channel();
 }
 
+/* No waiting for good when poll() fails, as it does without descriptors on
+ * Linux and OpenBSD */
+static void
+test_poll_error(void) {
+    char got[MAX_PAYLOAD + 1];
+    struct rlimit limit, none;
+
+    open_channel();
+    assert(getrlimit(RLIMIT_NOFILE, &limit) == 0);
+    none = limit;
+    none.rlim_cur = 0;
+    assert(setrlimit(RLIMIT_NOFILE, &none) == 0);
+    receiver.recv_deadline = monotonic_now() + 0.05;
+    alarm(5);
+    assert(get(got, NULL) == -1);
+    alarm(0);
+    assert(setrlimit(RLIMIT_NOFILE, &limit) == 0);
+    assert(put("later", -1) == 0);
+    receiver.recv_deadline = monotonic_now() + 5;
+    expect("later", 0);
+    close_channel();
+}
+
 int
 main(void) {
     assert(ipc_crypto_system_init() == 0);
@@ -313,6 +336,7 @@ main(void) {
     test_too_long();
     test_descriptor_without_message();
     test_deadline();
+    test_poll_error();
 
     return 0;
 }
