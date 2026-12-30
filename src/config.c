@@ -1248,7 +1248,7 @@ accept_acl_policy(struct ListenerACLBuilder *builder, const char *policy,
         return 0;
     }
 
-    if (builder->mode_given && builder->mode != mode) {
+    if (builder->mode_given) {
         err("%s takes one policy, allow_except or deny_except", name);
         return 0;
     }

@@ -608,7 +608,7 @@ test_directives(void) {
         { "http_max_headers -18446744073709551516\n", 0 },
         { "http_max_headers 100x\n", 0 },
         { "backend_acl deny_except { 10.0.0.0/8 }\n", 1 },
-        { "backend_acl deny_except deny_except { 10.0.0.0/8 }\n", 1 },
+        { "backend_acl deny_except deny_except { 10.0.0.0/8 }\n", 0 },
         { "backend_acl deny_except allow_except { 10.0.0.0/8 }\n", 0 },
         { "listen 127.0.0.1 8082 { acl deny_except allow_except }\n", 0 },
         { "listen [2001:db8::1]:8082 { bad_requests log }\n", 1 },
