@@ -430,7 +430,9 @@ domain by a short name. Names in \fI/etc/hosts\fR are found there
 first, also those clients ask for, unless \fInsswitch.conf\fR(5) or
 \fBresolv.conf\fR(5) puts the DNS ahead of them. Each address family is
 looked up on its own: with ipv6_first, a name that has only an IPv4 address
-there gets an IPv6 one of the DNS, if there is any.
+there gets an IPv6 one of the DNS, if there is any. The search domains are
+gone through for each family as well, so that a name with an address of
+one family only may get one of the other from a host in a later domain.
 .PP
 A plain \fBnameserver\fR must be an IP address. An IPv6 link-local one is not
 used, which is logged, as it needs an interface: it can only be given in
