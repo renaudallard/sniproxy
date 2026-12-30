@@ -1193,7 +1193,10 @@ they name, and over TLS sniproxy cannot see them at all. A client can
 therefore reach every virtual host of a backend the table sends it to,
 including hosts the table does not route: a backend that serves such
 hosts must refuse them itself, for instance with HTTP 421 (Misdirected
-Request) for a host other than the one its connection was routed for.
+Request), whatever server name the connection has. Comparing the host
+with that name is not enough: a TLS 1.3 client can be asked for a second
+ClientHello and name another host in it, which sniproxy does not look at
+and which some TLS libraries, OpenSSL and GnuTLS among them, then use.
 
 ### Debug mode
 

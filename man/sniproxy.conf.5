@@ -1025,5 +1025,9 @@ them at all.
 A table therefore limits which backends a client reaches, not which
 virtual hosts of a backend: a backend that also serves hosts the table
 does not route must refuse them itself.
+Comparing the requested host with the TLS server name is not enough for
+that: a TLS 1.3 client that is asked for a second ClientHello can name
+another host in it, which sniproxy does not look at and which OpenSSL and
+GnuTLS then use.
 .SH "SEE ALSO"
 \fBsniproxy\fR(8)
