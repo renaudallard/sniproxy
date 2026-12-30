@@ -81,6 +81,7 @@ static int config_uses_transparent_proxy(const struct Config *);
 static void perror_exit(const char *);
 static void signal_cb(struct ev_loop *, struct ev_signal *, int revents);
 static void async_cb(struct ev_loop *, struct ev_async *, int);
+static void signal_pipe_cb(struct ev_loop *, struct ev_timer *, int);
 static void loop_failed(const char *);
 static void *loop_realloc(void *, long);
 static void child_cb(struct ev_loop *, struct ev_child *, int revents);
@@ -117,6 +118,8 @@ static struct ev_signal sigint_watcher;
 static struct ev_signal sigterm_watcher;
 static struct ev_child child_watcher;
 static struct ev_async async_watcher;
+static struct ev_timer signal_pipe_timer;
+#define SIGNAL_PIPE_INTERVAL 30.0
 static int stopping;    /* SIGINT or SIGTERM came */
 /* A reload or dump requested before the event loop took the signals */
 static volatile sig_atomic_t early_sighup = 0;
@@ -845,10 +848,10 @@ main(int argc, char **argv) {
     /* What the loop needs of the kernel it asks for in its first pass, and
      * ends the process when it cannot have it */
     ev_run(loop, EVRUN_NOWAIT);
-    /* If it could not watch the pipe it hears of signals through, it has given
-     * that up without a word: starting an ev_async sets it up again */
     ev_async_init(&async_watcher, async_cb);
-    ev_async_start(loop, &async_watcher);
+    ev_timer_init(&signal_pipe_timer, signal_pipe_cb, 0.0,
+            SIGNAL_PIPE_INTERVAL);
+    ev_timer_start(loop, &signal_pipe_timer);
 
     /* The helpers closed their copy of this descriptor */
     if (daemon_ready_fd >= 0) {
@@ -1325,6 +1328,18 @@ static void
 async_cb(struct ev_loop *loop __attribute__((unused)),
         struct ev_async *w __attribute__((unused)),
         int revents __attribute__((unused))) {
+}
+
+/* If libev could not watch the pipe it hears of signals through, it has
+ * given that up without a word: starting an ev_async sets it up again. A try
+ * that fails costs the loop a reference, and without any it would end. */
+static void
+signal_pipe_cb(struct ev_loop *loop,
+        struct ev_timer *w __attribute__((unused)),
+        int revents __attribute__((unused))) {
+    ev_ref(loop);
+    ev_async_stop(loop, &async_watcher);
+    ev_async_start(loop, &async_watcher);
 }
 
 /* When libev cannot go on it says why on standard error, which a daemon does
