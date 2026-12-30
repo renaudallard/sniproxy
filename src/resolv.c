@@ -468,6 +468,13 @@ struct ResolverChildQuery {
 #ifdef FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION
 struct ResolverChildQuery *
 resolver_fuzz_query_create(void) {
+    /* Without a key each answer would wait for memory to be sealed */
+    if (resolver_ipc_crypto.seal_ctx == NULL &&
+            (ipc_crypto_system_init() < 0 ||
+             ipc_crypto_channel_init(&resolver_ipc_crypto,
+                 RESOLVER_IPC_CHANNEL_ID, IPC_CRYPTO_ROLE_CHILD) < 0))
+        abort();
+
     return calloc(1, sizeof(struct ResolverChildQuery));
 }
 
@@ -957,11 +964,11 @@ resolver_send_message(uint32_t type, uint32_t id, const void *payload, size_t pa
 
     uint8_t frame[RESOLVER_IPC_MAX_FRAME];
     size_t frame_len;
+    /* Without memory for a new key nothing is sent, and the next try
+     * starts over, as when the kernel has none */
     if (ipc_crypto_seal(&resolver_ipc_crypto, plain, sizeof(header) + payload_len,
-            frame, sizeof(frame), &frame_len) < 0) {
-        err("resolver crypto seal failed");
-        return -1;
-    }
+            frame, sizeof(frame), &frame_len) < 0)
+        return 1;
 
     ssize_t written;
 
@@ -979,11 +986,10 @@ resolver_send_message(uint32_t type, uint32_t id, const void *payload, size_t pa
         send_errno = EIO;
     }
 
-    /* The child has not caught up yet: the caller can queue the message.
-     * A datagram socket reports this as ENOBUFS on macOS. The sealed frame
-     * is simply dropped, the peer only requires increasing counters. */
-    if (send_errno == EAGAIN || send_errno == EWOULDBLOCK ||
-            send_errno == ENOBUFS)
+    /* The child has not caught up yet, or the kernel is short of memory:
+     * the caller can queue the message. The sealed frame is simply dropped,
+     * the peer only requires increasing counters. */
+    if (ipc_crypto_send_may_retry(send_errno))
         return 1;
 
     err("resolver send failed: %s", strerror(send_errno));
@@ -2146,26 +2152,27 @@ resolver_child_send(uint32_t type, uint32_t id, const uint8_t *payload,
         memcpy(buffer + sizeof(header), payload, payload_len);
 
     uint8_t frame[RESOLVER_IPC_MAX_FRAME];
-    size_t frame_len;
-    if (ipc_crypto_seal(&resolver_ipc_crypto, buffer,
-            sizeof(header) + payload_len, frame, sizeof(frame), &frame_len) < 0) {
-        err("resolver child: crypto seal failed");
-        return -1;
-    }
-
+    size_t frame_len = 0;
     ssize_t written;
     struct timespec start;
     int polled = 0;
 
     clock_gettime(CLOCK_MONOTONIC, &start);
     for (;;) {
-        written = send(child_sock, frame, frame_len, resolver_send_flags);
+        /* Fails without memory for a new key, and can be tried again */
+        if (frame_len == 0 && ipc_crypto_seal(&resolver_ipc_crypto, buffer,
+                    sizeof(header) + payload_len, frame, sizeof(frame),
+                    &frame_len) < 0) {
+            written = -1;
+            errno = ENOMEM;
+        } else {
+            written = send(child_sock, frame, frame_len, resolver_send_flags);
+        }
         if (written >= 0)
             break;
         if (errno == EINTR)
             continue;
-        /* A datagram socket reports a full buffer as ENOBUFS on macOS */
-        if (errno != EAGAIN && errno != EWOULDBLOCK && errno != ENOBUFS)
+        if (!ipc_crypto_send_may_retry(errno))
             break;
 
         struct timespec now;

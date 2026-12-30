@@ -1,0 +1,215 @@
+/* Lookups must get their answer while the kernel has no memory for the
+ * messages to and from the resolver process, and from a name server that
+ * leaves some questions unanswered. */
+
+#include <arpa/inet.h>
+#include <assert.h>
+#include <errno.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include "ipc_crypto.h"
+
+/* Seen by the test, the resolver process and the name server */
+static struct {
+    pid_t test;
+    volatile int fail_main;     /* messages of the main process to fail */
+    volatile int fail_child;    /* and of the resolver process */
+    volatile int fail_seal;     /* before they are sealed */
+    volatile int questions;     /* for an AAAA record */
+} *shared;
+
+static int
+fails(void) {
+    volatile int *left = getpid() == shared->test ?
+            &shared->fail_main : &shared->fail_child;
+
+    if (*left == 0)
+        return 0;
+    (*left)--;
+    errno = ENOMEM;
+    return 1;
+}
+
+static ssize_t
+failing_send(int fd, const void *data, size_t len, int flags) {
+    return !shared->fail_seal && fails() ? -1 : send(fd, data, len, flags);
+}
+
+static int
+failing_seal(struct ipc_crypto_state *state, const uint8_t *plaintext,
+        size_t plaintext_len, uint8_t *frame, size_t frame_size,
+        size_t *frame_len) {
+    return shared->fail_seal && fails() ? -1 : ipc_crypto_seal(state,
+            plaintext, plaintext_len, frame, frame_size, frame_len);
+}
+
+#define send failing_send
+#define ipc_crypto_seal failing_seal
+#include "../src/resolv.c"
+#undef send
+#undef ipc_crypto_seal
+
+struct lookup {
+    char address[ADDRESS_BUFFER_SIZE];
+    int answered;
+    int done;
+};
+
+static void
+answer_cb(struct Address *address, void *data) {
+    struct lookup *lookup = data;
+
+    lookup->answered = 1;
+    if (address != NULL)
+        display_address(address, lookup->address, sizeof(lookup->address));
+}
+
+static void
+done_cb(void *data) {
+    ((struct lookup *)data)->done = 1;
+}
+
+static void
+stop_cb(struct ev_loop *loop, struct ev_timer *w __attribute__((unused)),
+        int revents __attribute__((unused))) {
+    ev_break(loop, EVBREAK_ALL);
+}
+
+static void
+run_for(struct ev_loop *loop, ev_tstamp seconds) {
+    struct ev_timer timer;
+
+    ev_timer_init(&timer, stop_cb, seconds, 0.0);
+    ev_now_update(loop);
+    ev_timer_start(loop, &timer);
+    ev_run(loop, 0);
+}
+
+/* Five seconds for what a lookup waits for */
+static int
+wait_for(struct ev_loop *loop, const int *what) {
+    for (int i = 0; i < 100 && !*what; i++)
+        run_for(loop, 0.05);
+
+    return *what;
+}
+
+/* Every name has the address 127.0.0.1, which every host has a route to,
+ * and no IPv6 one, and is not told so when it begins with "half" */
+static void
+serve_names(int sock) {
+    static const uint8_t record[] = { 0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 0,
+        0, 4, 127, 0, 0, 1 };
+    uint8_t packet[1024];
+    struct sockaddr_storage from;
+
+    for (;;) {
+        socklen_t from_len = sizeof(from);
+        ssize_t len = recvfrom(sock, packet, sizeof(packet) - sizeof(record),
+                0, (struct sockaddr *)&from, &from_len);
+        if (len < 17)
+            continue;
+
+        size_t end = 12;
+        while (end + 5 < (size_t)len && packet[end] != 0)
+            end += packet[end] + 1u;
+        if (end + 5 > (size_t)len)
+            continue;
+        int is_aaaa = packet[end + 2] == 28;
+        end += 5;
+
+        if (is_aaaa) {
+            shared->questions++;
+            if (memcmp(packet + 13, "half", 4) == 0)
+                continue;
+        }
+        packet[2] |= 0x80;      /* an answer */
+        packet[3] = 0x80;
+        memset(packet + 6, 0, 6);
+        if (!is_aaaa) {
+            packet[7] = 1;
+            memcpy(packet + end, record, sizeof(record));
+            end += sizeof(record);
+        }
+        (void)sendto(sock, packet, end, 0, (struct sockaddr *)&from, from_len);
+    }
+}
+
+static pid_t
+start_name_server(char *address, size_t size) {
+    struct sockaddr_in sin;
+    socklen_t len = sizeof(sin);
+    int sock = socket(AF_INET, SOCK_DGRAM, 0);
+
+    memset(&sin, 0, sizeof(sin));
+    sin.sin_family = AF_INET;
+    sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    assert(sock >= 0 && bind(sock, (struct sockaddr *)&sin, len) == 0);
+    assert(getsockname(sock, (struct sockaddr *)&sin, &len) == 0);
+    snprintf(address, size, "127.0.0.1:%d", ntohs(sin.sin_port));
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0)
+        serve_names(sock);
+    close(sock);
+
+    return pid;
+}
+
+static void
+expect_answer(struct ev_loop *loop, const char *name) {
+    struct lookup lookup = { "", 0, 0 };
+
+    assert(resolv_query(name, RESOLV_MODE_DEFAULT, 0, answer_cb, done_cb,
+                &lookup) != NULL);
+    assert(wait_for(loop, &lookup.done));
+    assert(strcmp(lookup.address, "127.0.0.1:0") == 0 ||
+            strcmp(lookup.address, "127.0.0.1") == 0);
+}
+
+/* A message that finds no memory is sent a little later */
+static void
+test_no_memory(struct ev_loop *loop) {
+    for (int seal = 0; seal <= 1; seal++) {
+        shared->fail_seal = seal;
+        shared->fail_main = 3;
+        expect_answer(loop, "main.example");
+        assert(shared->fail_main == 0);
+
+        shared->fail_child = 3;
+        expect_answer(loop, "child.example");
+        assert(shared->fail_child == 0);
+    }
+}
+
+int
+main(void) {
+    struct ev_loop *loop = EV_DEFAULT;
+    char address[32];
+    char *nameservers[] = { address, NULL };
+
+    shared = mmap(NULL, sizeof(*shared), PROT_READ | PROT_WRITE,
+            MAP_SHARED | MAP_ANON, -1, 0);
+    assert(shared != MAP_FAILED);
+    shared->test = getpid();
+
+    pid_t server = start_name_server(address, sizeof(address));
+    assert(ipc_crypto_system_init() == 0);
+    assert(resolv_init(loop, nameservers, NULL, RESOLV_MODE_IPV4_FIRST,
+                DNSSEC_VALIDATION_OFF, 0) >= 0);
+
+    test_no_memory(loop);
+
+    resolv_shutdown(loop);
+    kill(server, SIGKILL);
+    waitpid(server, NULL, 0);
+
+    return 0;
+}

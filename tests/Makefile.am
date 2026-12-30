@@ -49,6 +49,7 @@ TESTS += functional_test \
          tls_policy_test \
          transparent_proxy_test
 TESTS += resolv_test \
+         resolv_fault_test \
          bad_dns_request_test
 
 # For the builds of packages
@@ -107,6 +108,7 @@ check_PROGRAMS = http_test \
                  cfg_tokenizer_test \
                  address_test \
                  resolv_test \
+                 resolv_fault_test \
                  config_test \
                  seccomp_test \
                  ipc_crypto_msg_test \
@@ -201,6 +203,16 @@ resolv_test_SOURCES = resolv_test.c \
 
 resolv_test_LDADD = $(LIBEV_LIBS) $(LIBSSL_LIBS) $(LIBCRYPTO_LIBS) $(LIBSECCOMP_LIBS)
 
+# This one includes ../src/resolv.c
+resolv_fault_test_SOURCES = resolv_fault_test.c \
+                            ../src/address.c \
+                            ../src/logger.c \
+                            ../src/ipc_crypto.c \
+                            ../src/seccomp.c \
+                            ../src/capsicum.c
+
+resolv_fault_test_LDADD = $(LIBEV_LIBS) $(LIBSSL_LIBS) $(LIBCRYPTO_LIBS) $(LIBSECCOMP_LIBS)
+
 table_test_SOURCES = table_test.c \
                       ../src/backend.c \
                       ../src/table.c \
@@ -252,6 +264,7 @@ buffer_test_CPPFLAGS = $(AM_CPPFLAGS)
 cfg_tokenizer_test_CPPFLAGS = $(AM_CPPFLAGS)
 address_test_CPPFLAGS = $(AM_CPPFLAGS)
 resolv_test_CPPFLAGS = $(AM_CPPFLAGS)
+resolv_fault_test_CPPFLAGS = $(AM_CPPFLAGS)
 config_test_CPPFLAGS = $(AM_CPPFLAGS)
 seccomp_test_CPPFLAGS = $(AM_CPPFLAGS)
 ipc_crypto_msg_test_CPPFLAGS = $(AM_CPPFLAGS)

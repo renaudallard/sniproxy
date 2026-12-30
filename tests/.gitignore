@@ -10,6 +10,7 @@ ipc_crypto_rekey_test
 ipc_crypto_time_rekey_test
 logger_send_test
 minecraft_test
+resolv_fault_test
 resolv_test
 seccomp_test
 table_test
