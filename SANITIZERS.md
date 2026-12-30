@@ -78,7 +78,7 @@ make check
 
 ### MemorySanitizer (Advanced)
 
-MSAN needs clang, since gcc has no MemorySanitizer, and instrumented versions of all dependencies (libc++/libc++abi, libmd, libev, PCRE2, c-ares, LibreSSL, libbsd).
+MSAN needs clang, since gcc has no MemorySanitizer, and instrumented versions of all dependencies (libmd, libev, PCRE2, c-ares, LibreSSL, libbsd).
 
 ```bash
 CC=clang ./configure --enable-msan

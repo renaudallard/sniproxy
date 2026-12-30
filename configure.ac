@@ -78,7 +78,7 @@ AC_ARG_ENABLE([asan],
   [enable_asan=no])
 
 AC_ARG_ENABLE([msan],
-  [AS_HELP_STRING([--enable-msan], [Enable MemorySanitizer (requires clang with instrumented libc++)])],
+  [AS_HELP_STRING([--enable-msan], [Enable MemorySanitizer (requires clang and libraries built with it)])],
   [enable_msan=$enableval],
   [enable_msan=no])
 
@@ -162,7 +162,7 @@ AS_IF([test "x$enable_asan" = "xyes"], [
 
 AS_IF([test "x$enable_msan" = "xyes"], [
   AC_MSG_NOTICE([Enabling MemorySanitizer])
-  AC_MSG_WARN([MemorySanitizer requires instrumented libc++ - ensure you have built and linked against it])
+  AC_MSG_WARN([MemorySanitizer needs the libraries built with it too])
   SANITIZER_CFLAGS="$SANITIZER_CFLAGS -fsanitize=memory -fno-omit-frame-pointer -fsanitize-memory-track-origins"
   SANITIZER_LDFLAGS="$SANITIZER_LDFLAGS -fsanitize=memory"
 ])
