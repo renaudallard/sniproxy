@@ -424,8 +424,11 @@ search does not go on past a name whose servers fail or refuse the query.
 The search domains only apply to the hostnames
 of the configuration: a name a client asks a \fB*\fR table entry for
 is looked up as it is, so that it cannot reach a host of a search
-domain by a short name. Names in \fI/etc/hosts\fR are always found there
-first, also those clients ask for.
+domain by a short name. Names in \fI/etc/hosts\fR are found there
+first, also those clients ask for, unless \fInsswitch.conf\fR(5) or
+\fBresolv.conf\fR(5) puts the DNS ahead of them. Each address family is
+looked up on its own: with ipv6_first, a name that has only an IPv4 address
+there gets an IPv6 one of the DNS, if there is any.
 .PP
 A plain \fBnameserver\fR must be an IP address. An IPv6 link-local one is not
 used, which is logged, as it needs an interface: it can only be given in
