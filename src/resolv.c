@@ -3089,11 +3089,11 @@ resolver_child_dot_socket_attach(ares_socket_t fd, struct ResolverDotServer *ser
         if (SSL_set_tlsext_host_name(sock->ssl, server->sni_hostname) != 1)
             goto error;
         X509_VERIFY_PARAM *param = SSL_get0_param(sock->ssl);
-        if (param != NULL) {
-            X509_VERIFY_PARAM_set_hostflags(param, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
-            if (X509_VERIFY_PARAM_set1_host(param, server->sni_hostname, 0) != 1)
-                goto error;
-        }
+        if (param == NULL)
+            goto error;
+        X509_VERIFY_PARAM_set_hostflags(param, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
+        if (X509_VERIFY_PARAM_set1_host(param, server->sni_hostname, 0) != 1)
+            goto error;
         SSL_set_verify(sock->ssl, SSL_VERIFY_PEER, NULL);
     } else {
         SSL_set_verify(sock->ssl, SSL_VERIFY_NONE, NULL);
