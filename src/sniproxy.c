@@ -640,6 +640,7 @@ main(int argc, char **argv) {
         };
         struct Listener *listener;
         struct Table *table;
+        struct Backend *backend;
 
         /* Before the first unveil(), which hides every other path: the
          * directory print_connections() writes the SIGUSR1 dump to */
@@ -671,16 +672,10 @@ main(int argc, char **argv) {
             listener = SLIST_NEXT(listener, entries);
         }
 
-        table = SLIST_FIRST(&config->tables);
-        while (table != NULL) {
-            struct Backend *backend = STAILQ_FIRST(&table->backends);
-            while (backend != NULL) {
-                openbsd_unveil_address(backend->address, "rw", 0);
-                backend = STAILQ_NEXT(backend, entries);
-            }
-            table = SLIST_NEXT(table, entries);
-        }
-
+        for (size_t i = 0; i < TABLE_BUCKETS; i++)
+            SLIST_FOREACH(table, &config->tables.buckets[i], entries)
+                STAILQ_FOREACH(backend, &table->backends, entries)
+                    openbsd_unveil_address(backend->address, "rw", 0);
 
         /* Allow resolver child to read the default CA bundle */
         openbsd_unveil_path("/etc/ssl/cert.pem", "r", 0);

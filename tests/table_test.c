@@ -40,6 +40,7 @@ static void append_entry(struct Table *, const char *, const char *);
 static void add_new_table(struct Table_head *, const char *, const char **);
 static void test_add_table(void);
 static void test_tables_reload(void);
+static void test_many_tables_reload(void);
 static int count_tables(const struct Table_head *);
 static void test_table_validation(void);
 static void test_literal_hostname(void);
@@ -52,6 +53,7 @@ int main(void) {
     test_single_entry_table();
     test_add_table();
     test_tables_reload();
+    test_many_tables_reload();
     test_invalid_regex_refused();
     test_match_error_refused();
     test_table_validation();
@@ -199,15 +201,18 @@ count_tables(const struct Table_head *tables) {
     struct Table *iter;
     int count = 0;
 
-    SLIST_FOREACH(iter, tables, entries)
-        count++;
+    for (size_t i = 0; i < TABLE_BUCKETS; i++)
+        SLIST_FOREACH(iter, &tables->buckets[i], entries)
+            count++;
 
     return count;
 }
 
 static void
 test_add_table(void) {
-    struct Table_head tables = SLIST_HEAD_INITIALIZER();
+    struct Table_head tables;
+
+    init_tables(&tables);
 
     add_new_table(&tables, "foo", (const char *[]){
             "^example\\.com$", "192.0.2.10",
@@ -242,9 +247,12 @@ test_add_table(void) {
 
 static void
 test_tables_reload(void) {
-    struct Table_head existing = SLIST_HEAD_INITIALIZER();
-    struct Table_head new = SLIST_HEAD_INITIALIZER();
+    struct Table_head existing;
+    struct Table_head new;
     struct Table *table = NULL;
+
+    init_tables(&existing);
+    init_tables(&new);
 
     add_new_table(&existing, "foo", (const char *[]){
             "^example\\.com$", "192.0.2.10",
@@ -282,6 +290,65 @@ test_tables_reload(void) {
 
     free_tables(&existing);
     table_ref_put(bar);
+}
+
+/* A reload with many tables, one without a name among them: those kept take
+ * the new entries and stay the same object, the others come and go */
+static void
+test_many_tables_reload(void) {
+    const int count = 3000;
+    struct Table_head existing;
+    struct Table_head new;
+    struct Table *kept[3000];
+    char name[16];
+    char address[16];
+
+    init_tables(&existing);
+    init_tables(&new);
+    for (int i = 0; i < count; i++) {
+        snprintf(name, sizeof(name), "t%d", i);
+        add_new_table(&existing, name, (const char *[]){
+                "a.example", "192.0.2.1", NULL});
+        kept[i] = table_lookup(&existing, name);
+        assert(kept[i] != NULL);
+    }
+    assert(table_lookup(&existing, NULL) == NULL);
+    add_table(&existing, new_table());
+    struct Table *nameless = table_lookup(&existing, NULL);
+    assert(nameless != NULL && nameless->name == NULL);
+
+    for (int i = count / 2; i < count * 3 / 2; i++) {
+        snprintf(name, sizeof(name), "t%d", i);
+        snprintf(address, sizeof(address), "192.0.2.%d", 2 + i % 200);
+        add_new_table(&new, name, (const char *[]){
+                "a.example", address, NULL});
+    }
+    add_table(&new, new_table());
+    reload_tables(&existing, &new);
+
+    assert(count_tables(&new) == 0);
+    assert(count_tables(&existing) == count + 1);
+    assert(table_lookup(&existing, NULL) == nameless);
+    for (int i = 0; i < count * 3 / 2; i++) {
+        char expected[ADDRESS_BUFFER_SIZE];
+        snprintf(name, sizeof(name), "t%d", i);
+        snprintf(address, sizeof(address), "192.0.2.%d", 2 + i % 200);
+
+        struct Table *table = table_lookup(&existing, name);
+        if (i < count / 2) {
+            assert(table == NULL);
+            continue;
+        }
+        assert(table != NULL && (i >= count || table == kept[i]));
+        struct LookupResult result = table_lookup_server_address(table,
+                "a.example", strlen("a.example"));
+        assert(strcmp(display_address(result.address, expected,
+                        sizeof(expected)), address) == 0);
+    }
+
+    free_tables(&existing);
+    assert(count_tables(&existing) == 0);
+    free_tables(&new);
 }
 
 /* A pattern that does not compile is refused, which makes it an error in

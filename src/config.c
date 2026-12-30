@@ -584,7 +584,7 @@ init_config(const char *filename, struct ev_loop *loop, int fatal_on_perm_error)
     config->max_connections = DEFAULT_MAX_CONNECTIONS;
 
     SLIST_INIT(&config->listeners);
-    SLIST_INIT(&config->tables);
+    init_tables(&config->tables);
     SLIST_INIT(&config->backend_acl_rules);
 
     config->io_collect_interval = DEFAULT_IO_COLLECT_INTERVAL;

@@ -36,7 +36,13 @@
 #define TABLE_CACHE_BITS 8
 #define TABLE_CACHE_SIZE (1u << TABLE_CACHE_BITS)
 
-SLIST_HEAD(Table_head, Table);
+/* Tables by the hash of their name, so that finding each of many tables
+ * does not walk through all of them */
+#define TABLE_BUCKETS 256
+SLIST_HEAD(Table_bucket, Table);
+struct Table_head {
+    struct Table_bucket buckets[TABLE_BUCKETS];
+};
 
 struct TableCacheEntry {
     uint32_t hash;
@@ -66,6 +72,7 @@ struct LookupResult {
     int wildcard;
 };
 
+void init_tables(struct Table_head *);
 struct Table *new_table(void);
 int accept_table_arg(struct Table *, const char *);
 int accept_table_backend_affinity(struct Table *, const char *);

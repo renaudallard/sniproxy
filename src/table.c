@@ -119,11 +119,23 @@ accept_table_backend_affinity(struct Table *table, const char *value) {
     return 1;
 }
 
+void
+init_tables(struct Table_head *tables) {
+    for (size_t i = 0; i < TABLE_BUCKETS; i++)
+        SLIST_INIT(&tables->buckets[i]);
+}
+
+static size_t
+table_bucket(const char *name) {
+    return name == NULL ? 0 :
+            table_hash_hostname(name, strlen(name)) % TABLE_BUCKETS;
+}
 
 void
 add_table(struct Table_head *tables, struct Table *table) {
     table_ref_get(table);
-    SLIST_INSERT_HEAD(tables, table, entries);
+    SLIST_INSERT_HEAD(&tables->buckets[table_bucket(table->name)], table,
+            entries);
 }
 
 /* Move every backend of from to the end of to. STAILQ_CONCAT would do it,
@@ -154,27 +166,28 @@ void
 free_tables(struct Table_head *tables) {
     struct Table *iter;
 
-    while ((iter = SLIST_FIRST(tables)) != NULL) {
-        SLIST_REMOVE_HEAD(tables, entries);
-        table_ref_put(iter);
-    }
+    for (size_t i = 0; i < TABLE_BUCKETS; i++)
+        while ((iter = SLIST_FIRST(&tables->buckets[i])) != NULL) {
+            SLIST_REMOVE_HEAD(&tables->buckets[i], entries);
+            table_ref_put(iter);
+        }
+}
+
+static struct Table *
+bucket_lookup(const struct Table_bucket *bucket, const char *name) {
+    struct Table *iter;
+
+    SLIST_FOREACH(iter, bucket, entries)
+        if (iter->name == NULL || name == NULL ? iter->name == name :
+                strcmp(iter->name, name) == 0)
+            return iter;
+
+    return NULL;
 }
 
 struct Table *
 table_lookup(const struct Table_head *tables, const char *name) {
-    struct Table *iter = SLIST_FIRST(tables);
-
-    while (iter != NULL) {
-        if (iter->name == NULL && name == NULL) {
-            return iter;
-        } else if (iter->name != NULL && name != NULL &&
-                strcmp(iter->name, name) == 0) {
-            return iter;
-        }
-        iter = SLIST_NEXT(iter, entries);
-    }
-
-    return NULL;
+    return bucket_lookup(&tables->buckets[table_bucket(name)], name);
 }
 
 int
@@ -227,14 +240,14 @@ table_lookup_server_address(struct Table *table, const char *name, size_t name_l
                                  .use_proxy_header = backend->use_proxy_header};
 }
 
-void
-reload_tables(struct Table_head *tables, struct Table_head *new_tables) {
+static void
+reload_bucket(struct Table_bucket *tables, struct Table_bucket *new_tables) {
     struct Table *iter;
 
     /* Remove unused tables which were removed from the new configuration */
     /* Unused elements at the beginning of the list */
     while ((iter = SLIST_FIRST(tables)) != NULL &&
-            table_lookup(new_tables, SLIST_FIRST(tables)->name) == NULL) {
+            bucket_lookup(new_tables, SLIST_FIRST(tables)->name) == NULL) {
         SLIST_REMOVE_HEAD(tables, entries);
         table_ref_put(iter);
     }
@@ -242,7 +255,7 @@ reload_tables(struct Table_head *tables, struct Table_head *new_tables) {
     iter = SLIST_FIRST(tables);
     while (iter != NULL) {
         if (SLIST_NEXT(iter, entries) != NULL &&
-                table_lookup(new_tables,
+                bucket_lookup(new_tables,
                         SLIST_NEXT(iter, entries)->name) == NULL) {
             struct Table *temp = SLIST_NEXT(iter, entries);
             /* SLIST remove next */
@@ -257,7 +270,7 @@ reload_tables(struct Table_head *tables, struct Table_head *new_tables) {
     while ((iter = SLIST_FIRST(new_tables)) != NULL) {
         SLIST_REMOVE_HEAD(new_tables, entries);
 
-        struct Table *existing = table_lookup(tables, iter->name);
+        struct Table *existing = bucket_lookup(tables, iter->name);
         if (existing) {
             /* Swap table contents. A STAILQ head cannot be swapped by
              * value: an empty list's tail pointer refers back into its own
@@ -274,10 +287,17 @@ reload_tables(struct Table_head *tables, struct Table_head *new_tables) {
             /* The cache points to the old backends */
             memset(existing->cache, 0, sizeof(existing->cache));
         } else {
-            add_table(tables, iter);
+            table_ref_get(iter);
+            SLIST_INSERT_HEAD(tables, iter, entries);
         }
         table_ref_put(iter);
     }
+}
+
+void
+reload_tables(struct Table_head *tables, struct Table_head *new_tables) {
+    for (size_t i = 0; i < TABLE_BUCKETS; i++)
+        reload_bucket(&tables->buckets[i], &new_tables->buckets[i]);
 }
 
 void
