@@ -278,6 +278,44 @@ test_mapped_acl_rule(void) {
     return 0;
 }
 
+/* A prefix may end within a byte */
+static int
+test_acl_prefix(void) {
+    struct Config *config = load_test_config(
+            "listen [::]:8080 {\n"
+            "    proto http\n"
+            "    acl deny_except {\n"
+            "        2001:db8:80::/41\n"
+            "        192.0.2.64/26\n"
+            "    }\n"
+            "}\n"
+            "table {\n"
+            "    localhost 127.0.0.1 8081\n"
+            "}\n");
+    if (config == NULL) {
+        fprintf(stderr, "Config with an ACL was refused\n");
+        return 1;
+    }
+
+    const struct Listener *listener = SLIST_FIRST(&config->listeners);
+    int ok = acl_allows(listener, AF_INET6, "2001:db8:80::1") &&
+            acl_allows(listener, AF_INET6, "2001:db8:ff:ffff::1") &&
+            !acl_allows(listener, AF_INET6, "2001:db8:7f:ffff::1") &&
+            !acl_allows(listener, AF_INET6, "2001:db8:100::1") &&
+            acl_allows(listener, AF_INET, "192.0.2.64") &&
+            acl_allows(listener, AF_INET, "192.0.2.127") &&
+            !acl_allows(listener, AF_INET, "192.0.2.63") &&
+            !acl_allows(listener, AF_INET, "192.0.2.128");
+    free_config(config, EV_DEFAULT);
+
+    if (!ok) {
+        fprintf(stderr, "ACL prefixes were not applied to their last bit\n");
+        return 1;
+    }
+
+    return 0;
+}
+
 /* Two listener blocks for one address are refused, unless one is TCP and
  * the other DTLS. */
 static int
@@ -771,6 +809,9 @@ int main(int argc, char **argv) {
         return 1;
 
     if (test_mapped_acl_rule() != 0)
+        return 1;
+
+    if (test_acl_prefix() != 0)
         return 1;
 
     if (test_duplicate_listener_rejected() != 0)
