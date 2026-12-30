@@ -29,6 +29,7 @@ jobs:
   detect-versions:
     name: Detect distro versions
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     outputs:
       ubuntu_stable: ${{ steps.detect.outputs.ubuntu_stable }}
       ubuntu_lts: ${{ steps.detect.outputs.ubuntu_lts }}
@@ -301,6 +302,7 @@ jobs:
   build-deb-ubuntu-stable:
     name: Build Debian Packages (Ubuntu Stable)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs:
       - detect-versions
     container: ubuntu:${{ needs.detect-versions.outputs.ubuntu_stable }}
@@ -353,6 +355,7 @@ jobs:
   build-deb-ubuntu-lts:
     name: Build Debian Packages (Ubuntu LTS)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs:
       - detect-versions
     container: ubuntu:${{ needs.detect-versions.outputs.ubuntu_lts }}
@@ -405,6 +408,7 @@ jobs:
   build-deb-debian-stable:
     name: Build Debian Packages (Debian Stable)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs:
       - detect-versions
     container: debian:${{ needs.detect-versions.outputs.debian_stable }}
@@ -457,6 +461,7 @@ jobs:
   build-deb-debian-lts:
     name: Build Debian Packages (Debian LTS)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs:
       - detect-versions
     container: debian:${{ needs.detect-versions.outputs.debian_oldstable }}
@@ -509,6 +514,7 @@ jobs:
   build-rpm-fedora:
     name: Build RPM Packages (Fedora)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs:
       - detect-versions
     defaults:
@@ -585,6 +591,7 @@ jobs:
   build-rpm-rocky:
     name: Build RPM Packages (Rocky ${{ needs.detect-versions.outputs.rocky_latest }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs:
       - detect-versions
     defaults:
@@ -689,6 +696,7 @@ jobs:
   build-rpm-rocky-previous:
     name: Build RPM Packages (Rocky ${{ needs.detect-versions.outputs.rocky_previous }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs:
       - detect-versions
     defaults:
@@ -793,6 +801,7 @@ jobs:
   build-rpm-opensuse:
     name: Build RPM Packages (openSUSE Leap)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs:
       - detect-versions
     defaults:
@@ -887,6 +896,7 @@ jobs:
   build-rpm-suse:
     name: Build RPM Packages (SUSE BCI)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs:
       - detect-versions
     defaults:
@@ -986,6 +996,7 @@ jobs:
   build-apk-alpine:
     name: Build APK Packages (Alpine ${{ needs.detect-versions.outputs.alpine_latest }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs:
       - detect-versions
     defaults:
@@ -1075,6 +1086,7 @@ jobs:
   build-macos:
     name: Build macOS binary (ARM64)
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -1185,6 +1197,7 @@ jobs:
   publish:
     name: Upload Release Assets
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: write
     needs:
