@@ -340,7 +340,7 @@ static int sockaddr_equal_ip(const struct sockaddr_storage *,
 static int rate_limit_allow_connection(const struct sockaddr_storage *,
         ev_tstamp, enum rate_limit_kind);
 static const char *format_sockaddr_ip(const struct sockaddr_storage *, char *, size_t);
-static void backend_socket_add(struct Connection *, int);
+static int backend_socket_add(struct Connection *, int);
 static void backend_socket_remove(struct Connection *);
 static int backend_socket_find(const struct sockaddr_storage *, socklen_t, int);
 
@@ -2022,14 +2022,15 @@ sockaddr_is_unspecified(const struct sockaddr_storage *addr) {
 }
 
 /* Enter con in backend_socket_table under the address fd sends from */
-static void
+static int
 backend_socket_add(struct Connection *con, int fd) {
     struct sockaddr_storage local;
     socklen_t local_len = sizeof(local);
 
-    if (getsockname(fd, (struct sockaddr *)&local, &local_len) < 0 ||
-            (local.ss_family != AF_INET && local.ss_family != AF_INET6))
-        return;
+    if (getsockname(fd, (struct sockaddr *)&local, &local_len) < 0)
+        return -1;
+    if (local.ss_family != AF_INET && local.ss_family != AF_INET6)
+        return 0;
     con->backend_local_len = sockaddr_unmap_ipv4(&local, local_len,
             &con->backend_local);
     con->backend_local_hash = sockaddr_hash_addr_port(&con->backend_local,
@@ -2039,6 +2040,7 @@ backend_socket_add(struct Connection *con, int fd) {
             con->backend_local_hash & (BACKEND_SOCKET_BUCKETS - 1)];
     con->next_backend = *head;
     *head = con;
+    return 0;
 }
 
 static void
@@ -3460,8 +3462,16 @@ initiate_server_connect(struct Connection *con, struct ev_loop *loop) {
     int result = connect(sockfd,
             (struct sockaddr *)&con->server.addr,
             con->server.addr_len);
+    if (result < 0 && errno == EINPROGRESS)
+        result = 0;
 
-    if (result < 0 && errno != EINPROGRESS) {
+    /* A client chooses where a '*' entry leads, so these connections
+     * alone could make a loop through a listener of this sniproxy. On
+     * OpenBSD this also fails when the backend has refused already. */
+    if (result == 0 && con->wildcard)
+        result = backend_socket_add(con, sockfd);
+
+    if (result < 0) {
         char server[ADDRESS_BUFFER_SIZE];
         warn("Failed to open connection to %s: %s",
                 display_sockaddr(&con->server.addr,
@@ -3472,11 +3482,6 @@ initiate_server_connect(struct Connection *con, struct ev_loop *loop) {
         abort_connection(con, loop);
         return;
     }
-
-    /* A client chooses where a '*' entry leads, so these connections
-     * alone could make a loop through a listener of this sniproxy */
-    if (con->wildcard)
-        backend_socket_add(con, sockfd);
 
     struct ev_io *server_watcher = &con->server.watcher;
     ev_io_init(server_watcher, connection_cb, sockfd, EV_WRITE);

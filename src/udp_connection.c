@@ -982,13 +982,13 @@ udp_free_resolv_cb_data(void *data) {
 }
 
 /* Enter session in backend_table under the address fd sends from */
-static void
+static int
 udp_backend_add(struct UDPSession *session, int fd) {
     struct sockaddr_storage local;
     socklen_t local_len = sizeof(local);
 
     if (getsockname(fd, (struct sockaddr *)&local, &local_len) < 0)
-        return;
+        return -1;
     session->backend_local_len = sockaddr_unmap_ipv4(&local, local_len,
             &session->backend_local);
     session->backend_hash = sockaddr_hash_addr_port(&session->backend_local,
@@ -998,6 +998,7 @@ udp_backend_add(struct UDPSession *session, int fd) {
             &backend_table[session->backend_hash & (UDP_SESSION_BUCKETS - 1)];
     session->next_backend = *head;
     *head = session;
+    return 0;
 }
 
 /* Whether addr is where the backend socket of a session sends from */
@@ -1203,8 +1204,15 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
 
     /* A client chooses where a '*' entry leads, so these sessions alone
      * could make a loop through a dtls listener of this sniproxy */
-    if (session->wildcard && !session->transparent)
-        udp_backend_add(session, fd);
+    if (session->wildcard && !session->transparent &&
+            udp_backend_add(session, fd) < 0) {
+        static ev_tstamp last_logged;
+        udp_log_failure(session, loop, &last_logged,
+                "cannot tell the local address used to reach");
+        close(fd);
+        udp_session_destroy(session, loop);
+        return;
+    }
 
     session->server_fd = fd;
     session->state = UDP_CONNECTED;
