@@ -119,6 +119,22 @@ static const unsigned char http2_host_other_than_authority[] =
     "\x66\x05"
     "other";
 
+/* Nor may one of the two be empty */
+static const unsigned char http2_empty_authority_then_host[] =
+    "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+    "\x00\x00\x00\x04\x00\x00\x00\x00\x00"
+    "\x00\x00\x10\x01\x05\x00\x00\x00\x01"
+    "\x82\x87\x84\x41\x00\x66\x09"
+    "localhost";
+
+static const unsigned char http2_authority_then_empty_host[] =
+    "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+    "\x00\x00\x00\x04\x00\x00\x00\x00\x00"
+    "\x00\x00\x10\x01\x05\x00\x00\x00\x01"
+    "\x82\x87\x84\x41\x09"
+    "localhost"
+    "\x66\x00";
+
 /* At most two dynamic table size updates, and only at the start of the
  * header block */
 static const unsigned char http2_two_table_size_updates[] =
@@ -761,6 +777,10 @@ int main(void) {
             sizeof(http2_host_same_as_authority) - 1, 1 },
         { http2_host_other_than_authority,
             sizeof(http2_host_other_than_authority) - 1, 0 },
+        { http2_empty_authority_then_host,
+            sizeof(http2_empty_authority_then_host) - 1, 0 },
+        { http2_authority_then_empty_host,
+            sizeof(http2_authority_then_empty_host) - 1, 0 },
         { http2_two_table_size_updates,
             sizeof(http2_two_table_size_updates) - 1, 1 },
         { http2_three_table_size_updates,

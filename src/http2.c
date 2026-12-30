@@ -63,6 +63,7 @@ struct header_block {
 };
 
 struct host_accumulator {
+    int empty;          /* a host field without a value was seen */
     char *primary;
     size_t primary_len;
 };
@@ -213,7 +214,7 @@ parse_frames(const unsigned char *data, size_t data_len, char **hostname) {
         .max_dynamic_size = HTTP2_DEFAULT_DYNAMIC_TABLE_SIZE,
     };
     struct header_block block = { NULL, 0, 0, 0, 0 };
-    struct host_accumulator hosts = { NULL, 0 };
+    struct host_accumulator hosts = { 0, NULL, 0 };
 
     size_t pos = 0;
     int result = -1;
@@ -520,9 +521,6 @@ static int
 append_hostname_if_needed(struct host_accumulator *hosts,
         const char *name, size_t name_len,
         const char *value, size_t value_len) {
-    if (value_len == 0)
-        return 0;
-
     const struct hpack_table_entry *authority_entry =
             &static_table[HPACK_STATIC_INDEX_AUTHORITY - 1];
     const struct hpack_table_entry *host_entry =
@@ -533,6 +531,13 @@ append_hostname_if_needed(struct host_accumulator *hosts,
             !(name_len == host_entry->name_len &&
              memcmp(name, host_entry->name, name_len) == 0))
         return 0;
+
+    /* An empty one alone names no host, but servers differ on which of
+     * two they take, as with any two that are not the same */
+    if (value_len == 0)
+        hosts->empty = 1;
+    if (hosts->empty)
+        return value_len > 0 || hosts->primary != NULL ? -5 : 0;
 
     if (value_len > HOSTNAME_MAX_LEN)
         return -5;
