@@ -82,6 +82,9 @@ do_stop()
         --pidfile $PIDFILE \
         --retry=0/30/KILL/5 --exec $DAEMON
 	[ "$?" = 2 ] && return 2
+	# Without its privileges sniproxy cannot remove the file itself, and
+	# would not start again while another process has the number in it.
+	[ "$RETVAL" = 0 ] && rm -f $PIDFILE
 	return "$RETVAL"
 }
 
