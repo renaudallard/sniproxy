@@ -65,8 +65,25 @@ static struct Result results1[] = {
     { TOKEN_END, NULL },
 };
 
+/* An empty word is one, at the end of the file as well */
+static char config2[] = "pidfile \"\" \"\"";
+static struct Result results2[] = {
+    { TOKEN_WORD, "pidfile" },
+    { TOKEN_WORD, "" },
+    { TOKEN_WORD, "" },
+    { TOKEN_END, NULL },
+};
+
+static char config3[] = "pidfile \"";
+static struct Result results3[] = {
+    { TOKEN_WORD, "pidfile" },
+    { TOKEN_ERROR, NULL },
+};
+
 static struct Test tests[] = {
     { config1, results1, sizeof(results1) / sizeof(struct Result) },
+    { config2, results2, sizeof(results2) / sizeof(struct Result) },
+    { config3, results3, sizeof(results3) / sizeof(struct Result) },
     { NULL, NULL, 0 } /* End of tests */
 };
 
@@ -77,13 +94,13 @@ int main(void) {
     struct Test *test;
     int i;
 
-    cfg = tmpfile();
-    if (cfg == NULL) {
-        perror("tmpfile");
-        return 1;
-    }
-
     for (test = tests; test->config; test++) {
+        cfg = tmpfile();
+        if (cfg == NULL) {
+            perror("tmpfile");
+            return 1;
+        }
+
         fprintf(cfg, "%s", test->config);
         rewind(cfg);
 
@@ -93,9 +110,8 @@ int main(void) {
             if (test->results[i].value)
                 assert(strncmp(buffer, test->results[i].value, sizeof(buffer)) == 0);
         }
-        rewind(cfg);
+        fclose(cfg);
     }
 
-    fclose(cfg);
     return (0);
 }

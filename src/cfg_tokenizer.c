@@ -145,9 +145,9 @@ next_word(FILE *file, char *buffer, size_t buffer_len) {
                 len++;
         }
     }
-    /* EOF: return the accumulated word if valid, otherwise fail
-     * (unterminated quote or trailing backslash) */
-    if (len > 0 && len < buffer_len && !quoted && !escaped) {
+    /* EOF: return the accumulated word, which may be an empty one in
+     * quotes, or fail (unterminated quote or trailing backslash) */
+    if (len < buffer_len && !quoted && !escaped) {
         buffer[len] = '\0';
         len++;
         return (int)len;
