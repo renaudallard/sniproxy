@@ -810,8 +810,12 @@ print_connections(void) {
 
     udp_print_sessions(temp);
 
-    if (fclose(temp) < 0) {
-        warn("fclose failed: %s", strerror(errno));
+    /* fclose() only tells how the last write went, not the ones before */
+    int error = ferror(temp) ? EIO : 0;
+    if (fclose(temp) != 0)
+        error = errno;
+    if (error != 0) {
+        warn("Failed to write %s: %s", filename, strerror(error));
         (void)unlinkat(tempdir_fd, dump_name, 0);
         return;
     }
