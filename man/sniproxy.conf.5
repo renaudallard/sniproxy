@@ -478,6 +478,10 @@ ipv6_first: query for both A and AAAA records, answer as soon as AAAA
 records arrive, and use A records only when there is no AAAA record or
 no route to its address.
 .PP
+A name that was answered while its records of the other family are still
+looked up, as when its name server says nothing about them, is meanwhile
+asked for with the family that answered only.
+.PP
 A query is sent up to five times to each server, waiting at most 2 seconds
 for the first answer and 3 for the later ones, so one that always needs
 longer than that cannot be used over UDP. Built with c-ares older than 1.22

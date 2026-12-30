@@ -142,6 +142,7 @@ struct ResolverPending {
     /* Times on monotonic_now() */
     ev_tstamp asked;        /* when the first client asked */
     ev_tstamp answered;     /* when answered early, see resolver_answered */
+    int ask_mode;           /* resolv_mode, or for the only family needed */
 };
 
 enum dot_min_tls_version {
@@ -231,6 +232,14 @@ resolver_hostname_hash(const char *hostname, size_t len, int mode) {
     return hash ? hash : 0x9e3779b1u;
 }
 
+static int
+resolver_same_name(const struct ResolverPending *pending, const char *hostname,
+        size_t len, int mode, uint32_t hash) {
+    return pending->resolv_mode == mode && pending->host_hash == hash &&
+            pending->hostname_len == len &&
+            memcmp(pending->hostname, hostname, len) == 0;
+}
+
 static struct ResolverPending *
 resolver_find_pending_host(const char *hostname, size_t len, int mode, uint32_t hash,
         uint32_t affinity_seed) {
@@ -242,10 +251,8 @@ resolver_find_pending_host(const char *hostname, size_t len, int mode, uint32_t 
          * pending may only absorb a client carrying the same seed; otherwise
          * the coalesced clients would all be pinned to the first client's
          * backend. seed 0 (no affinity) groups together as before. */
-        if (iter->resolv_mode == mode && iter->host_hash == hash &&
-                iter->affinity_seed == affinity_seed &&
-                iter->hostname_len == len &&
-                memcmp(iter->hostname, hostname, len) == 0)
+        if (iter->affinity_seed == affinity_seed &&
+                resolver_same_name(iter, hostname, len, mode, hash))
             return iter;
         iter = iter->next_host;
     }
@@ -807,6 +814,17 @@ resolv_query(const char *hostname, int mode, uint32_t affinity_seed,
 
     new_pending->hostname_len = hostname_len;
     new_pending->resolv_mode = requested_mode;
+    new_pending->ask_mode = requested_mode;
+    /* The name was answered while its other address family is still looked
+     * up, for seconds if nothing answers that: do without it this time, or
+     * these lookups use up the DNS limits */
+    for (struct ResolverPending *iter = resolver_answered; iter != NULL;
+            iter = iter->next_host)
+        if (resolver_same_name(iter, hostname, hostname_len, requested_mode,
+                    host_hash)) {
+            new_pending->ask_mode = iter->ask_mode;
+            break;
+        }
     new_pending->affinity_seed = affinity_seed;
     new_pending->host_hash = host_hash;
     new_pending->asked = monotonic_now();
@@ -1222,8 +1240,11 @@ resolver_handle_early_result(uint32_t id, const uint8_t *payload,
             client_cb(address, client->client_cb_data);
     }
 
-    if (address != NULL)
+    if (address != NULL) {
+        pending->ask_mode = address_sa(address)->sa_family == AF_INET6 ?
+                RESOLV_MODE_IPV6_ONLY : RESOLV_MODE_IPV4_ONLY;
         free(address);
+    }
 
     pending->answered = monotonic_now();
     pending->next_host = resolver_answered;
@@ -1258,7 +1279,7 @@ resolver_emit_query(struct ResolverPending *pending) {
         return -1;
 
     uint8_t payload[2 * sizeof(uint32_t) + RESOLVER_MAX_HOSTNAME_LEN];
-    uint32_t mode_net = htonl((uint32_t)pending->resolv_mode);
+    uint32_t mode_net = htonl((uint32_t)pending->ask_mode);
     uint32_t seed_net = htonl(pending->affinity_seed);
     memcpy(payload, &mode_net, sizeof(mode_net));
     memcpy(payload + sizeof(mode_net), &seed_net, sizeof(seed_net));

@@ -94,8 +94,8 @@ run_for(struct ev_loop *loop, ev_tstamp seconds) {
 /* Five seconds for what a lookup waits for */
 static int
 wait_for(struct ev_loop *loop, const int *what) {
-    for (int i = 0; i < 100 && !*what; i++)
-        run_for(loop, 0.05);
+    for (int i = 0; i < 1000 && !*what; i++)
+        run_for(loop, 0.005);
 
     return *what;
 }
@@ -189,6 +189,29 @@ test_no_memory(struct ev_loop *loop) {
     }
 }
 
+/* While nothing answers for the IPv6 address of a name, only the first
+ * lookup is held up by that, and only until it is given up */
+static void
+test_half_dead_name(struct ev_loop *loop) {
+    /* The first one is only done after this returns */
+    static struct lookup lookups[20];
+
+    for (size_t i = 0; i < sizeof(lookups) / sizeof(lookups[0]); i++) {
+        assert(resolv_query("half.example", RESOLV_MODE_DEFAULT, 0,
+                    answer_cb, done_cb, &lookups[i]) != NULL);
+        assert(wait_for(loop, &lookups[i].answered));
+        assert(strcmp(lookups[i].address, lookups[0].address) == 0);
+        assert(lookups[i].address[0] != '\0');
+        if (i > 0)
+            assert(wait_for(loop, &lookups[i].done));
+    }
+
+    /* Another name is asked for with both */
+    int before = shared->questions;
+    expect_answer(loop, "other.example");
+    assert(shared->questions > before);
+}
+
 int
 main(void) {
     struct ev_loop *loop = EV_DEFAULT;
@@ -206,6 +229,7 @@ main(void) {
                 DNSSEC_VALIDATION_OFF, 0) >= 0);
 
     test_no_memory(loop);
+    test_half_dead_name(loop);
 
     resolv_shutdown(loop);
     kill(server, SIGKILL);
