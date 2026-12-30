@@ -294,6 +294,7 @@ static int resolver_restart_in_progress = 0;
 #define RESOLVER_RESTART_RETRY_DELAY 1.0
 #define RESOLVER_RESTART_MAX_DELAY 30.0
 static ev_tstamp resolver_restart_delay = RESOLVER_RESTART_RETRY_DELAY;
+static struct timespec resolver_last_restart;
 /* How long the child waits for room on the IPC socket before giving up on
  * a result frame: at most TIMEOUT without progress and TOTAL in all. It
  * pauses PAUSE when the socket polled writable yet still refused it. */
@@ -1659,7 +1660,6 @@ resolver_restart(int retry) {
     /* Throttle restart storms: a child that dies right after every
      * restart, for example due to a persistent startup failure, would
      * otherwise be respawned hundreds of times per second. */
-    static struct timespec last_restart;
     static int rapid_restarts;
     struct timespec now_ts = {0, 0};
     int throttled = 0;
@@ -1667,8 +1667,8 @@ resolver_restart(int retry) {
     /* A retry follows an attempt that started no child, so the time since
      * that attempt does not tell how long a child lived */
     if (!retry) {
-        if (last_restart.tv_sec != 0 &&
-                now_ts.tv_sec - last_restart.tv_sec < 2) {
+        if (resolver_last_restart.tv_sec != 0 &&
+                now_ts.tv_sec - resolver_last_restart.tv_sec < 2) {
             if (++rapid_restarts >= 3)
                 throttled = 1;
         } else {
@@ -1676,7 +1676,7 @@ resolver_restart(int retry) {
             resolver_restart_delay = RESOLVER_RESTART_RETRY_DELAY;
         }
     }
-    clock_gettime(CLOCK_MONOTONIC, &last_restart);
+    clock_gettime(CLOCK_MONOTONIC, &resolver_last_restart);
 
     notice("replacing the resolver process");
     /* Tear the dead channel down first either way: it stops the IPC
@@ -1735,7 +1735,10 @@ resolv_reload(char **nameservers, char **search, int mode, int dnssec_mode,
         return;
 
     notice("%s changed", changed ? "resolver settings" : "/etc/resolv.conf");
+    resolver_restart_delay = RESOLVER_RESTART_RETRY_DELAY;
     (void)resolver_restart(1);
+    /* A child that dies soon after a reload has not been dying before */
+    resolver_last_restart.tv_sec = 0;
 }
 
 static void __attribute__((noreturn))
