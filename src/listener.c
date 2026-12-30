@@ -1142,11 +1142,21 @@ print_listener_config(FILE *file, const struct Listener *listener) {
                 display_address(listener->source_address,
                     address, sizeof(address)));
 
+    if (listener->transparent_proxy)
+        fprintf(file, "\tsource client\n");
+
     if (listener->accept_proxy_protocol)
         fprintf(file, "\tproxy_protocol on\n");
 
+    if (listener->log_bad_requests)
+        fprintf(file, "\tbad_requests log\n");
+
     if (listener->reuseport)
         fprintf(file, "\treuseport on\n");
+
+    if (listener->ipv6_v6only != -1)
+        fprintf(file, "\tipv6_v6only %s\n",
+                listener->ipv6_v6only ? "yes" : "no");
 
     if (listener->acl_mode != LISTENER_ACL_MODE_DISABLED) {
         const char *policy = listener->acl_mode == LISTENER_ACL_MODE_ALLOW_EXCEPT ?
