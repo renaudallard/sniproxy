@@ -26,12 +26,12 @@ per_ip_connection_rate 0
 listen :: $proxy_port {
     proto http
     ipv6_v6only on
-    access_log $logfile
+    access_log "$logfile"
 }
 
 listen 0.0.0.0 $proxy_port {
     proto http
-    access_log $logfile
+    access_log "$logfile"
 }
 
 table {

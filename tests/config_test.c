@@ -111,8 +111,8 @@ generate_test_config(void) {
     fprintf(fp,
             "user %s\n"
             "group %s\n"
-            "error_log { filename %s }\n"
-            "access_log { filename %s }\n"
+            "error_log { filename \"%s\" }\n"
+            "access_log { filename \"%s\" }\n"
             "listen 127.0.0.1 8080 {\n"
             "    proto http\n"
             "}\n\n"

@@ -28,7 +28,7 @@ per_ip_connection_rate 0
 max_connections 64
 
 error_log {
-    filename $logfile
+    filename "$logfile"
     priority notice
 }
 

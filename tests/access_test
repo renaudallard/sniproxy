@@ -75,7 +75,7 @@ $is{limits}
 backend_acl $is{backend_acl}
 
 error_log {
-    filename $error_log
+    filename "$error_log"
     priority debug
 }
 
@@ -89,14 +89,14 @@ listen 127.0.0.1 $port{header} {
     proto http
     proxy_protocol on
     fallback 127.0.0.1:$port{backend} proxy_protocol
-    access_log $access_log
+    access_log "$access_log"
 }
 
 listen 127.0.0.1 $is{only} {
     proto http
 }
 
-@{[$socket ? "listen unix:$socket {\n    proto http\n}" : '']}
+@{[$socket ? "listen \"unix:$socket\" {\n    proto http\n}" : '']}
 
 listen 127.0.0.1 $port{dtls} {
     proto dtls

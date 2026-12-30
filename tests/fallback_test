@@ -28,7 +28,7 @@ per_ip_connection_rate 0
 listen 127.0.0.1 $proxy_port {
     proto http
     fallback 127.0.0.1:$fallback_port
-    access_log $logfile
+    access_log "$logfile"
 }
 
 table {

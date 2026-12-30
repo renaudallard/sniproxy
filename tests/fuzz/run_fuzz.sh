@@ -47,9 +47,9 @@ fi
 
 check_fuzzer_support() {
     local tmp_src tmp_bin tmp_log
-    tmp_src=$(mktemp ${TMPDIR:-/tmp}/sniproxy-fuzz-XXXXXX.c)
+    tmp_src=$(mktemp "${TMPDIR:-/tmp}/sniproxy-fuzz-XXXXXX.c")
     tmp_bin="${tmp_src%.c}"
-    tmp_log=$(mktemp ${TMPDIR:-/tmp}/sniproxy-fuzz-XXXXXX.log)
+    tmp_log=$(mktemp "${TMPDIR:-/tmp}/sniproxy-fuzz-XXXXXX.log")
     cat <<'SRC' > "$tmp_src"
 #include <stddef.h>
 #include <stdint.h>

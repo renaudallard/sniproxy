@@ -41,7 +41,7 @@ group @{[test_group()]}
 max_connections 1000
 
 error_log {
-    filename $logfile
+    filename "$logfile"
     priority notice
 }
 

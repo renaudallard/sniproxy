@@ -27,7 +27,7 @@ per_ip_connection_rate 0
 
 listen 127.0.0.1 $proxy_port {
     proto http
-    access_log $logfile
+    access_log "$logfile"
 }
 
 table {
