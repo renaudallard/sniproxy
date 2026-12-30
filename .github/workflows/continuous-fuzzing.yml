@@ -13,12 +13,13 @@ on:
 
 permissions:
   contents: read
-  issues: write
 
 jobs:
   continuous-fuzz:
     runs-on: ubuntu-latest
     timeout-minutes: 300
+    outputs:
+      has_crash: ${{ steps.detect-crashes.outputs.has_crash }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -125,8 +126,15 @@ jobs:
             echo "has_crash=false" >> "$GITHUB_OUTPUT"
           fi
 
+  report-crash:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: continuous-fuzz
+    if: failure() && needs.continuous-fuzz.outputs.has_crash == 'true'
+    permissions:
+      issues: write
+    steps:
       - name: Create issue on crash
-        if: failure() && steps.detect-crashes.outputs.has_crash == 'true'
         uses: actions/github-script@v8
         with:
           script: |
