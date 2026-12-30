@@ -1164,6 +1164,8 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
         return;
     }
 
+    socket_fit_datagrams(fd);
+
     /* Source address binding - fail closed so a privilege or
      * configuration failure cannot silently leak the proxy's own source
      * address to the backend instead of the client address. An IPv4

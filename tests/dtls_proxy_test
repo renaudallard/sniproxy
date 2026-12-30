@@ -31,7 +31,15 @@ my $other_hello = pack('H*',
     'b5b6b7b8b9babbbcbdbebf00000004002f00ff0100001300' .
     '00000f000d00000a6f746865722e74657374');
 
-# Log each datagram received and answer it
+# The BSDs and macOS send no datagram larger than the buffer
+sub fit_datagrams($) {
+    my $socket = shift;
+
+    $socket->sockopt($_, 131072) or die "setsockopt: $!"
+        for SO_SNDBUF, SO_RCVBUF;
+}
+
+# Log each datagram received and answer it, a large one with itself
 sub udp_backend($$) {
     my ($port, $log) = @_;
 
@@ -41,11 +49,12 @@ sub udp_backend($$) {
         or die "couldn't bind $port: $!";
 
     my $datagram;
+    fit_datagrams($socket);
     while (my $peer = $socket->recv($datagram, 65536)) {
         open(my $fh, '>>', $log) or die "couldn't open $log: $!";
         print $fh length($datagram), "\n";
         close($fh);
-        $socket->send('pong', 0, $peer);
+        $socket->send(length($datagram) > 9216 ? $datagram : 'pong', 0, $peer);
     }
     exit 0;
 }
@@ -138,6 +147,20 @@ END
         $failed = 1;
     }
 
+    # A large datagram gets through both ways
+    my $large = 'x' x 30000;
+    fit_datagrams($session);
+    $session->send($large) or die "send: $!";
+    $answer = '';
+    if (IO::Select->new($session)->can_read(5)) {
+        $session->recv($answer, 65536);
+    }
+    if ($answer ne $large) {
+        printf "a datagram of 30000 bytes came back with %d\n", length($answer);
+        $failed = 1;
+    }
+    unlink($log);
+
     # A second datagram with another ClientHello, as a forged one with the
     # client's source would be, is held in place of the first: the session
     # still goes where the client's own retransmissions say, and a datagram
@@ -153,7 +176,7 @@ END
     }
     $victim->send($hello);
     sleep 1;
-    if (datagrams_received($log) != 1) {
+    if (datagrams_received($log) != 0) {
         print "a ClientHello sent once reached the backend\n";
         $failed = 1;
     }
@@ -161,9 +184,9 @@ END
     sleep 3;
     $victim->send($hello);
     sleep 1;
-    if (datagrams_received($log) != 2 || datagrams_received($other_log) != 0) {
+    if (datagrams_received($log) != 1 || datagrams_received($other_log) != 0) {
         printf "after the forged datagram the backends received %d and %d "
-                . "datagrams instead of 2 and 0\n",
+                . "datagrams instead of 1 and 0\n",
                 datagrams_received($log), datagrams_received($other_log);
         $failed = 1;
     }

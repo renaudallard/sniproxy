@@ -173,6 +173,31 @@ listen_socket_reuseaddr(int sock_type) {
 }
 
 /*
+ * Let a UDP socket pass datagrams of any size. The BSDs and macOS drop one
+ * that is larger than its buffer, by default 9216 bytes for sending;
+ * Linux starts with more than any datagram needs.
+ */
+static inline void
+socket_fit_datagrams(int fd) {
+#ifdef __linux__
+    (void)fd;
+#else
+    static const int options[] = { SO_SNDBUF, SO_RCVBUF };
+    const int wanted = 128 * 1024;
+
+    for (size_t i = 0; i < sizeof(options) / sizeof(options[0]); i++) {
+        int size = 0;
+        socklen_t len = sizeof(size);
+
+        if (getsockopt(fd, SOL_SOCKET, options[i], &size, &len) == 0 &&
+                size < wanted)
+            (void)setsockopt(fd, SOL_SOCKET, options[i], &wanted,
+                    sizeof(wanted));
+    }
+#endif
+}
+
+/*
  * Create an IP socket for the user sniproxy runs as when running as root.
  * The kernels let sockets share a port, as SO_REUSEPORT allows, only when
  * the same user created them, and on the BSDs they do not check a socket

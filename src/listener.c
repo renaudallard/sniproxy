@@ -961,8 +961,10 @@ open_listener(struct Listener *listener, struct ev_loop *loop) {
 #endif
     }
 
-    if (is_dgram)
+    if (is_dgram) {
         listener_recv_dst_addr(sockfd, listener);
+        socket_fit_datagrams(sockfd);
+    }
 
     /* A blocking listener socket would freeze the event loop when
      * accept() has no pending connections */
