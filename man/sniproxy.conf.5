@@ -607,7 +607,8 @@ number, an IPv6 literal followed by a port number, a bare port
 number, which listens on [::] (IPv4 included only where ipv6_v6only
 allows it), or an absolute unix socket path prefixed with
 \&'unix:'. An IPv6 link-local address is refused, as it needs an
-interface, which cannot be given. The port may be left out when the
+interface, which cannot be given; only OpenBSD takes its number as the
+second group, as in fe80:3::1. The port may be left out when the
 listener has a protocol
 line, which then supplies its default port. An address may only be
 given to one listener, except that a TCP and a dtls listener may share
