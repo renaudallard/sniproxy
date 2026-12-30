@@ -10,7 +10,8 @@ A \&# starts a comment that runs to the end of the line wherever it
 appears, even inside a word, unless it is within double quotes.
 The configuration is broken down into stanzas delimited by
 curly braces. A directive that takes one argument uses the last one when
-it is given several, and logs a warning, except that user, group, pidfile,
+it is given several, and logs a warning, or when it is repeated, except that
+user, group, pidfile,
 filename, syslog, priority, backend_acl and, within a listener, protocol,
 table, fallback, source and acl refuse a second one, as does the name of a
 table. Words are separated by spaces or tabs
@@ -81,7 +82,8 @@ sessions have a fixed limit of 16384, and each one that has opened its
 backend socket also takes half a connection from this limit, as it
 holds one descriptor where a TCP connection holds two. As a DTLS
 client's address can be forged, those sessions may take at most half of
-the limit, so that TCP connections always keep the other half. The
+the limit, or the only place when it is 1, so that TCP connections always
+keep the other half. The
 default value of 0 lets sniproxy derive a ceiling from the file
 descriptor limit given with
 .B -n
@@ -337,7 +339,8 @@ writable only by root and that user: a third user who may write to it
 can link one of that user's files at the log path for the moment of the
 checks, and have the log written to that file. That user may append to them but not read them: when sniproxy is
 started as root, a log file loses its owner's read permission, and one
-created later, as by a reopen after rotation, has mode 0200, so that a
+created later, as by a reopen after rotation, has mode 0200, while one that
+\fB\-t\fR created keeps 0600 until sniproxy opens it, so that a
 process compromised from the network, which runs as that user, cannot
 read the other clients' traffic from them. Nor can it give itself the
 permission back: on Linux the seccomp filters of the main and logger
@@ -396,7 +399,8 @@ Each line gives the addresses of the client, the listener and the backend
 and the hostname, then the bytes sent to the client and received from the
 backend, the bytes sent to the backend, a PROXY header included, and
 received from the client, and the seconds from accepting the connection to
-closing it.
+closing it. With \fBproxy_protocol\fR the first two addresses are those of the
+client's PROXY header.
 .PP
 Only one global \fBaccess_log\fR block may be given; a second one is a
 configuration error. This does not affect the per-listener
@@ -461,7 +465,7 @@ succeeded. If it fails the resolver exits rather
 than falling back to those cleartext servers, so a configured
 DNS-over-TLS upstream is never silently downgraded, and every lookup
 fails until a new resolver finds the address. A new one is started at
-once, and once three have died in quick succession, after a delay that
+once, but from the fourth death in quick succession on after a delay that
 doubles each time, from one second up to 30, until one keeps running.
 Up to four of the
 addresses it finds are used, those the host can reach first, and queries
@@ -696,7 +700,8 @@ address and port, and is silently dropped if none does within 30
 seconds (DTLS clients retransmit by design per RFC 6347). The first
 datagram is discarded, and the second is the one parsed for SNI and
 forwarded, once it is seen to repeat the ClientHello of the first, with
-the same random, or to carry none when the first did. A datagram with
+the same random, or to carry none when the first did. One of more than
+4096 bytes is not forwarded, but the client's next one is. A datagram with
 another ClientHello, as from a client that starts over, is held in place
 of the first and has to be repeated in turn; any other is dropped and
 leaves the session waiting. A single spoofed packet
@@ -875,7 +880,8 @@ create unix sockets, and stream and datagram sockets over
 IPv4 and IPv6, so the capability cannot be
 used to read the host's traffic through raw or packet sockets, except
 where socket(2) can go through socketcall(2), as on i386, s390x and
-ppc64le. Adding it to a listener with a
+ppc64le. Without the capability each connection to such a listener is refused
+with an error in the log. Adding it to a listener with a
 reload does not work until sniproxy is restarted. The routing and
 firewall rules that deliver the backend's replies back to sniproxy are
 up to the administrator. For safety \fBsource client\fR

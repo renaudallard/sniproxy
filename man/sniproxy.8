@@ -143,8 +143,8 @@ and to tcp_fastopen, reuseport and ipv6_v6only for listeners that already
 exist, only take effect on restart; the reload logs a warning for each
 one it ignores\&. When
 .I /etc/resolv.conf
-or a setting of the resolver block has changed, a new resolver process is
-started, which reads them and takes over the lookups under way\&. The
+or a setting of the resolver block, other than the two limits of the lookups
+under way, has changed, a new resolver process is started, which reads them and takes over the lookups under way\&. The
 resolver and binder processes take a raised error_log priority, or a
 change between stderr, syslog and a file, only when they are started
 again\&.
@@ -158,7 +158,8 @@ left a request unanswered for 30 seconds or given an answer that could not
 be read, as the binder that replaces
 it runs without that privilege, and one that needs the binder once it
 knows 4096 listener addresses, counting those reloads have added since
-startup, which the reload logs\&. That the binder process has died,
+startup, which the reload logs\&. While the main process waits for those 30
+seconds at most, it serves no one\&. That the binder process has died,
 other than by SIGTERM, is logged as a warning\&.
 .TP
 .B SIGUSR1

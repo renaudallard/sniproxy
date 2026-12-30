@@ -183,8 +183,8 @@ SNIProxy runs as four cooperating processes:
    log lines over an encrypted, authenticated Unix socket.
 4. **`sniproxy-resolver`**: runs c-ares for async DNS and DNS-over-TLS.
    The main loop caps the queries in flight, overall and per client, and
-   restarts the resolver if it exits. Once it has died three times in
-   quick succession, the next attempt waits a second, and each one after
+   restarts the resolver if it exits. At its fourth death in quick
+   succession the next attempt waits a second, and each one after
    that twice as long, up to 30 seconds, until a resolver keeps running.
    A resolver that sends more than 1000 frames in a second that answer
    nothing, as a compromised one flooding the main loop would, is
@@ -459,7 +459,8 @@ cannot open, for instance because its address is in use, is tried again,
 after 2 seconds first and up to a minute apart later; on OpenBSD this also happens to one that
 moves between a specific and the wildcard address, until the connections it
 had accepted are gone or sniproxy is restarted. When `/etc/resolv.conf` or
-a setting of the `resolver` block has changed, a reload starts a new
+a setting of the `resolver` block, other than its two limits, has changed,
+a reload starts a new
 resolver process, which reads them and takes over the lookups under way.
 The resolver and binder processes take a raised `error_log` priority, or a
 change between stderr, syslog and a file, only when they are started
