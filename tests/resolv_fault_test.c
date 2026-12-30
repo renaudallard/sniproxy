@@ -21,6 +21,8 @@ static struct {
     volatile int fail_main;     /* messages of the main process to fail */
     volatile int fail_child;    /* and of the resolver process */
     volatile int fail_seal;     /* before they are sealed */
+    volatile int unopened_main; /* messages that cannot be opened */
+    volatile int unopened_child;
     volatile int questions;     /* for an AAAA record */
 } *shared;
 
@@ -49,11 +51,29 @@ failing_seal(struct ipc_crypto_state *state, const uint8_t *plaintext,
             plaintext, plaintext_len, frame, frame_size, frame_len);
 }
 
+static int
+failing_open(struct ipc_crypto_state *state, const uint8_t *frame,
+        size_t frame_len, uint8_t *plaintext, size_t plaintext_size,
+        size_t *plaintext_len) {
+    volatile int *left = getpid() == shared->test ?
+            &shared->unopened_main : &shared->unopened_child;
+
+    if (*left > 0) {
+        (*left)--;
+        return -1;
+    }
+
+    return ipc_crypto_open(state, frame, frame_len, plaintext, plaintext_size,
+            plaintext_len);
+}
+
 #define send failing_send
 #define ipc_crypto_seal failing_seal
+#define ipc_crypto_open failing_open
 #include "../src/resolv.c"
 #undef send
 #undef ipc_crypto_seal
+#undef ipc_crypto_open
 
 struct lookup {
     char address[ADDRESS_BUFFER_SIZE];
@@ -215,6 +235,18 @@ test_no_memory(struct ev_loop *loop) {
     }
 }
 
+/* A question or an answer that is lost is asked for again */
+static void
+test_not_opened(struct ev_loop *loop) {
+    shared->unopened_main = 1;
+    expect_answer(loop, "main.example");
+    assert(shared->unopened_main == 0);
+
+    shared->unopened_child = 1;
+    expect_answer(loop, "child.example");
+    assert(shared->unopened_child == 0);
+}
+
 /* What libev does with a watcher when the kernel cannot watch its socket */
 static void
 test_not_watched(struct ev_loop *loop) {
@@ -293,6 +325,7 @@ main(void) {
                 DNSSEC_VALIDATION_OFF, 0) >= 0);
 
     test_no_memory(loop);
+    test_not_opened(loop);
     test_not_watched(loop);
     test_half_dead_name(loop);
     test_addresses_without_route(loop);

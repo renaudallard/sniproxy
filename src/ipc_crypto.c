@@ -627,6 +627,21 @@ ipc_crypto_refuse(const struct ipc_crypto_state *state, uint32_t payload_len,
     return -1;
 }
 
+/* LibreSSL needs memory here for each message, which cannot be read again:
+ * try once more a little later */
+static int
+open_init(EVP_CIPHER_CTX *ctx, const uint8_t *key, const uint8_t *nonce) {
+    const struct timespec pause = {
+        0, IPC_CRYPTO_RETRY_PAUSE_MS * 1000000L
+    };
+
+    if (EVP_DecryptInit_ex(ctx, NULL, NULL, key, nonce) == 1)
+        return 1;
+    nanosleep(&pause, NULL);
+
+    return EVP_DecryptInit_ex(ctx, NULL, NULL, key, nonce);
+}
+
 int
 ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
         size_t frame_len, uint8_t *plaintext, size_t plaintext_size,
@@ -664,6 +679,7 @@ ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
     if (ctx == NULL)
         return ipc_crypto_refuse(state, payload_len, "no cipher context");
 
+    const char *reason = "no memory to open it";
     int ok = 0;
     int len = 0;
     char name[5];
@@ -720,9 +736,9 @@ ipc_crypto_open(struct ipc_crypto_state *state, const uint8_t *frame,
             goto done;
 
     do {
-        if (EVP_DecryptInit_ex(ctx, NULL, NULL, state->recv_key,
-                    header.nonce) != 1)
+        if (open_init(ctx, state->recv_key, header.nonce) != 1)
             break;
+        reason = "it cannot be decrypted";
         /* AAD includes magic, length, and generation for integrity */
         if (EVP_DecryptUpdate(ctx, NULL, &len, (uint8_t *)&header,
                     IPC_FRAME_AAD_LEN) != 1)
@@ -752,7 +768,7 @@ done:
     }
     OPENSSL_cleanse(saved_recv_key, sizeof(saved_recv_key));
     if (!ok)
-        return ipc_crypto_refuse(state, payload_len, "it cannot be decrypted");
+        return ipc_crypto_refuse(state, payload_len, reason);
 
     /* Update recv_counter to enforce monotonicity for next message */
     state->recv_counter = msg_counter;

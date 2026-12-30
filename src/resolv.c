@@ -105,10 +105,10 @@
 #define RESOLVER_IPC_MAX_PAYLOAD     4096
 #define RESOLVER_IPC_FRAMES_PER_READ      64
 /* Frames of the child that do nothing tolerated in a second: answers to
- * no query, forged or malformed frames, messages over the log cap. A
- * genuine child sends a few at most, answers to queries given up long
- * ago; one sending more is taken for compromised and replaced, as a child
- * forked anew from the main process is not. */
+ * no query, malformed ones, messages over the log cap. A genuine child
+ * sends few, answers to queries given up long ago; one sending more is
+ * taken for compromised and replaced, as a child forked anew from the main
+ * process is not. */
 #define RESOLVER_USELESS_FRAMES_PER_SECOND 1000
 #define RESOLVER_IPC_MAX_FRAME        (sizeof(struct resolver_ipc_header) + \
         RESOLVER_IPC_MAX_PAYLOAD + IPC_CRYPTO_OVERHEAD)
@@ -1082,9 +1082,13 @@ resolver_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
         resolver_heard = monotonic_now();
         uint8_t plain[sizeof(struct resolver_ipc_header) + RESOLVER_IPC_MAX_PAYLOAD];
         size_t plain_len;
-        int useful = ipc_crypto_open(&resolver_ipc_crypto, buffer,
-                    (size_t)len, plain, sizeof(plain), &plain_len) == 0 &&
-                resolver_process_datagram(plain, (ssize_t)plain_len);
+        /* It may have been an answer: have the queries asked again */
+        if (ipc_crypto_open(&resolver_ipc_crypto, buffer, (size_t)len, plain,
+                    sizeof(plain), &plain_len) < 0) {
+            resolver_restart(0);
+            return;
+        }
+        int useful = resolver_process_datagram(plain, (ssize_t)plain_len);
 
         if (!useful && resolver_frame_useless(loop)) {
             err("resolver child sent more than %d frames in a second that "
@@ -2025,8 +2029,11 @@ resolver_child_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
         uint8_t plain[sizeof(struct resolver_ipc_header) + RESOLVER_IPC_MAX_PAYLOAD];
         size_t plain_len;
         if (ipc_crypto_open(&resolver_ipc_crypto, buffer, (size_t)len,
-                    plain, sizeof(plain), &plain_len) < 0)
-            continue;
+                    plain, sizeof(plain), &plain_len) < 0) {
+            /* A query is lost: the next process is asked it again */
+            ev_break(loop, EVBREAK_ALL);
+            break;
+        }
 
         if (plain_len < sizeof(struct resolver_ipc_header))
             continue;
