@@ -706,7 +706,7 @@ udp_session_charge_per_ip(struct UDPSession *session) {
     session->per_ip_counted = connections_udp_session_count_increment(
             &session->client_addr);
     if (!session->per_ip_counted)
-        debug("UDP session refused: no memory to count it");
+        debug("UDP session refused: cannot count it");
     return session->per_ip_counted;
 }
 

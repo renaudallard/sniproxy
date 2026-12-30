@@ -590,7 +590,7 @@ accept_connection(struct Listener *listener, struct ev_loop *loop) {
         char addrbuf[INET6_ADDRSTRLEN];
 
         (log_due(&last_limit_notice, now) ? warn : info)(
-                "No memory to count the connections of %s, refusing this one",
+                "Cannot count the connections of %s, refusing this one",
                 format_sockaddr_ip(&con->client.addr, addrbuf,
                         sizeof(addrbuf)));
         rc = 1;
