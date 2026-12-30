@@ -88,6 +88,20 @@ sub stop {
     shift(@daemons);
 }
 
+# Of the user and groups it was started with, root's, nothing is kept. The
+# binder stays root, and only Linux tells the groups of a process.
+sub check_user($) {
+    my ($uid, $gid) = test_ids();
+
+    open(my $fh, '<', "/proc/@{[shift]}/status") or return;
+    my %status = map { /^(\w+):\s*(.*?)\s*$/ ? ($1 => $2) : () } <$fh>;
+    return unless exists $status{'Groups'};
+    $status{'Uid'} eq join("\t", ($uid) x 4)
+        or die "it runs as the users $status{'Uid'}\n";
+    $status{'Gid'} eq join("\t", ($gid) x 4) && $status{'Groups'} eq $gid
+        or die "it runs with the groups $status{'Gid'} $status{'Groups'}\n";
+}
+
 sub show_log {
     open(my $fh, '<', "$dir/error.log") or return;
     print <$fh>;
@@ -102,6 +116,7 @@ $status == 0 or die "the command ended with $status\n";
 my $daemon = pid_in_file() or die "no process in the pidfile\n";
 push(@daemons, $daemon);
 kill(0, $daemon) or die "process $daemon of the pidfile: $!\n";
+check_user($daemon) if $> == 0;
 listens($port) or die "nothing listens once the command has ended\n";
 
 $status = start($other_port);
