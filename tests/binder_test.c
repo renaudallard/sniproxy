@@ -43,6 +43,7 @@
 static int test_binder(int);
 static int test_binder_reuseport(int);
 static int test_binder_allowlist_bound(int);
+static int test_binder_not_allowed(int);
 #ifndef __FreeBSD__
 static int test_binder_no_descriptor(int);
 #endif
@@ -116,6 +117,8 @@ int main(void) {
 
     test_binder_reuseport(free_port());
 
+    test_binder_not_allowed(free_port());
+
     int lost = free_port();
 #ifndef __FreeBSD__
     test_binder_no_descriptor(lost);
@@ -129,6 +132,24 @@ int main(void) {
     test_binder_allowlist_bound(free_port());
 
     stop_binder();
+
+    return 0;
+}
+
+/* Nothing is bound that was not in the configuration the binder was told */
+static int
+test_binder_not_allowed(int port) {
+    struct sockaddr_in addr = {
+        .sin_family = AF_INET,
+        .sin_addr.s_addr = htonl(INADDR_LOOPBACK),
+        .sin_port = htons(port),
+    };
+    pid_t binder = last_helper();
+
+    assert(bind_socket((struct sockaddr *)&addr, sizeof(addr), SOCK_STREAM,
+                0, 0) == -1);
+    assert(last_helper() == binder);
+    test_binder(port);
 
     return 0;
 }
