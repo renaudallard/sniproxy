@@ -396,9 +396,7 @@ accept_listener_arg(struct Listener *listener, const char *arg) {
             return -1;
         }
 
-        const struct sockaddr *sa = address_sa(listener->address);
-        if (sa->sa_family == AF_INET6 && IN6_IS_ADDR_LINKLOCAL(
-                    &((const struct sockaddr_in6 *)sa)->sin6_addr)) {
+        if (address_is_ipv6_link_local(listener->address)) {
             err("Listener address %s cannot be used: a link-local address "
                     "needs an interface, which cannot be given", arg);
             return -1;
@@ -563,6 +561,10 @@ accept_listener_fallback_address(struct Listener *listener, const char *fallback
                 address_error());
         return 0;
     } else if (address_is_sockaddr(fallback_address)) {
+        if (address_is_ipv6_link_local(fallback_address))
+            warn("Fallback address %s cannot be reached: a link-local "
+                    "address needs an interface, which cannot be given",
+                    fallback);
         listener->fallback_address = fallback_address;
         return 1;
     } else if (address_is_hostname(fallback_address)) {
@@ -614,6 +616,9 @@ accept_listener_source_address(struct Listener *listener, const char *source) {
         listener->source_address = NULL;
         return 0;
     }
+    if (address_is_ipv6_link_local(listener->source_address))
+        warn("Source address %s cannot be used: a link-local address needs "
+                "an interface, which cannot be given", source);
     if (address_port(listener->source_address) != 0) {
         char address[ADDRESS_BUFFER_SIZE];
         err("Source address on listener %s set to non zero port, "

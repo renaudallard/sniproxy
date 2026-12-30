@@ -906,7 +906,10 @@ match against an entry runs into it is refused, with a warning naming
 the pattern, and goes neither to a later entry nor to the fallback.
 The server address may
 be either an IP, an IP and port, an absolute unix socket path prefixed
-with \&'unix:', a hostname, or '*'. A '*' connects to the hostname the client
+with \&'unix:', a hostname, or '*'. An IPv6 link-local address cannot be
+reached, as it needs an interface, which cannot be given: a warning is
+logged, also for one after \fBfallback\fR or \fBsource\fR.
+A '*' connects to the hostname the client
 asked for, looked up through the resolver, and may carry a port as in
 \fB*:443\fR.
 If no port is specified, the port of the listener that received the

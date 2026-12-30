@@ -263,5 +263,21 @@ int main(void) {
         assert(memcmp(&in, &out, sizeof(*in6) - 1) == 0);
     } while (0);
 
+    static const struct {
+        const char *input;
+        int expected;
+    } link_local[] = {
+        { "fe80::1", 1 }, { "[fe80::1]:80", 1 }, { "[febf::1]:80", 1 },
+        { "fec0::1", 0 }, { "fe7f::1", 0 }, { "::1", 0 },
+        { "::ffff:169.254.0.1", 0 }, { "169.254.0.1", 0 },
+        { "unix:/fe80", 0 }, { "fe80.example", 0 }, { "*", 0 },
+    };
+    for (size_t i = 0; i < sizeof(link_local) / sizeof(link_local[0]); i++) {
+        struct Address *addr = new_address(link_local[i].input);
+        assert(addr != NULL);
+        assert(address_is_ipv6_link_local(addr) == link_local[i].expected);
+        free(addr);
+    }
+
     return 0;
 }

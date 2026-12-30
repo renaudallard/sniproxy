@@ -318,6 +318,18 @@ address_is_wildcard(const struct Address *addr) {
     return addr != NULL && addr->type == WILDCARD;
 }
 
+/* Such an address needs an interface, which new_address() does not take, so
+ * it can neither be bound nor connected to */
+int
+address_is_ipv6_link_local(const struct Address *addr) {
+    if (!address_is_sockaddr(addr) ||
+            address_sa(addr)->sa_family != AF_INET6)
+        return 0;
+
+    return IN6_IS_ADDR_LINKLOCAL(
+            &((const struct sockaddr_in6 *)address_sa(addr))->sin6_addr);
+}
+
 const char *
 address_hostname(const struct Address *addr) {
     if (addr == NULL)

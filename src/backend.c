@@ -116,6 +116,9 @@ accept_backend_arg(struct Backend *backend, const char *arg) {
                 hostname_last_label_numeric(hostname, strlen(hostname)))
             warn("%s is not an IP address and is looked up as a hostname",
                     arg);
+        else if (address_is_ipv6_link_local(backend->address))
+            warn("Backend %s cannot be reached: a link-local address needs "
+                    "an interface, which cannot be given", arg);
     } else if (address_port(backend->address) == 0 && is_numeric(arg)) {
         /* A unix socket address has no port, so it would stay at 0 and
          * accept any number of them */

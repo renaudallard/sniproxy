@@ -50,6 +50,7 @@ int address_compare(const struct Address *, const struct Address *);
 int address_is_hostname(const struct Address *);
 int address_is_sockaddr(const struct Address *);
 int address_is_wildcard(const struct Address *);
+int address_is_ipv6_link_local(const struct Address *);
 const char *address_hostname(const struct Address *);
 const struct sockaddr *address_sa(const struct Address *);
 socklen_t address_sa_len(const struct Address *);
