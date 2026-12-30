@@ -139,47 +139,27 @@ jobs:
                   pass
               return fallback("Rocky", ["9", "10"])
 
-          def rocky_container_tags(majors, count=2):
+          def rocky_images(count=2):
+              # The newest majors, each with the tag of its image: the
+              # packages built in it are named after the major.
               # Rocky images moved to quay.io. Docker Hub is stale at 9.3.
+              majors = sorted({v.split(".")[0] for v in rocky_version_list()}, key=int)
               try:
                   data = fetch_text("https://quay.io/api/v1/repository/rockylinux/rockylinux/tag/?limit=100&page=1")
-                  tag_list = json.loads(data).get("tags", [])
-                  tags = {t.get("name") for t in tag_list if t.get("name")}
+                  tags = {t.get("name") for t in json.loads(data).get("tags", [])}
               except Exception:
                   tags = set()
 
-              chosen = []
-              for rel in reversed(majors):
-                  candidates = [rel, f"{rel}.0", f"{rel}.1"]
-                  for cand in candidates:
-                      if cand in tags and cand not in chosen:
-                          chosen.append(cand)
-                          break
-                  if len(chosen) >= count:
-                      break
+              images = []
+              for rel in majors:
+                  tag = next((t for t in (rel, f"{rel}.0", f"{rel}.1") if t in tags), None)
+                  if tag:
+                      images.append((rel, tag))
+              if len(images) < count:
+                  fallback("Rocky container", majors[-count:])
+                  images = [(rel, rel) for rel in majors]
 
-              if len(chosen) < count and tags:
-                  numeric_tags = [t for t in tags if t and t[0].isdigit()]
-                  for tag in sorted(numeric_tags, key=lambda v: [int(x) for x in re.findall(r"\d+", v) or [0]], reverse=True):
-                      if tag not in chosen:
-                          chosen.append(tag)
-                      if len(chosen) >= count:
-                          break
-
-              if not chosen:
-                  chosen.append(fallback("Rocky container", "9"))
-              while len(chosen) < count:
-                  chosen.append(chosen[-1])
-
-              return chosen[:count]
-
-          def latest_rocky_releases(count=2):
-              versions_sorted = rocky_version_list()
-              if not versions_sorted:
-                  return ["9"][:count]
-              majors = sorted({v.split(".")[0] for v in versions_sorted}, key=int)
-              trimmed = majors[-count:]
-              return trimmed or [versions_sorted[-1].split(".")[0]]
+              return images[-count:]
 
           def latest_opensuse_leap():
               # The result selects the opensuse/leap container image, so
@@ -271,10 +251,10 @@ jobs:
           debian_stable = debian_codename("stable")
           debian_oldstable = debian_codename("oldstable")
           fedora_release = latest_fedora_release()
-          rocky_releases = latest_rocky_releases()
-          rocky_latest = rocky_releases[-1]
-          rocky_previous = rocky_releases[-2] if len(rocky_releases) > 1 else rocky_releases[-1]
-          rocky_container_latest, rocky_container_previous = rocky_container_tags(rocky_releases, count=2)
+          images = rocky_images()
+          rocky_releases = [rel for rel, _ in images]
+          rocky_latest, rocky_container_latest = images[-1]
+          rocky_previous, rocky_container_previous = images[0]
           rocky_release = rocky_latest
           opensuse_leap = latest_opensuse_leap()
           suse_bci = latest_suse_bci()
