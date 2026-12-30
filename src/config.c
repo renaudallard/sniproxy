@@ -712,7 +712,7 @@ init_config(const char *filename, struct ev_loop *loop, int fatal_on_perm_error)
 
     /* A read error ends the tokenizer as the end of the file would, and
      * must not leave a reload with what was read up to it */
-    if (parsed > 0 && ferror(file)) {
+    if (ferror(file)) {
         err("%s: error reading configuration file %s", __func__,
                 config->filename);
         fclose(file);
