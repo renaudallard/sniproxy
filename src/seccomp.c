@@ -31,6 +31,7 @@
 #include <fcntl.h>
 #include <linux/net.h>
 #include <linux/netlink.h>
+#include <linux/sockios.h>
 #include <netinet/in.h>
 #include <sched.h>
 #include <seccomp.h>
@@ -127,8 +128,13 @@ static const char *const fs_misc_syscalls[] = {
  * may do freely, see allow_binder_descriptors() */
 static const char *const descriptor_syscalls[] = {
     "dup", "dup2", "dup3",
-    "fcntl", "fcntl64",
     "close", "close_range",
+    NULL,
+};
+
+/* The main process may use any command, a helper see allow_helper_fcntl() */
+static const char *const fcntl_syscalls[] = {
+    "fcntl", "fcntl64",
     NULL,
 };
 
@@ -233,7 +239,8 @@ static const char *const process_syscalls[] = {
  * signal to the caller with tgkill or, with musl, tkill, and setrlimit()
  * is prlimit64 on pid 0. The main process may use them on any process:
  * the helpers it forks run under its filter too. Each helper may only
- * name itself, see allow_self_calls(). */
+ * name itself, see allow_self_calls(), nor have the kernel send another a
+ * signal, see allow_helper_fcntl(). */
 static const char *const self_syscalls[] = {
     "tgkill", "tkill", "prlimit64", "sched_setscheduler",
     NULL,
@@ -326,6 +333,63 @@ allow_ioctl(scmp_filter_ctx ctx) {
     } while (sub != 0);
 
     return 0;
+}
+
+/* The requests of a helper: libc asks whether a stream is a terminal and for
+ * the name or number of an interface, a library how much there is to read,
+ * and makes a socket non-blocking. FIOSETOWN and FIOASYNC would have the
+ * kernel send signals to another process, as with allow_helper_fcntl(). */
+static int
+allow_helper_ioctl(scmp_filter_ctx ctx) {
+    static const unsigned int requests[] = {
+        FIONREAD, FIONBIO, TCGETS, TIOCGWINSZ, SIOCGIFINDEX, SIOCGIFNAME,
+    };
+    int rc = 0;
+
+    for (size_t i = 0; rc == 0 && i < sizeof(requests) / sizeof(requests[0]);
+            i++)
+        rc = seccomp_rule_add(ctx, SCMP_ACT_ALLOW, SCMP_SYS(ioctl), 1,
+                SCMP_A1(SCMP_CMP_MASKED_EQ, 0xffffffff, requests[i]));
+#ifdef TCGETS2
+    /* Used by glibc since 2.42. The headers do not give the size of its
+     * structure, which is a part of the number. */
+    if (rc == 0)
+        rc = seccomp_rule_add(ctx, SCMP_ACT_ALLOW, SCMP_SYS(ioctl), 1,
+                SCMP_A1(SCMP_CMP_MASKED_EQ,
+                    0xffffffff & ~((uint64_t)_IOC_SIZEMASK << _IOC_SIZESHIFT),
+                    _IOC(_IOC_READ, 'T', 0x2A, 0)));
+#endif
+
+    return rc;
+}
+
+/* The descriptor and status flags, and with dup a copy of a descriptor. The
+ * kernel signals the owner of a descriptor when data arrives, and F_SETOWN
+ * could make the main process the owner of a helper's socket, F_SETSIG
+ * SIGKILL the signal. O_ASYNC, which turns this on, is refused too, as the
+ * owner of a terminal is all of its foreground processes. */
+static int
+allow_helper_fcntl(scmp_filter_ctx ctx, int dup) {
+    static const int commands[] = {
+        F_GETFD, F_SETFD, F_GETFL, F_DUPFD, F_DUPFD_CLOEXEC,
+    };
+    size_t count = sizeof(commands) / sizeof(commands[0]) - (dup ? 0 : 2);
+    int rc = 0;
+
+    for (size_t i = 0; rc == 0 && fcntl_syscalls[i] != NULL; i++) {
+        int nr = seccomp_syscall_resolve_name(fcntl_syscalls[i]);
+        if (nr == __NR_SCMP_ERROR)
+            continue;
+        for (size_t c = 0; rc == 0 && c < count; c++)
+            rc = seccomp_rule_add(ctx, SCMP_ACT_ALLOW, nr, 1,
+                    SCMP_A1(SCMP_CMP_EQ, commands[c]));
+        if (rc == 0)
+            rc = seccomp_rule_add(ctx, SCMP_ACT_ALLOW, nr, 2,
+                    SCMP_A1(SCMP_CMP_EQ, F_SETFL),
+                    SCMP_A2(SCMP_CMP_MASKED_EQ, O_ASYNC, 0));
+    }
+
+    return rc;
 }
 
 /* Process creation for the main process, which forks the helpers, but no
@@ -528,16 +592,13 @@ allow_open_read(scmp_filter_ctx ctx) {
  * descriptor and never closes descriptor 0, so that no other socket takes
  * its place: with CAP_DAC_OVERRIDE its syslog socket could otherwise be
  * sent through to any unix datagram socket, and one of its own sent from
- * a privileged port anywhere. The fcntl() commands it uses are those of
- * the descriptor and status flags. Only the low 32 bits of a descriptor
+ * a privileged port anywhere. Only the low 32 bits of a descriptor
  * count, so close() is allowed when one of them is set, and fails when
  * none is. Through socketcall(2) the arguments are behind a pointer, so
  * sendto() and sendmsg() stay allowed there, before libseccomp would
  * compare that pointer. */
 static int
 allow_binder_descriptors(scmp_filter_ctx ctx) {
-    static const char *const fcntls[] = { "fcntl", "fcntl64" };
-    static const int commands[] = { F_GETFD, F_SETFD, F_GETFL, F_SETFL };
     int rc;
 
     rc = seccomp_rule_add(ctx, SCMP_ACT_ALLOW, SCMP_SYS(socketcall), 1,
@@ -561,15 +622,8 @@ allow_binder_descriptors(scmp_filter_ctx ctx) {
         rc = seccomp_rule_add(ctx, SCMP_ACT_ERRNO(EPERM), SCMP_SYS(close), 1,
                 SCMP_A0(SCMP_CMP_MASKED_EQ, 0xffffffff, 0));
 
-    for (size_t i = 0; rc == 0 && i < sizeof(fcntls) / sizeof(fcntls[0]); i++) {
-        int nr = seccomp_syscall_resolve_name(fcntls[i]);
-        if (nr == __NR_SCMP_ERROR)
-            continue;
-        for (size_t c = 0; rc == 0 &&
-                c < sizeof(commands) / sizeof(commands[0]); c++)
-            rc = seccomp_rule_add(ctx, SCMP_ACT_ALLOW, nr, 1,
-                    SCMP_A1(SCMP_CMP_EQ, commands[c]));
-    }
+    if (rc == 0)
+        rc = allow_helper_fcntl(ctx, 0);
 
     return rc;
 }
@@ -696,7 +750,8 @@ add_rules(scmp_filter_ctx ctx, enum seccomp_process_type type) {
     /* Common syscalls for all processes */
     if ((rc = allow_syscalls(ctx, common_syscalls)) < 0 ||
         (rc = allow_syscalls(ctx, event_syscalls)) < 0 ||
-        (rc = allow_ioctl(ctx)) < 0 ||
+        (rc = type == SECCOMP_PROCESS_MAIN ? allow_ioctl(ctx) :
+         allow_helper_ioctl(ctx)) < 0 ||
         (type != SECCOMP_PROCESS_BINDER &&
          (rc = allow_syscalls(ctx, read_syscalls)) < 0)) {
         return rc;
@@ -718,6 +773,7 @@ add_rules(scmp_filter_ctx ctx, enum seccomp_process_type type) {
                 (rc = allow_syscalls(ctx, main_fs_write_syscalls)) < 0 ||
                 (rc = allow_syscalls(ctx, fs_misc_syscalls)) < 0 ||
                 (rc = allow_syscalls(ctx, descriptor_syscalls)) < 0 ||
+                (rc = allow_syscalls(ctx, fcntl_syscalls)) < 0 ||
                 (rc = allow_syscalls(ctx, dir_read_syscalls)) < 0 ||
                 (rc = allow_syscalls(ctx, process_syscalls)) < 0 ||
                 (rc = allow_clone(ctx)) < 0 ||
@@ -738,6 +794,7 @@ add_rules(scmp_filter_ctx ctx, enum seccomp_process_type type) {
                 (rc = allow_fchmod(ctx)) < 0 ||
                 (rc = allow_syscalls(ctx, fs_misc_syscalls)) < 0 ||
                 (rc = allow_syscalls(ctx, descriptor_syscalls)) < 0 ||
+                (rc = allow_helper_fcntl(ctx, 1)) < 0 ||
                 (rc = allow_syscalls(ctx, dir_read_syscalls)) < 0 ||
                 (rc = allow_syscalls(ctx, privilege_syscalls)) < 0) {
                 return rc;
@@ -755,6 +812,7 @@ add_rules(scmp_filter_ctx ctx, enum seccomp_process_type type) {
                 (rc = allow_syscalls(ctx, fs_read_syscalls)) < 0 ||
                 (rc = allow_syscalls(ctx, fs_misc_syscalls)) < 0 ||
                 (rc = allow_syscalls(ctx, descriptor_syscalls)) < 0 ||
+                (rc = allow_helper_fcntl(ctx, 1)) < 0 ||
                 (rc = allow_syscalls(ctx, dir_read_syscalls)) < 0) {
                 return rc;
             }

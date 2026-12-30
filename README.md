@@ -916,7 +916,9 @@ afterthought.
   `reuseport` listener and take its clients. For the same reason the
   resolver may not set SO_REUSEPORT or SO_REUSEADDR, with which a socket
   that sends before it is bound can be given the port of such a
-  listener, except where setsockopt() can go through socketcall(2). The binder may only
+  listener, except where setsockopt() can go through socketcall(2). No
+  helper may send another process a signal, nor have the kernel do so by
+  making it the owner of a descriptor. The binder may only
   receive and send with sendmsg() on its IPC socket, descriptor 0, which
   it may neither close nor replace, and read nothing, so that a socket
   it binds to a `reuseport` dtls listener's address does not simply

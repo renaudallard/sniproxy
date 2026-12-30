@@ -29,6 +29,8 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <linux/netlink.h>
+#include <linux/sockios.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <pthread.h>
@@ -723,6 +725,65 @@ test_forked_child_can_install_filter(void) {
     return 0;
 }
 
+static const enum seccomp_process_type helper_types[] = {
+    SECCOMP_PROCESS_LOGGER, SECCOMP_PROCESS_RESOLVER, SECCOMP_PROCESS_BINDER,
+};
+static enum seccomp_process_type helper_type;
+static int signal_way;
+
+/* The ways to have the kernel send the main process a signal */
+static void
+helper_signal_main(void) {
+    int on = 1;
+    int pid = (int)getppid();
+
+    if (seccomp_install_filter(helper_type) < 0)
+        _exit(1);
+    switch (signal_way) {
+        case 0:
+            (void)fcntl(STDERR_FILENO, F_SETOWN, pid);
+            break;
+        case 1:
+            (void)fcntl(STDERR_FILENO, F_SETSIG, SIGKILL);
+            break;
+        case 2:
+            (void)fcntl(STDERR_FILENO, F_SETFL, O_NONBLOCK | O_ASYNC);
+            break;
+        case 3:
+            (void)ioctl(STDERR_FILENO, FIOSETOWN, &pid);
+            break;
+        case 4:
+            (void)ioctl(STDERR_FILENO, FIOASYNC, &on);
+            break;
+    }
+}
+
+/* What libraries do with a descriptor */
+static int
+test_helper_descriptors(void) {
+    int fd = open(".", O_RDONLY | O_DIRECTORY);
+    int flags = fcntl(fd, F_GETFL);
+    int available;
+
+    if (fd < 0 || flags < 0 || fcntl(fd, F_GETFD) < 0 ||
+            fcntl(fd, F_SETFD, FD_CLOEXEC) != 0 ||
+            fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0)
+        return 1;
+    (void)isatty(fd);
+    (void)ioctl(fd, FIONREAD, &available);
+    if (helper_type != SECCOMP_PROCESS_BINDER &&
+            fcntl(fd, F_DUPFD_CLOEXEC, 3) < 0)
+        return 1;
+    if (helper_type == SECCOMP_PROCESS_RESOLVER) {
+        char name[IF_NAMESIZE];
+        unsigned int lo = if_nametoindex("lo");
+        if (lo != 0 && if_indextoname(lo, name) == NULL)
+            return 1;
+    }
+
+    return 0;
+}
+
 static int
 run_child_with_seccomp(enum seccomp_process_type type, int (*fn)(void)) {
     pid_t pid = fork();
@@ -795,6 +856,19 @@ main(void) {
 
     if (test_fchmod_modes() != 0)
         return 1;
+
+    for (size_t i = 0; i < sizeof(helper_types) / sizeof(helper_types[0]);
+            i++) {
+        helper_type = helper_types[i];
+        if (run_child_with_seccomp(helper_type, test_helper_descriptors) != 0)
+            return 1;
+        for (signal_way = 0; signal_way < 5; signal_way++)
+            if (expect_killed(helper_signal_main) != 0) {
+                fprintf(stderr, "signal way %d of helper %zu not refused\n",
+                        signal_way, i);
+                return 1;
+            }
+    }
 
     if (expect_killed(resolver_bind) != 0 ||
             expect_killed(resolver_listen) != 0 ||
