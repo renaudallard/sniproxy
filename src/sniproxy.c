@@ -146,17 +146,9 @@ path_names_file(const char *path, int fd) {
  * free, and 1 when something stays there. */
 static int
 pidfile_remove_stale(const char *path) {
-    int open_flags = O_RDONLY | O_NONBLOCK;
-#ifdef O_CLOEXEC
-    open_flags |= O_CLOEXEC;
-#endif
-#ifdef O_NOFOLLOW
-    open_flags |= O_NOFOLLOW;
-#endif
-
     /* O_NONBLOCK so a FIFO left at this path cannot hang the open,
      * O_NOFOLLOW so a symlink cannot point us at another file. */
-    int fd = open(path, open_flags);
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0)
         return errno == ENOENT ? 0 : 1;
 
@@ -1263,12 +1255,7 @@ discard_pidfile(const char *path, int fd) {
 static int
 write_pidfile(const char *path, pid_t pid, int was_free) {
     /* O_EXCL refuses an existing file, a hard or symbolic link included */
-    int open_flags = O_WRONLY | O_CREAT | O_EXCL;
-#ifdef O_CLOEXEC
-    open_flags |= O_CLOEXEC;
-#endif
-
-    int fd = open(path, open_flags, 0600);
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
     if (fd < 0) {
         if (errno == EEXIST && was_free)
             fatal("PID file %s was just created: another instance is "

@@ -752,14 +752,11 @@ print_connections(void) {
     char dump_name[64];
     int fd = -1;
     int attempts = 0;
-    int open_flags = O_WRONLY | O_CREAT | O_EXCL;
+    int open_flags = O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC;
     /* Like the log files, write-only once they were handed over by root:
      * a helper process compromised from the network runs as the same
      * user and must not read the clients' addresses from the dump */
     mode_t dump_mode = logger_files_write_only() ? S_IWUSR : S_IRUSR | S_IWUSR;
-#ifdef O_CLOEXEC
-    open_flags |= O_CLOEXEC;
-#endif
 
     /* O_CREAT | O_EXCL refuses to follow a symlink at the chosen name */
     mode_t old_umask = umask(077);
@@ -779,15 +776,6 @@ print_connections(void) {
         warn("Failed to create %s: %s", filename, strerror(errno));
         return;
     }
-
-#ifndef O_CLOEXEC
-    if (set_cloexec(fd) < 0) {
-        warn("set_cloexec failed for %s: %s", filename, strerror(errno));
-        close(fd);
-        (void)unlinkat(tempdir_fd, dump_name, 0);
-        return;
-    }
-#endif
 
     FILE *temp = fdopen(fd, "w");
     if (temp == NULL) {
