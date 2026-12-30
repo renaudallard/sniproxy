@@ -3091,7 +3091,10 @@ resolver_child_dot_socket_attach(ares_socket_t fd, struct ResolverDotServer *ser
         X509_VERIFY_PARAM *param = SSL_get0_param(sock->ssl);
         if (param == NULL)
             goto error;
-        X509_VERIFY_PARAM_set_hostflags(param, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
+        /* A name in the subject alone does not count (RFC 8310) */
+        X509_VERIFY_PARAM_set_hostflags(param,
+                X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS |
+                X509_CHECK_FLAG_NEVER_CHECK_SUBJECT);
         if (X509_VERIFY_PARAM_set1_host(param, server->sni_hostname, 0) != 1)
             goto error;
         SSL_set_verify(sock->ssl, SSL_VERIFY_PEER, NULL);

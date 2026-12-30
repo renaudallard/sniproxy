@@ -444,7 +444,8 @@ a connection with a query on it still unanswered. A connection on which
 nothing comes back for 5 seconds is closed, and its lookups are sent again
 on a new one.
 .PP
-The certificate of a DNS-over-TLS server is checked against the
+The certificate of a DNS-over-TLS server must have the server's name as a
+subject alternative name, and is checked against the
 certificate authorities the system trusts, or with OpenSSL against those
 \fBSSL_CERT_FILE\fR and \fBSSL_CERT_DIR\fR name in the environment
 sniproxy is started with. Setting one of them leaves the other's default
