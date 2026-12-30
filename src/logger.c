@@ -2859,26 +2859,29 @@ logger_restart_child(void) {
  * check, as the cause may not last; it is reported once. */
 static void
 logger_health_restart(const char *reason) {
-    static int failing = 0;
+    /* Why the logger is replaced, while that fails */
+    static const char *failing = NULL;
 
     logger_ping_pending = 0;
     logger_ping_blocked = 0;
 
     if (logger_restart_child()) {
-        if (failing)
-            warn("Logger process restarted after failed attempts");
+        if (failing != NULL)
+            warn("Logger process %s, restarted it after failed attempts",
+                    failing);
         else
             warn("Logger process %s, restarted it", reason);
-        failing = 0;
+        failing = NULL;
         return;
     }
 
     logger_check_soon();
     /* While the old one hangs nothing can be logged */
-    if (!failing && !logger_unresponsive)
+    if (failing == NULL && !logger_unresponsive)
         err("Logger process %s and could not be restarted, logging "
                 "in-process until it can be", reason);
-    failing = 1;
+    if (failing == NULL)
+        failing = reason;
 }
 
 static void
@@ -2886,10 +2889,12 @@ logger_health_check_cb(struct ev_loop *loop, struct ev_timer *w, int revents) {
     (void)w;
     (void)revents;
 
-    /* A send failed since the last check, so the logger died or its
-     * channel broke, or a restart failed and is tried again */
+    /* A send failed since the last check, so the logger died or stopped
+     * taking messages, which could not be logged then, or its channel broke,
+     * or a restart failed and is tried again */
     if (!logger_process_enabled) {
-        logger_health_restart("was lost");
+        logger_health_restart(logger_unresponsive ?
+                "stopped taking messages" : "was lost");
         return;
     }
 
