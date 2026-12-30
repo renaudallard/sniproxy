@@ -57,6 +57,7 @@ failing_seal(struct ipc_crypto_state *state, const uint8_t *plaintext,
 
 struct lookup {
     char address[ADDRESS_BUFFER_SIZE];
+    char error[64];
     int answered;
     int done;
 };
@@ -68,6 +69,8 @@ answer_cb(struct Address *address, void *data) {
     lookup->answered = 1;
     if (address != NULL)
         display_address(address, lookup->address, sizeof(lookup->address));
+    else
+        snprintf(lookup->error, sizeof(lookup->error), "%s", resolv_error());
 }
 
 static void
@@ -102,7 +105,8 @@ wait_for(struct ev_loop *loop, const int *what) {
 
 /* Every name has the address 127.0.0.1, which every host has a route to,
  * and no IPv6 one, and is not told so when it begins with "half". One that
- * begins with "mixed" has ::1 among link-local addresses. */
+ * begins with "mixed" has ::1 among link-local addresses, and one with
+ * "none" does not exist. */
 static void
 serve_names(int sock) {
     static const uint8_t record[] = { 0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 0,
@@ -135,7 +139,9 @@ serve_names(int sock) {
         packet[2] |= 0x80;      /* an answer */
         packet[3] = 0x80;
         memset(packet + 6, 0, 6);
-        if (!is_aaaa) {
+        if (memcmp(packet + 13, "none", 4) == 0) {
+            packet[3] |= 3;
+        } else if (!is_aaaa) {
             packet[7] = 1;
             memcpy(packet + end, record, sizeof(record));
             end += sizeof(record);
@@ -232,6 +238,16 @@ test_half_dead_name(struct ev_loop *loop) {
     assert(shared->questions > before);
 }
 
+static void
+test_errors(struct ev_loop *loop) {
+    struct lookup lookup;
+
+    look_up(loop, "none.example", RESOLV_MODE_IPV4_FIRST, 0, &lookup);
+    assert(strcmp(lookup.error, ares_strerror(ARES_ENOTFOUND)) == 0);
+    look_up(loop, "ipv4.example", RESOLV_MODE_IPV6_ONLY, 0, &lookup);
+    assert(strcmp(lookup.error, ares_strerror(ARES_ENODATA)) == 0);
+}
+
 /* Of several addresses one is taken that this host has a route to */
 static void
 test_addresses_without_route(struct ev_loop *loop) {
@@ -269,6 +285,7 @@ main(void) {
     test_no_memory(loop);
     test_half_dead_name(loop);
     test_addresses_without_route(loop);
+    test_errors(loop);
 
     resolv_shutdown(loop);
     kill(server, SIGKILL);

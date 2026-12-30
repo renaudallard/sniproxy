@@ -321,6 +321,8 @@ static ev_tstamp resolver_heard = 0.0;
  * family, linked by next_host: kept until it reports the lookup done, so
  * that they still count against the DNS limits */
 static struct ResolverPending *resolver_answered = NULL;
+/* What the clients of a failed lookup are told, while they are */
+static const char *resolver_error = NULL;
 static struct ResolverPending *resolver_pending_restart_list = NULL;
 static struct ResolverDotServer *child_dot_servers = NULL;
 static size_t child_dot_server_count = 0;
@@ -475,6 +477,7 @@ struct ResolverChildQuery {
     int pending_v4;
     int pending_v6;
     int answered_early;   /* Answered while a family was still looked up */
+    int status;           /* What went wrong, for a query without address */
     char *hostname;
 };
 
@@ -1148,6 +1151,13 @@ resolver_handle_log(uint32_t priority, const uint8_t *payload, size_t len) {
             get_resolver_debug();
 }
 
+/* Why a lookup whose callback got no address failed, for that callback */
+const char *
+resolv_error(void) {
+    return resolver_error != NULL ? resolver_error :
+            "no answer from the resolver process";
+}
+
 /* The address an answer from the child carries, or NULL for a failed
  * lookup */
 static struct Address *
@@ -1193,6 +1203,8 @@ resolver_parse_result(const uint8_t *payload, size_t payload_len) {
         free(address);
         address = NULL;
     }
+    resolver_error = status > 0 ? ares_strerror(status) :
+            "invalid answer from the resolver process";
 
     return address;
 }
@@ -1215,6 +1227,7 @@ resolver_handle_result(uint32_t id, const uint8_t *payload, size_t payload_len) 
         free(client);
         client = next_client;
     }
+    resolver_error = NULL;
 
     if (address != NULL)
         free(address);
@@ -1245,6 +1258,7 @@ resolver_handle_early_result(uint32_t id, const uint8_t *payload,
         if (client_cb != NULL)
             client_cb(address, client->client_cb_data);
     }
+    resolver_error = NULL;
 
     if (address != NULL) {
         pending->ask_mode = address_sa(address)->sa_family == AF_INET6 ?
@@ -2059,13 +2073,13 @@ static void
 resolver_child_submit_query(uint32_t id, int mode,
         uint32_t affinity_seed, const char *hostname, size_t hostname_len) {
     if (hostname_len == 0 || hostname_len > RESOLVER_MAX_HOSTNAME_LEN) {
-        resolver_child_send_result(id, NULL, -1);
+        resolver_child_send_result(id, NULL, ARES_EBADNAME);
         return;
     }
 
     char *hostname_copy = malloc(hostname_len + 1);
     if (hostname_copy == NULL) {
-        resolver_child_send_result(id, NULL, -1);
+        resolver_child_send_result(id, NULL, ARES_ENOMEM);
         return;
     }
     memcpy(hostname_copy, hostname, hostname_len);
@@ -2083,7 +2097,7 @@ resolver_child_submit_query(uint32_t id, int mode,
     struct ResolverChildQuery *query = calloc(1, sizeof(*query));
     if (query == NULL) {
         free(hostname_copy);
-        resolver_child_send_result(id, NULL, -1);
+        resolver_child_send_result(id, NULL, ARES_ENOMEM);
         return;
     }
 
@@ -2509,7 +2523,8 @@ resolver_child_process_callback(struct ResolverChildQuery *query, int family) {
     debug_log("resolver child: sending result for query_id=%u", query->id);
     resolver_child_send_answer(query->answered_early ?
             RESOLVER_CMD_EARLY_RESULT : RESOLVER_CMD_RESULT,
-            query->id, best_address, best_address == NULL ? -1 : 0);
+            query->id, best_address, best_address != NULL ? ARES_SUCCESS :
+            query->status != ARES_SUCCESS ? query->status : ARES_ENODATA);
 
     /* Query lifetime is managed by the caller once pending lookups finish. */
 }
@@ -3637,6 +3652,7 @@ resolver_child_handle_addrinfo(struct ResolverChildQuery *query, int status, str
             struct Address *response = new_address_sa(node->ai_addr, (socklen_t)node->ai_addrlen);
             if (response == NULL) {
                 err("resolver child: failed to allocate memory for DNS query result address");
+                status = ARES_ENOMEM;
                 continue;
             }
 
@@ -3657,6 +3673,7 @@ resolver_child_handle_addrinfo(struct ResolverChildQuery *query, int status, str
             if (tmp == NULL) {
                 err("resolver child: failed to expand DNS response list");
                 free(response);
+                status = ARES_ENOMEM;
                 break;
             }
 
@@ -3672,6 +3689,12 @@ resolver_child_handle_addrinfo(struct ResolverChildQuery *query, int status, str
 
     if (result != NULL)
         ares_freeaddrinfo(result);
+
+    /* Of two reasons to tell, the one other than that there is no address */
+    if (status != ARES_SUCCESS && (query->status == ARES_SUCCESS ||
+                query->status == ARES_ENOTFOUND ||
+                query->status == ARES_ENODATA))
+        query->status = status;
 
     if (family == AF_INET)
         query->ipv4_response_count += responses_added;

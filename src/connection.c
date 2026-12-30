@@ -3185,8 +3185,8 @@ resolv_cb(struct Address *result, void *data) {
 
     if (result == NULL) {
         const char *hostname = address_hostname(cb_data->address);
-        notice("unable to resolve %s, closing connection",
-                hostname != NULL ? hostname : "(unknown)");
+        notice("unable to resolve %s, closing connection: %s",
+                hostname != NULL ? hostname : "(unknown)", resolv_error());
         abort_connection(con, loop);
     } else {
         if (!address_is_sockaddr(result)) {

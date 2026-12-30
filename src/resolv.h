@@ -38,6 +38,7 @@ struct ResolvQuery *resolv_query(const char *, int, uint32_t,
         void(*)(struct Address *, void *), void (*)(void *), void *);
 struct ResolvQuery *resolv_query_as_is(const char *, int, uint32_t,
         void(*)(struct Address *, void *), void (*)(void *), void *);
+const char *resolv_error(void);
 void resolv_cancel(struct ResolvQuery *);
 void resolv_shutdown(struct ev_loop *);
 void resolv_reload(char **, char **, int, int, unsigned int, int);

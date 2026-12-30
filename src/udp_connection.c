@@ -943,7 +943,8 @@ udp_resolv_cb(struct Address *result, void *data) {
         const char *hn = address_hostname(cb_data->address);
         static ev_tstamp last_logged;
         if (log_due(&last_logged, ev_now(loop)))
-            notice("UDP: unable to resolve %s", hn ? hn : "(unknown)");
+            notice("UDP: unable to resolve %s: %s", hn ? hn : "(unknown)",
+                    resolv_error());
         udp_session_destroy(session, loop);
         return;
     }
