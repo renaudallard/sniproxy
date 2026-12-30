@@ -130,7 +130,7 @@ Tables contain routing rules that map hostnames to backend addresses.
 - First matching pattern wins
 - Literal hostnames are compared as they are, other patterns are PCRE2
   regular expressions
-- Regex match limits scale with hostname length to prevent ReDoS
+- Regex match limits scale with hostname and pattern length to prevent ReDoS
 
 ### Backend
 
@@ -335,6 +335,7 @@ Protocol handlers parse application-layer headers to extract hostnames.
        routed on the fields found there
      - Max dynamic table size: 64KB; the table is freed after each parse
      - Prevents memory exhaustion attacks
+     - A request whose `:authority` and `host` differ is refused
 
 5. **XMPP**: Extracts `to` attribute from stream opening
    - Parses initial `<stream:stream to="...">` element
@@ -522,7 +523,7 @@ Once CONNECTED, the connection enters steady-state proxying:
 ### Denial of Service Protection
 
 - **Regex DoS prevention**:
-  - Match limits scale with hostname length
+  - Match limits scale with hostname and pattern length
   - Per-request limits injected into PCRE2 contexts
   - Prevents catastrophic backtracking
 
@@ -677,7 +678,8 @@ buffer assembly, reducing the number of buffer operations required
 The codebase includes comprehensive tests:
 - Unit tests for all major components (buffer, TLS, DTLS, HTTP, HTTP/2, XMPP,
   Minecraft, table, address, config, resolver, binder, seccomp)
-- Fuzz tests for TLS, DTLS, HTTP/2, XMPP, Minecraft, hostname, address, config,
-  listener ACL, IPC crypto, and resolver parsers
+- Fuzz tests for the TLS, DTLS, HTTP/1, HTTP/2, XMPP and Minecraft parsers,
+  hostnames, addresses, the configuration and its tokenizer, table lookups,
+  listener ACLs, IPC messages and encryption, and resolver responses
 - Integration tests for end-to-end listener and routing validation
 - Address and configuration parsing tests

@@ -626,6 +626,7 @@ Host header, with white space between Host and the colon or ahead of the
 first header, with a carriage return within a line, with a line that has no
 colon and does not continue the one before, or with a Host header
 continued on the next line: some servers would find another host there.
+An HTTP/2 request whose :authority and host differ is invalid as well.
 The dtls protocol proxies DTLS (TLS over UDP) connections by extracting
 the SNI extension from the DTLS ClientHello, enabling proxying by
 hostname without decryption of DTLS protocols whose clients send SNI,

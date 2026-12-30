@@ -793,7 +793,8 @@ afterthought.
   header, with a carriage return within a line, with a line that has no
   colon and does not continue the one before, or with a `Host` header
   continued on the next line, as some servers would find another host
-  there.
+  there. An HTTP/2 request whose `:authority` and `host` differ is
+  invalid as well.
 - **Regex DoS mitigation**: PCRE2 match limits scale with the lengths
   of the hostname and of the pattern, so a crafted SNI cannot trigger
   catastrophic backtracking while large alternations still match, also
