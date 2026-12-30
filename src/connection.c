@@ -38,6 +38,7 @@
 #include <sys/queue.h>
 #include <sys/types.h>
 #include <sys/socket.h>
+#include <sys/ioctl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <fcntl.h>
@@ -2366,6 +2367,12 @@ connection_idle_cb(struct ev_loop *loop, struct ev_timer *w, int revents __attri
         splice_account(con, ev_now(loop) - con->idle_timeout);
         setsockopt(con->client.watcher.fd, SOL_SOCKET, SO_SPLICE, NULL, 0);
         setsockopt(con->server.watcher.fd, SOL_SOCKET, SO_SPLICE, NULL, 0);
+
+        /* The kernel left what the client did not take in the socket */
+        int waiting = 0;
+        if (ioctl(con->server.watcher.fd, FIONREAD, &waiting) == 0 &&
+                waiting > 0)
+            con->reset_client = 1;
     }
 #endif
 
