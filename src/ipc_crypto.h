@@ -54,6 +54,8 @@ struct ipc_crypto_state {
     uint32_t send_generation;
     uint32_t recv_generation;
     time_t send_key_timestamp;   /* Time when send_key was last derived */
+    double recv_deadline;        /* When ipc_crypto_recv_msg() gives up, on
+                                  * monotonic_now(), or 0 for never */
     enum ipc_crypto_role role;
     EVP_CIPHER_CTX *seal_ctx;    /* Cached context for seal operations */
     EVP_CIPHER_CTX *open_ctx;    /* Cached context for open operations */
@@ -94,7 +96,8 @@ int ipc_crypto_send_may_retry(int error);
  * with errno EBADMSG, the message was refused, or EMFILE, there was no
  * descriptor left for the one it came with, was the message read to its end.
  * After anything else the next read may start within a message, and the
- * channel must not be used any more. */
+ * channel must not be used any more. That includes EAGAIN, a message that was
+ * not there in full by the deadline. */
 int ipc_crypto_recv_msg(struct ipc_crypto_state *state, int sockfd,
         uint8_t *frame, size_t frame_size, uint8_t *plaintext,
         size_t plaintext_size, size_t *plaintext_len, int *received_fd);

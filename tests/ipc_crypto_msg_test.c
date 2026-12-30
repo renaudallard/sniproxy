@@ -10,8 +10,11 @@
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #include "../src/ipc_crypto.h"
+#include "../src/util.h"
 
 #define MAX_PAYLOAD 64
 #define MAX_FRAME (IPC_CRYPTO_OVERHEAD + MAX_PAYLOAD)
@@ -210,6 +213,94 @@ test_too_long(void) {
     close_channel();
 }
 
+/* A descriptor whose message does not come in time is closed again */
+static void
+test_descriptor_without_message(void) {
+    union {
+        struct cmsghdr align;
+        char buf[CMSG_SPACE(sizeof(int))];
+    } control;
+    char byte = 0;
+    struct iovec iov = { &byte, 1 };
+    struct msghdr msg;
+    char got[MAX_PAYLOAD + 1];
+    int fd = -1;
+
+    open_channel();
+    memset(&control, 0, sizeof(control));
+    memset(&msg, 0, sizeof(msg));
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = control.buf;
+    msg.msg_controllen = sizeof(control.buf);
+    struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
+    cmsg->cmsg_level = SOL_SOCKET;
+    cmsg->cmsg_type = SCM_RIGHTS;
+    cmsg->cmsg_len = CMSG_LEN(sizeof(int));
+    memcpy(CMSG_DATA(cmsg), &sockets[0], sizeof(int));
+
+    int next = next_descriptor();
+    assert(sendmsg(sockets[0], &msg, 0) == 1);
+    receiver.recv_deadline = monotonic_now() + 0.05;
+    assert(get(got, &fd) == -1 && errno == EAGAIN && fd == -1);
+    assert(next_descriptor() == next);
+    close_channel();
+}
+
+/* A peer that sends byte by byte cannot stretch the deadline */
+static void
+test_deadline(void) {
+    const struct timespec pause = { 0, 10 * 1000000L };
+    uint8_t frame[MAX_FRAME], part[sizeof(uint32_t) + MAX_FRAME];
+    char got[MAX_PAYLOAD + 1];
+    size_t len = 0;
+
+    open_channel();
+    assert(ipc_crypto_seal(&sender, (const uint8_t *)"slow", 4, frame,
+                sizeof(frame), &len) == 0);
+    uint32_t net = htonl((uint32_t)len);
+    memcpy(part, &net, sizeof(net));
+    memcpy(part + sizeof(net), frame, len);
+    len += sizeof(net);
+
+    for (int in_time = 0; in_time < 2; in_time++) {
+        pid_t pid = fork();
+        assert(pid >= 0);
+        if (pid == 0) {
+            for (size_t i = 0; i < len; i++) {
+                if (write(sockets[0], part + i, 1) != 1)
+                    _exit(1);
+                nanosleep(&pause, NULL);
+            }
+            _exit(0);
+        }
+
+        double start = monotonic_now();
+        receiver.recv_deadline = start + (in_time ? 20.0 : 0.1);
+        int rc = get(got, NULL);
+        int error = errno;
+        double took = monotonic_now() - start;
+        if (in_time) {
+            assert(rc == 1 && strcmp(got, "slow") == 0);
+        } else {
+            assert(rc == -1 && error == EAGAIN);
+            assert(took >= 0.1 && took < 0.4);
+        }
+
+        /* Drop what is left of the first one */
+        assert(waitpid(pid, NULL, 0) == pid);
+        while (recv(sockets[1], frame, sizeof(frame), MSG_DONTWAIT) > 0)
+            ;
+    }
+
+    /* Once it has passed, only what is there already is read */
+    receiver.recv_deadline = monotonic_now();
+    assert(get(got, NULL) == -1 && errno == EAGAIN);
+    assert(put("there", -1) == 0);
+    expect("there", 0);
+    close_channel();
+}
+
 int
 main(void) {
     assert(ipc_crypto_system_init() == 0);
@@ -220,6 +311,8 @@ main(void) {
     test_refused();
     test_out_of_step();
     test_too_long();
+    test_descriptor_without_message();
+    test_deadline();
 
     return 0;
 }

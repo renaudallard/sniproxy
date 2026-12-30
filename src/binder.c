@@ -38,7 +38,6 @@
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
-#include <sys/time.h>
 #include <sys/wait.h>
 #include <netinet/in.h>
 #include <sys/un.h>
@@ -263,9 +262,11 @@ static int
 binder_recv_reply(uint8_t *reply, size_t reply_size, size_t *reply_len,
         int *received_fd) {
     uint8_t frame[BINDER_IPC_MAX_FRAME];
-    struct timespec start, now;
 
-    clock_gettime(CLOCK_MONOTONIC, &start);
+    /* A binder that does not answer, stopped or stuck, or that sends one
+     * byte after the other, must not block the main loop for good */
+    binder_crypto_parent.recv_deadline = monotonic_now() +
+            BINDER_REPLY_TIMEOUT;
     for (int logged = 0; logged < BINDER_MAX_LOG_FRAMES; logged++) {
         int rc = ipc_crypto_recv_msg(&binder_crypto_parent, binder_sock,
                 frame, sizeof(frame), reply, reply_size, reply_len,
@@ -275,13 +276,6 @@ binder_recv_reply(uint8_t *reply, size_t reply_size, size_t *reply_len,
             return rc;
 
         log_helper_message("binder", reply[1], reply + 2, *reply_len - 2);
-
-        /* The timeout of the socket starts again with each message */
-        clock_gettime(CLOCK_MONOTONIC, &now);
-        if (now.tv_sec - start.tv_sec >= BINDER_REPLY_TIMEOUT) {
-            errno = EAGAIN;
-            return -1;
-        }
     }
 
     err("binder sent too many messages without an answer");
@@ -297,6 +291,7 @@ binder_drain_log(void) {
     int saved_errno = errno;
     struct pollfd pfd = { .fd = binder_sock, .events = POLLIN };
 
+    binder_crypto_parent.recv_deadline = monotonic_now();
     for (int i = 0; binder_sock >= 0 && i < BINDER_MAX_LOG_FRAMES &&
             poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN); i++) {
         uint8_t frame[BINDER_IPC_MAX_FRAME];
@@ -431,12 +426,6 @@ binder_spawn_child(void) {
     binder_sock = sockets[0];
     binder_pid = pid;
 
-    /* A binder that does not answer, stopped or stuck, must not block
-     * the main loop for good */
-    struct timeval reply_timeout = { BINDER_REPLY_TIMEOUT, 0 };
-    if (setsockopt(binder_sock, SOL_SOCKET, SO_RCVTIMEO, &reply_timeout,
-                sizeof(reply_timeout)) < 0)
-        warn("binder: setsockopt SO_RCVTIMEO failed: %s", strerror(errno));
     if (ipc_crypto_channel_init(&binder_crypto_parent, BINDER_IPC_CHANNEL_ID,
                 IPC_CRYPTO_ROLE_PARENT) < 0) {
         err("Failed to initialize binder IPC crypto");

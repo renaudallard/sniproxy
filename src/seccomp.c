@@ -409,19 +409,7 @@ allow_setsockopt(scmp_filter_ctx ctx, const int *options, size_t option_count,
 static int
 allow_main_setsockopt(scmp_filter_ctx ctx) {
     static const int options[] = {
-        SO_REUSEADDR, SO_REUSEPORT, SO_KEEPALIVE, SO_LINGER, SO_RCVTIMEO,
-        /* A 32-bit libc tries the form with a 64-bit time, and falls back
-         * to the other when the kernel, older than 5.1, does not know it.
-         * musl names neither: these are the kernel's numbers. */
-#if defined(SO_RCVTIMEO_OLD) && defined(SO_RCVTIMEO_NEW)
-        SO_RCVTIMEO_OLD, SO_RCVTIMEO_NEW,
-#elif defined(__mips__)
-        0x1006, 66,
-#elif defined(__powerpc__)
-        18, 66,
-#else
-        20, 66,
-#endif
+        SO_REUSEADDR, SO_REUSEPORT, SO_KEEPALIVE, SO_LINGER,
     };
     static const int refused[] = { SO_MARK, SO_PRIORITY };
 

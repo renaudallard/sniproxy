@@ -28,6 +28,7 @@
 #include <string.h>
 #include <errno.h>
 #include <limits.h>
+#include <poll.h>
 #include <arpa/inet.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
@@ -492,6 +493,7 @@ ipc_crypto_channel_init(struct ipc_crypto_state *state, uint32_t channel_id,
         return -1;
 
     state->channel_id = channel_id;
+    state->recv_deadline = 0.0;
     state->seal_ctx = EVP_CIPHER_CTX_new();
     state->open_ctx = EVP_CIPHER_CTX_new();
     if (state->seal_ctx == NULL || state->open_ctx == NULL ||
@@ -893,6 +895,24 @@ ipc_crypto_drain_fds(const struct msghdr *msg, int *out_fd) {
     }
 }
 
+/* Wait for data until the deadline, and no longer after it: then only what is
+ * there already is read. SO_RCVTIMEO would not do, as with MSG_WAITALL
+ * OpenBSD starts it again with each byte. */
+static int
+ipc_crypto_wait_data(int sockfd, double deadline) {
+    struct pollfd pfd = { .fd = sockfd, .events = POLLIN };
+
+    for (;;) {
+        double left = deadline - monotonic_now();
+        int rc = poll(&pfd, 1, left > 0 ? (int)(left * 1000) + 1 : 0);
+
+        if (rc > 0 || (rc < 0 && errno != EINTR))
+            return 1;
+        if (rc == 0 && left <= 0)
+            return 0;
+    }
+}
+
 /* Fill buf from the socket, and take the descriptor that comes with it. On
  * the BSDs a read fails when there is no descriptor left for that one: it is
  * gone then, but not the data, which the next read returns. Linux returns
@@ -901,9 +921,14 @@ ipc_crypto_drain_fds(const struct msghdr *msg, int *out_fd) {
  * caller of bind_socket() has just closed a socket, and the logger has only
  * its logs open. */
 static ssize_t
-ipc_crypto_recv_all(int sockfd, void *buf, size_t len, int *fd, int *lost) {
-    for (;;) {
-        struct iovec iov = { .iov_base = buf, .iov_len = len };
+ipc_crypto_recv_all(int sockfd, double deadline, void *buf, size_t len,
+        int *fd, int *lost) {
+    size_t done = 0;
+
+    while (done < len) {
+        struct iovec iov = {
+            .iov_base = (uint8_t *)buf + done, .iov_len = len - done
+        };
         union ipc_fd_control control_buf;
         struct msghdr msg;
         memset(&msg, 0, sizeof(msg));
@@ -912,7 +937,12 @@ ipc_crypto_recv_all(int sockfd, void *buf, size_t len, int *fd, int *lost) {
         msg.msg_control = control_buf.buf;
         msg.msg_controllen = sizeof(control_buf.buf);
 
-        ssize_t ret = recvmsg(sockfd, &msg, MSG_WAITALL);
+        if (deadline > 0 && !ipc_crypto_wait_data(sockfd, deadline)) {
+            errno = EAGAIN;
+            return -1;
+        }
+
+        ssize_t ret = recvmsg(sockfd, &msg, deadline > 0 ? 0 : MSG_WAITALL);
         if (ret < 0 && errno == EINTR)
             continue;
         if (ret < 0 && (errno == EMSGSIZE || errno == EMFILE) && !*lost) {
@@ -920,13 +950,17 @@ ipc_crypto_recv_all(int sockfd, void *buf, size_t len, int *fd, int *lost) {
             continue;
         }
         /* On error the control buffer is garbage */
-        if (ret > 0) {
-            ipc_crypto_drain_fds(&msg, fd);
-            if (msg.msg_flags & (MSG_TRUNC | MSG_CTRUNC))
-                *lost = 1;
-        }
-        return ret;
+        if (ret < 0)
+            return -1;
+        if (ret == 0)
+            break;
+        ipc_crypto_drain_fds(&msg, fd);
+        if (msg.msg_flags & (MSG_TRUNC | MSG_CTRUNC))
+            *lost = 1;
+        done += (size_t)ret;
     }
+
+    return (ssize_t)done;
 }
 
 int
@@ -947,10 +981,12 @@ ipc_crypto_recv_msg(struct ipc_crypto_state *state, int sockfd,
 
     /* The sender packs length, frame and descriptor into one sendmsg(), so
      * the descriptor comes with the length */
-    ssize_t ret = ipc_crypto_recv_all(sockfd, &frame_len_net,
-            sizeof(frame_len_net), &fd, &lost);
-    if (ret <= 0)
-        return (int)ret;
+    ssize_t ret = ipc_crypto_recv_all(sockfd, state->recv_deadline,
+            &frame_len_net, sizeof(frame_len_net), &fd, &lost);
+    if (ret < 0)
+        goto fail;
+    if (ret == 0)
+        return 0;
 
     size_t frame_len = ntohl(frame_len_net);
     if ((size_t)ret != sizeof(frame_len_net) || frame_len == 0 ||
@@ -959,9 +995,11 @@ ipc_crypto_recv_msg(struct ipc_crypto_state *state, int sockfd,
         goto fail;
     }
 
-    ret = ipc_crypto_recv_all(sockfd, frame, frame_len, &fd, &lost);
+    ret = ipc_crypto_recv_all(sockfd, state->recv_deadline, frame, frame_len,
+            &fd, &lost);
     if (ret < 0 || (size_t)ret != frame_len) {
-        errno = EPROTO;
+        if (ret >= 0 || (errno != EAGAIN && errno != EWOULDBLOCK))
+            errno = EPROTO;
         goto fail;
     }
 
