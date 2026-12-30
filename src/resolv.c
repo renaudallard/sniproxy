@@ -3406,6 +3406,9 @@ resolver_child_dot_arecvfrom(ares_socket_t fd, void *buffer, size_t len, int fla
 #ifdef RESOLVER_DOT_CHECK_ANSWERS
         sock->in_len += (size_t)ret;
         passed = resolver_child_dot_pass_answers(sock, buffer, len);
+        /* The rest of an answer is waited for as well */
+        if (sock->in_len > sock->in_checked)
+            sock->waiting = monotonic_now();
         if (passed == 0) {
             errno = EWOULDBLOCK;
             return -1;
