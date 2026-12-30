@@ -2139,9 +2139,8 @@ accept_resolver_search(struct ResolverConfig *resolver, const char *search) {
         err("Empty resolver search domain");
         return -1;
     }
-    /* "." alone is the root, but no other name has an empty label */
-    if ((search[0] == '.' && search[1] != '\0') ||
-            strstr(search, "..") != NULL) {
+    /* "." alone is the root */
+    if (strcmp(search, ".") != 0 && !valid_hostname(search)) {
         err("Invalid resolver search domain '%s'", search);
         return -1;
     }

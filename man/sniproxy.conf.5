@@ -419,7 +419,9 @@ Multiple \fBnameserver\fR directives may be supplied. Optional
 them: a hostname with at least as many dots as the ndots option there
 (1 by default) is first looked up as it is, and the search domains are
 appended in turn only if there is no such name; a hostname with fewer dots
-is tried with the search domains first. Unlike the system resolver may, the
+is tried with the search domains first. A search domain that is no hostname,
+such as one with a space, is refused, as it would end each search.
+Unlike the system resolver may, the
 search does not go on past a name whose servers fail or refuse the query.
 The search domains only apply to the hostnames
 of the configuration: a name a client asks a \fB*\fR table entry for

@@ -678,6 +678,14 @@ test_directives(void) {
         { "resolver { search .. }\n", 0 },
         { "resolver { search .example.com }\n", 0 },
         { "resolver { search example..com }\n", 0 },
+        { "resolver { search \"a b\" }\n", 0 },
+        { "resolver { search \"(\" }\n", 0 },
+        { "resolver { search \303\251.example }\n", 0 },
+        { "resolver { search xn--9ca.example }\n", 1 },
+        { "resolver { search _tcp.example }\n", 1 },
+        { "resolver { search "
+            "a123456789012345678901234567890123456789012345678901234567890123"
+            ".example }\n", 0 },
     };
 
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {

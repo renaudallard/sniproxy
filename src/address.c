@@ -64,8 +64,6 @@ static const char valid_label_bytes[] =
 "-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz";
 
 
-static int valid_hostname(const char *);
-
 static struct Address *
 apply_port_if_needed(struct Address *addr, int has_port, uint16_t port) {
     if (addr != NULL && has_port)
@@ -656,7 +654,7 @@ is_numeric(const char *s) {
     return *endptr == '\0'; /* entire string was numeric */
 }
 
-static int
+int
 valid_hostname(const char *hostname) {
     size_t hostname_len = strlen(hostname);
     if (hostname_len < 1 || hostname_len > 255)
