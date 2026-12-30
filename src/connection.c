@@ -845,6 +845,20 @@ server_socket_open(const struct Connection *con) {
         con->state == CLIENT_CLOSED;
 }
 
+/* The BSDs give EPIPE for the send on a connection that failed, and leave
+ * the reason, such as a refused connection, in the socket */
+static int
+send_error(int fd, int error) {
+    int reason;
+    socklen_t len = sizeof(reason);
+
+    if (error == EPIPE && getsockopt(fd, SOL_SOCKET, SO_ERROR, &reason,
+                &len) == 0 && reason != 0)
+        return reason;
+
+    return error;
+}
+
 /*
  * Main client callback: this is used by both the client and server watchers
  *
@@ -945,10 +959,12 @@ connection_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
             reset_idle_timer(con, loop);
 
         if (bytes_transmitted < 0 && !IS_TEMPORARY_SOCKERR(errno)) {
+            int error = send_error(w->fd, errno);
+
             if (is_client) {
-                client_failed(con, loop, errno);
+                client_failed(con, loop, error);
             } else {
-                warn_backend_failed(con, strerror(errno));
+                warn_backend_failed(con, strerror(error));
                 read_server_rest(con, loop);
                 server_failed(con, loop);
             }
