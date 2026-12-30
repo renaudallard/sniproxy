@@ -2347,6 +2347,8 @@ connection_idle_cb(struct ev_loop *loop, struct ev_timer *w, int revents __attri
             ev_timer_start(loop, &con->idle_timer);
             return;
         }
+        finish_connection(con, loop);
+        return;
     }
 
     warn("Closing idle connection from %s after %.0f seconds without activity",
