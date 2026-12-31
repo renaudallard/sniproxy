@@ -613,7 +613,8 @@ udp_send_from(int fd, const void *buf, size_t len,
 
     ssize_t sent = sendmsg(fd, &msg, 0);
     if (sent < 0 && msg.msg_control != NULL &&
-            (errno == EADDRNOTAVAIL || errno == EINVAL)) {
+            (errno == EADDRNOTAVAIL || errno == EINVAL ||
+             errno == ENETUNREACH)) {
         msg.msg_control = NULL;
         msg.msg_controllen = 0;
         sent = sendmsg(fd, &msg, 0);
