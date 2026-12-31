@@ -953,7 +953,8 @@ reload_config(struct Config *config, struct ev_loop *loop) {
                 err("The binder knows %d listener addresses at most: a "
                         "privileged one past them cannot be bound",
                         BINDER_MAX_ALLOWED);
-            else
+            /* The binder has ended, and the next one is given the address */
+            else if (errno != EPIPE && errno != ECONNRESET)
                 err("Failed to register listener address with binder; "
                         "binding privileged addresses may fail");
         }
