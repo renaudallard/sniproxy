@@ -278,7 +278,8 @@ test_mapped_acl_rule(void) {
     return 0;
 }
 
-/* A prefix may end within a byte */
+/* A prefix may end within a byte, and one of 96 bits or more is still one
+ * of IPv6 unless its address is an IPv4-mapped one */
 static int
 test_acl_prefix(void) {
     struct Config *config = load_test_config(
@@ -286,6 +287,7 @@ test_acl_prefix(void) {
             "    proto http\n"
             "    acl deny_except {\n"
             "        2001:db8:80::/41\n"
+            "        2001:db8:1::c633:6400/120\n"
             "        192.0.2.64/26\n"
             "    }\n"
             "}\n"
@@ -302,6 +304,9 @@ test_acl_prefix(void) {
             acl_allows(listener, AF_INET6, "2001:db8:ff:ffff::1") &&
             !acl_allows(listener, AF_INET6, "2001:db8:7f:ffff::1") &&
             !acl_allows(listener, AF_INET6, "2001:db8:100::1") &&
+            acl_allows(listener, AF_INET6, "2001:db8:1::c633:64ff") &&
+            !acl_allows(listener, AF_INET6, "2001:db8:1::c633:6500") &&
+            !acl_allows(listener, AF_INET, "198.51.100.1") &&
             acl_allows(listener, AF_INET, "192.0.2.64") &&
             acl_allows(listener, AF_INET, "192.0.2.127") &&
             !acl_allows(listener, AF_INET, "192.0.2.63") &&
@@ -311,6 +316,49 @@ test_acl_prefix(void) {
     if (!ok) {
         fprintf(stderr, "ACL prefixes were not applied to their last bit\n");
         return 1;
+    }
+
+    return 0;
+}
+
+/* The version of the PROXY protocol a fallback is sent */
+static int
+test_fallback_proxy_header(void) {
+    static const struct {
+        const char *text;
+        enum proxy_protocol_mode mode;
+    } cases[] = {
+        { "", PROXY_PROTOCOL_NONE },
+        { " proxy", PROXY_PROTOCOL_V1 },
+        { " proxy_protocol", PROXY_PROTOCOL_V1 },
+        { " proxy_protocol_v2", PROXY_PROTOCOL_V2 },
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char text[256];
+        snprintf(text, sizeof(text),
+                "listen 127.0.0.1 8080 {\n"
+                "    proto http\n"
+                "    fallback 192.0.2.1:80%s\n"
+                "}\n"
+                "table {\n"
+                "    localhost 127.0.0.1 8081\n"
+                "}\n", cases[i].text);
+
+        struct Config *config = load_test_config(text);
+        if (config == NULL) {
+            fprintf(stderr, "fallback with '%s' was refused\n",
+                    cases[i].text);
+            return 1;
+        }
+        enum proxy_protocol_mode mode =
+                SLIST_FIRST(&config->listeners)->fallback_use_proxy_header;
+        free_config(config, EV_DEFAULT);
+        if (mode != cases[i].mode) {
+            fprintf(stderr, "fallback with '%s' has mode %d\n",
+                    cases[i].text, (int)mode);
+            return 1;
+        }
     }
 
     return 0;
@@ -686,6 +734,13 @@ test_directives(void) {
         { "resolver { nameserver [2001:db8::1]:0 }\n", 0 },
         { "resolver { nameserver dot://192.0.2.1/dns.example }\n", 1 },
         { "resolver { nameserver dot://192.0.2.1:0/dns.example }\n", 0 },
+        { "resolver { nameserver dot://192.0.2.1/192.0.2.2 }\n", 0 },
+        { "resolver { nameserver dot://192.0.2.1/insecure }\n", 1 },
+        { "resolver { nameserver dot://dns.example/insecure }\n", 0 },
+        { "resolver { nameserver dot://dns.example/other.example }\n", 1 },
+        { "resolver { nameserver dot://192.0.2.1/dns.example/tls1.1 }\n", 0 },
+        { "resolver { nameserver dot://192.0.2.1/dns.example/tls1.2 }\n", 1 },
+        { "resolver { nameserver dot://192.0.2.1/insecure/tls1.3 }\n", 1 },
         { "resolver { nameserver dot://dns.example:0 }\n", 0 },
         { "resolver { search example.com }\n", 1 },
         { "resolver { search example.com. }\n", 1 },
@@ -835,6 +890,9 @@ int main(int argc, char **argv) {
         return 1;
 
     if (test_mapped_acl_rule() != 0)
+        return 1;
+
+    if (test_fallback_proxy_header() != 0)
         return 1;
 
     if (test_acl_prefix() != 0)
