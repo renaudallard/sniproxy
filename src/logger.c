@@ -1699,6 +1699,12 @@ write_all(int fd, const char *text, size_t len) {
     return done;
 }
 
+/* For what goes to no log. It is lost when there is no room for it. */
+void
+write_to_stderr(const char *text) {
+    (void)write_all(STDERR_FILENO, text, strlen(text));
+}
+
 /* Whether a file was emptied, or replaced by a new one, since a line was
  * cut in it */
 static int

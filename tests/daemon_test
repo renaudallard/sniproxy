@@ -11,7 +11,9 @@ use File::Basename;
 use lib dirname (__FILE__);
 use TestUtils;
 use File::Temp;
+use IO::Handle;
 use IO::Socket::INET;
+use POSIX qw(:sys_wait_h);
 
 # Root only makes a pidfile where no one else can write
 my ($root_dir) = $> == 0 ? grep(-d, '/run', '/var/run') : ();
@@ -24,13 +26,13 @@ if ($> == 0) {
 my $pidfile = "$dir/pid";
 my $said;
 my @daemons;
+my @unread;    # kept open, or a write to them would fail
 
 END {
     kill 9, @daemons;
 }
 
-# Start sniproxy on a port and return how the command ended
-sub start($) {
+sub write_config($) {
     my $port = shift;
     my $config = "$dir/$port.conf";
 
@@ -54,6 +56,13 @@ END
     close($fh);
     chmod(0600, $config);
 
+    return $config;
+}
+
+# Start sniproxy on a port and return how the command ended
+sub start($) {
+    my $config = write_config(shift);
+
     # What reads its output is not to wait for the daemon
     local $SIG{ALRM} = sub { die "the command does not end\n" };
     alarm(30);
@@ -66,6 +75,40 @@ END
     alarm(0);
 
     return $?;
+}
+
+# Whether a child ends by itself within ten seconds
+sub ended($) {
+    my $pid = shift;
+
+    for (1 .. 100) {
+        return 1 if waitpid($pid, WNOHANG);
+        select(undef, undef, undef, 0.1);
+    }
+    kill(9, $pid);
+    waitpid($pid, 0);
+    return 0;
+}
+
+# Start sniproxy with a standard error that is full
+sub start_unread {
+    pipe(my $reader, my $writer) or die "pipe: $!\n";
+    binmode($writer);
+    $writer->blocking(0);
+    for my $size (512, 1) {
+        1 while syswrite($writer, 'x' x $size);
+    }
+    $writer->blocking(1);
+
+    my $pid = fork();
+    defined $pid or die "fork: $!\n";
+    if ($pid == 0) {
+        open(STDERR, '>&', $writer) or POSIX::_exit(0);
+        exec(@ARGV, '../src/sniproxy', @_) or POSIX::_exit(0);
+    }
+    push(@unread, $reader);
+
+    return $pid;
 }
 
 sub pid_in_file {
@@ -140,6 +183,13 @@ $said =~ /did not start, see its error log/
     or die "the second one does not say that it did not start: '$said'\n";
 listens($port) or die "the first one ended\n";
 !listens($other_port) or die "the second one serves\n";
+
+# Nor does it wait to say so when nobody reads what it says
+for my $mode ([], ['-f']) {
+    ended(start_unread(@$mode, '-c', "$dir/$port.conf"))
+        or die "a failed start '@$mode' waits for the reader of standard error\n";
+    $? != 0 or die "a failed start '@$mode' ended with 0\n";
+}
 
 unlink($pidfile) or die "unlink: $!\n";
 start($other_port) == 0 or die "none starts once the pidfile is gone\n";

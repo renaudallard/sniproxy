@@ -480,7 +480,7 @@ main(int argc, char **argv) {
                 break;
             case 'd': /* debug */
                 set_resolver_debug(1);
-                fprintf(stderr, "Resolver debug logging enabled\n");
+                write_to_stderr("Resolver debug logging enabled\n");
                 break;
             default:
                 err("Invalid command line arguments");
@@ -922,7 +922,7 @@ use_error_log(void) {
 static void
 tell_failed_start(void) {
     if (getpid() == starting_pid)
-        fprintf(stderr, "sniproxy did not start, see its error log\n");
+        write_to_stderr("sniproxy did not start, see its error log\n");
 }
 
 static void
@@ -945,7 +945,7 @@ daemonize(void) {
         while ((len = read(ready[0], &byte, 1)) < 0 && errno == EINTR)
             ;
         if (len != 1)
-            fprintf(stderr, "sniproxy did not start, see its error log, "
+            write_to_stderr("sniproxy did not start, see its error log, "
                     "or run it with -f if it has none\n");
         _exit(len == 1 ? EXIT_SUCCESS : EXIT_FAILURE);
     }
