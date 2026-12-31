@@ -64,7 +64,7 @@ sni_parse_server_name_extension(const uint8_t *data, size_t data_len,
 
     while (pos < data_len) {
         size_t remaining = data_len - pos;
-        if (remaining <= 3)
+        if (remaining < 3)
             break;
         len = ((size_t)data[pos + 1] << 8) +
             (size_t)data[pos + 2];

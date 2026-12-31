@@ -991,6 +991,34 @@ test_no_extensions(void) {
     tls_set_min_client_hello_version(3, 3);
 }
 
+/* An entry of an unknown type, wherever it is in the list of names, is
+ * passed over even when it is empty */
+static void
+test_unknown_name_type(void) {
+    static const unsigned char last[] = {
+        0x00, 0x00, 0x00, 0x05, 0x00, 0x03, 0x01, 0x00, 0x00,
+    };
+    static const unsigned char first[] = {
+        0x00, 0x00, 0x00, 0x11, 0x00, 0x0f, 0x01, 0x00, 0x00,
+        0x00, 0x00, 0x09, 'l', 'o', 'c', 'a', 'l', 'h', 'o', 's', 't',
+    };
+    unsigned char hello[128];
+    char *hostname = NULL;
+
+    size_t len = build_client_hello_header(hello, sizeof(last));
+    memcpy(hello + len, last, sizeof(last));
+    assert(tls_protocol->parse_packet((const char *)hello,
+                len + sizeof(last), &hostname) == -2);
+    assert(hostname == NULL);
+
+    len = build_client_hello_header(hello, sizeof(first));
+    memcpy(hello + len, first, sizeof(first));
+    assert(tls_protocol->parse_packet((const char *)hello,
+                len + sizeof(first), &hostname) == 9);
+    assert(strcmp(hostname, "localhost") == 0);
+    free(hostname);
+}
+
 /* Handshake records that cannot carry a ClientHello in full */
 static void
 test_records(void) {
@@ -1302,6 +1330,7 @@ int main(void) {
     }
 
     test_no_extensions();
+    test_unknown_name_type();
     test_records();
 
     return 0;
