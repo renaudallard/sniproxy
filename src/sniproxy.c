@@ -411,6 +411,9 @@ main(int argc, char **argv) {
             continue;
 
         int devnull = open("/dev/null", fd == 0 ? O_RDONLY : O_WRONLY);
+        /* Whatever keeps the number taken, where there is no /dev */
+        if (devnull < 0)
+            devnull = socket(AF_UNIX, SOCK_DGRAM, 0);
         if (devnull >= 0 && devnull != fd) {
             (void)dup2(devnull, fd);
             close(devnull);
