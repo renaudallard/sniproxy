@@ -36,6 +36,7 @@ sub read_all($) {
 # arrived. Any other request gets the start of an answer, then a reset.
 sub backend($) {
     my $port = shift;
+    $SIG{PIPE} = 'IGNORE';
     my $server = IO::Socket::INET->new(LocalAddr => '127.0.0.1',
                                        LocalPort => $port,
                                        Listen => 5,
@@ -77,6 +78,17 @@ sub relay($$) {
 
 sub worker($) {
     my $port = shift;
+
+    # The backend, which serves one connection at a time, is told when a
+    # client is gone that ends its connection with a reset
+    my $gone = IO::Socket::INET->new(PeerAddr => '127.0.0.1',
+                                     PeerPort => $port)
+        or die "couldn't connect $!";
+    print $gone "GET / HTTP/1.0\r\nHost: localhost\r\n\r\n";
+    $gone->flush();
+    sleep 1;
+    $gone->setsockopt(SOL_SOCKET, SO_LINGER, pack('ii', 1, 0));
+    $gone->close();
 
     my ($answer, $reset) = relay($port, $upload);
     die "1 MiB each way: got " . length($answer) . " bytes, " .
