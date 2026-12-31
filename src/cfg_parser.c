@@ -101,14 +101,11 @@ parse_config_depth(void *context, FILE *cfg, const struct Keyword *grammar,
                     const struct Keyword *next_keyword =
                             find_keyword(grammar, buffer);
                     if (next_keyword) {
-                        if (keyword && sub_context) {
-                            /* previous keyword never finalized */
-                            warn("%s without a block before %s is ignored",
-                                    keyword->keyword, buffer);
-                            cleanup_keyword_context(keyword, sub_context);
-                            keyword = NULL;
-                            sub_context = NULL;
-                        }
+                        /* It ends the one before it as a new line does */
+                        result = finish_keyword(context, keyword, sub_context,
+                                keyword_args);
+                        if (result <= 0)
+                            return result;
 
                         keyword = next_keyword;
                         keyword_args = 0;
