@@ -199,7 +199,7 @@ static const char *const logger_network_syscalls[] = {
  * accept4, recvfrom, sendmmsg, recvmmsg, getsockname, getpeername, and
  * socketpair (created in the parent before fork). */
 static const char *const binder_network_syscalls[] = {
-    "bind", "setsockopt",
+    "bind",
     "send",
     NULL,
 };
@@ -444,25 +444,43 @@ allow_clone(scmp_filter_ctx ctx) {
     return seccomp_rule_add(ctx, SCMP_ACT_ERRNO(ENOSYS), nr, 0);
 }
 
+/* Where libc sets options through socketcall(2), as on i386 and s390x, the
+ * arguments are behind a pointer the filter cannot follow: setsockopt() stays
+ * allowed there */
+static int
+allow_socketcall_setsockopt(scmp_filter_ctx ctx) {
+    return seccomp_rule_add(ctx, SCMP_ACT_ALLOW, SCMP_SYS(socketcall), 1,
+            SCMP_A0(SCMP_CMP_EQ, SYS_SETSOCKOPT));
+}
+
+/* One option of setsockopt(). Only the low 32 bits of the level and option
+ * are compared, as the kernel reads no more of these int arguments, and only
+ * for equality, so that no value the rules do not name gets past them. */
+static int
+add_setsockopt_rule(scmp_filter_ctx ctx, uint32_t action, int level,
+        int option) {
+    int nr = seccomp_syscall_resolve_name("setsockopt");
+    int rc;
+
+    if (nr == __NR_SCMP_ERROR)
+        return 0;
+
+    rc = seccomp_rule_add(ctx, action, nr, 2,
+            SCMP_A1(SCMP_CMP_MASKED_EQ, 0xffffffff, level),
+            SCMP_A2(SCMP_CMP_MASKED_EQ, 0xffffffff, option));
+    return rc == -EEXIST ? 0 : rc;
+}
+
 /* setsockopt() at the IP, IPv6 and TCP levels, and at the socket level
- * with the options given only, refused ones failing with EPERM. Only the
- * low 32 bits of the level and option are compared, as the kernel reads
- * no more of these int arguments, and only for equality, so that no value
- * the rules do not name gets past them; the rules do not overlap, as
- * libseccomp lets a rule without conditions win over one with conditions
- * whatever their actions. */
+ * with the options given only, refused ones failing with EPERM. The rules do
+ * not overlap, as libseccomp lets a rule without conditions win over one with
+ * conditions whatever their actions. */
 static int
 allow_setsockopt(scmp_filter_ctx ctx, const int *options, size_t option_count,
         const int *refused, size_t refused_count) {
     static const int levels[] = { IPPROTO_IP, IPPROTO_IPV6, IPPROTO_TCP };
     int nr = seccomp_syscall_resolve_name("setsockopt");
-    int rc;
-
-    /* Where libc sets options through socketcall(2), as on i386 and s390x,
-     * the arguments are behind a pointer the filter cannot follow: the
-     * call stays allowed there */
-    rc = seccomp_rule_add(ctx, SCMP_ACT_ALLOW, SCMP_SYS(socketcall), 1,
-            SCMP_A0(SCMP_CMP_EQ, SYS_SETSOCKOPT));
+    int rc = allow_socketcall_setsockopt(ctx);
 
     if (nr == __NR_SCMP_ERROR)
         return rc;
@@ -470,16 +488,11 @@ allow_setsockopt(scmp_filter_ctx ctx, const int *options, size_t option_count,
     for (size_t i = 0; rc == 0 && i < sizeof(levels) / sizeof(levels[0]); i++)
         rc = seccomp_rule_add(ctx, SCMP_ACT_ALLOW, nr, 1,
                 SCMP_A1(SCMP_CMP_MASKED_EQ, 0xffffffff, levels[i]));
-    for (size_t i = 0; (rc == 0 || rc == -EEXIST) && i < option_count; i++)
-        rc = seccomp_rule_add(ctx, SCMP_ACT_ALLOW, nr, 2,
-                SCMP_A1(SCMP_CMP_MASKED_EQ, 0xffffffff, SOL_SOCKET),
-                SCMP_A2(SCMP_CMP_MASKED_EQ, 0xffffffff, options[i]));
-    if (rc == -EEXIST)
-        rc = 0;
+    for (size_t i = 0; rc == 0 && i < option_count; i++)
+        rc = add_setsockopt_rule(ctx, SCMP_ACT_ALLOW, SOL_SOCKET, options[i]);
     for (size_t i = 0; rc == 0 && i < refused_count; i++)
-        rc = seccomp_rule_add(ctx, SCMP_ACT_ERRNO(EPERM), nr, 2,
-                SCMP_A1(SCMP_CMP_MASKED_EQ, 0xffffffff, SOL_SOCKET),
-                SCMP_A2(SCMP_CMP_MASKED_EQ, 0xffffffff, refused[i]));
+        rc = add_setsockopt_rule(ctx, SCMP_ACT_ERRNO(EPERM), SOL_SOCKET,
+                refused[i]);
 
     return rc;
 }
@@ -511,6 +524,28 @@ allow_resolver_setsockopt(scmp_filter_ctx ctx) {
 
     return allow_setsockopt(ctx, options, sizeof(options) / sizeof(options[0]),
             refused, sizeof(refused) / sizeof(refused[0]));
+}
+
+/* The binder, with what it sets on a socket before it binds it and nothing
+ * else. It could keep a copy of one it hands over, and the connections
+ * accepted there take its options: with SO_LINGER the main process would wait
+ * in close(), and with IP_RECVERR on a dtls listener it would go round for
+ * errors nobody reads. */
+static int
+allow_binder_setsockopt(scmp_filter_ctx ctx) {
+    int rc = allow_socketcall_setsockopt(ctx);
+
+    if (rc == 0)
+        rc = add_setsockopt_rule(ctx, SCMP_ACT_ALLOW, SOL_SOCKET,
+                SO_REUSEADDR);
+    if (rc == 0)
+        rc = add_setsockopt_rule(ctx, SCMP_ACT_ALLOW, SOL_SOCKET,
+                SO_REUSEPORT);
+    if (rc == 0)
+        rc = add_setsockopt_rule(ctx, SCMP_ACT_ALLOW, IPPROTO_IPV6,
+                IPV6_V6ONLY);
+
+    return rc;
 }
 
 /* The binder: recvmsg() on its IPC socket, which the child setup makes
@@ -849,6 +884,7 @@ add_rules(scmp_filter_ctx ctx, enum seccomp_process_type type) {
             if ((rc = allow_self_calls(ctx)) < 0 ||
                 (rc = allow_sockets(ctx, SOCKETS_UNIX_STREAM | SOCKETS_INET)) < 0 ||
                 (rc = allow_syscalls(ctx, binder_network_syscalls)) < 0 ||
+                (rc = allow_binder_setsockopt(ctx)) < 0 ||
                 (rc = allow_binder_receive(ctx)) < 0 ||
                 (rc = allow_binder_files(ctx)) < 0 ||
                 (rc = allow_binder_descriptors(ctx)) < 0 ||

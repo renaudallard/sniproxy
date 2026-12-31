@@ -485,6 +485,16 @@ test_binder_files(void) {
     if (sendto(udp, "x", 1, 0, NULL, 0) != -1 || errno != EDESTADDRREQ)
         return 1;
     close(udp);
+
+    int on = 1;
+    int tcp = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (tcp < 0 ||
+            setsockopt(tcp, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on)) != 0 ||
+            setsockopt(tcp, SOL_SOCKET, SO_REUSEPORT, &on, sizeof(on)) != 0)
+        return 1;
+    close(tcp);
+    /* It fails, but is let through, whether there is IPv6 here or not */
+    (void)setsockopt(-1, IPPROTO_IPV6, IPV6_V6ONLY, &on, sizeof(on));
     /* Descriptor 0, its IPC socket, stays */
     errno = 0;
     if (close(0) != -1 || errno != EPERM)
@@ -620,6 +630,25 @@ binder_statfs(void) {
     if (seccomp_install_filter(SECCOMP_PROCESS_BINDER) < 0)
         _exit(1);
     (void)statfs("/", &sfs);
+}
+
+/* What it set on a socket it handed over would hold up the main process */
+static void
+binder_linger(void) {
+    struct linger linger = { .l_onoff = 1, .l_linger = 60 };
+
+    if (seccomp_install_filter(SECCOMP_PROCESS_BINDER) < 0)
+        _exit(1);
+    (void)setsockopt(-1, SOL_SOCKET, SO_LINGER, &linger, sizeof(linger));
+}
+
+static void
+binder_recverr(void) {
+    int on = 1;
+
+    if (seccomp_install_filter(SECCOMP_PROCESS_BINDER) < 0)
+        _exit(1);
+    (void)setsockopt(-1, IPPROTO_IP, IP_RECVERR, &on, sizeof(on));
 }
 
 /* The binder lists no directory */
@@ -937,6 +966,8 @@ main(void) {
 
     if (!socket_multiplexed &&
             (expect_killed(resolver_netlink_netfilter) != 0 ||
+            expect_killed(binder_linger) != 0 ||
+            expect_killed(binder_recverr) != 0 ||
             expect_killed(binder_sendto_address) != 0 ||
             expect_killed(binder_sendmsg_other) != 0 ||
             expect_killed(binder_recvmsg_other) != 0))

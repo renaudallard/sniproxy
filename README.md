@@ -158,12 +158,13 @@ SNIProxy runs as four cooperating processes:
    in a directory that user cannot write needs one already configured
    there, or a restart. Its seccomp filter lets it open directories
    only, list none, connect nowhere, create no Unix datagram socket,
-   move no descriptor and send to no address of its choosing, so that
+   move no descriptor, set only the socket options a listener needs and
+   send to no address of its choosing, so that
    with `CAP_DAC_OVERRIDE` a compromised binder cannot read root's files
    or reach root's Unix sockets, such as a container engine's, nor send
    from a privileged port, except on i386, s390x, ppc64le and other
-   systems where socket(), sendto() and sendmsg() can go through
-   socketcall(2); it could
+   systems where socket(), setsockopt(), sendto() and sendmsg() can go
+   through socketcall(2); it could
    still create a socket node in any directory, and read what any path
    leads to, the size, owner and mode of a file or the target of a
    symbolic link, as its own log lines and realpath() need stat and
@@ -177,9 +178,10 @@ SNIProxy runs as four cooperating processes:
    another user's socket holds, as it would refuse that user: a
    compromised main loop cannot have it take over the port of another
    service. It never binds a multicast group, whose ports the kernel
-   lets root share with any user's socket. Only there could a
-   compromised binder hold up the main loop for good, by making a
-   listening socket it handed over blocking.
+   lets root share with any user's socket. Only there, and on the
+   systems with socketcall(2), could a compromised binder hold up the
+   main loop for good, through the flags or options of a listening socket
+   it handed over.
 3. **`sniproxy-logger`**: writes the log files. The main loop sends it
    log lines over an encrypted, authenticated Unix socket.
 4. **`sniproxy-resolver`**: runs c-ares for async DNS and DNS-over-TLS.
