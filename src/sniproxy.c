@@ -384,6 +384,16 @@ main(int argc, char **argv) {
     early.sa_flags = SA_RESTART;
     (void)sigaction(SIGHUP, &early, NULL);
     (void)sigaction(SIGUSR1, &early, NULL);
+
+    /* The kernel drops a SIGTERM for the first process of a container that
+     * has no handler: hold it back until there is one */
+    sigset_t mask;
+    sigemptyset(&mask);
+    if (getpid() == 1) {
+        sigaddset(&mask, SIGTERM);
+        sigaddset(&mask, SIGINT);
+        (void)sigprocmask(SIG_BLOCK, &mask, NULL);
+    }
     /* A log file or a connection dump reaching a file size limit fails
      * the write with EFBIG instead of killing the process, from the
      * first log line on; the helpers forked later inherit it */
@@ -619,8 +629,6 @@ main(int argc, char **argv) {
     }
     /* Blocked by the first log file root opened. This also clears what the
      * caller may have left blocked. */
-    sigset_t mask;
-    sigemptyset(&mask);
     (void)sigprocmask(SIG_SETMASK, &mask, NULL);
     if (!test_config)
         set_default_logger(config->error_log);
