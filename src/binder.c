@@ -675,6 +675,15 @@ binder_main(int sockfd) {
     setproctitle("sniproxy-binder");
 #endif
 
+    /* First, or what follows could tell syslog only why it failed */
+    if (ipc_crypto_channel_init(&binder_crypto_child, BINDER_IPC_CHANNEL_ID,
+            IPC_CRYPTO_ROLE_CHILD) < 0) {
+        err("binder child: failed to initialize crypto context");
+        binder_child_exit(EXIT_FAILURE);
+    }
+    binder_child_sock = sockfd;
+    logger_forward_to_parent(binder_forward_log);
+
     /* The binder keeps only the capabilities binding needs, whether it
      * was given them or started as root. On Linux root then becomes the
      * user sniproxy runs as; elsewhere it needs root to bind. */
@@ -696,14 +705,6 @@ binder_main(int sockfd) {
         binder_child_exit(EXIT_FAILURE);
     }
 #endif
-
-    if (ipc_crypto_channel_init(&binder_crypto_child, BINDER_IPC_CHANNEL_ID,
-            IPC_CRYPTO_ROLE_CHILD) < 0) {
-        err("binder child: failed to initialize crypto context");
-        binder_child_exit(EXIT_FAILURE);
-    }
-    binder_child_sock = sockfd;
-    logger_forward_to_parent(binder_forward_log);
 
     /* Install seccomp filter after initialization. It lets the binder
      * read nothing, so the time zone its log lines need is loaded first. */
