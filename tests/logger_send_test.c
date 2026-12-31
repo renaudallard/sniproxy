@@ -13,6 +13,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -199,35 +200,51 @@ test_full_log_without_logger(const char *path, const char *rotated,
     logger_ref_put(marks);
 }
 
-/* Standard error may be a terminal whose reader has stopped */
+/* Standard error may be a pipe, a socket or a terminal whose reader has
+ * stopped */
 static void
-test_unread_terminal(const char *path __attribute__((unused)),
+fill_stderr(int reader, int writer) {
+    static char text[65536];
+
+    assert(dup2(writer, STDERR_FILENO) == STDERR_FILENO);
+    logger_open_terminal_again();
+    assert(fcntl(reader, F_SETFL, O_NONBLOCK) == 0);
+
+    alarm(20);
+    for (int round = 0; round < 50; round++) {
+        size_t len = 0;
+
+        for (int i = 0; i < 2000; i++)
+            notice("nobody reads message %0*d", 1 + (i * 37 + round) % 900, i);
+        while (read(reader, text, sizeof(text)) > 0)
+            ;
+        notice("read again");
+        for (ssize_t n; (n = read(reader, text + len,
+                        sizeof(text) - 1 - len)) > 0; )
+            len += (size_t)n;
+        text[len] = '\0';
+        assert(strstr(text, "read again") != NULL);
+        assert(strstr(text, "dropped while nobody read standard error") != NULL);
+    }
+}
+
+static void
+test_unread_stderr(const char *path __attribute__((unused)),
         const char *rotated __attribute__((unused)),
         const char *marks_path __attribute__((unused))) {
-    static char text[65536];
-    size_t len = 0;
-    int master = posix_openpt(O_RDWR | O_NOCTTY);
+    int fds[2];
 
+    assert(pipe(fds) == 0);
+    fill_stderr(fds[0], fds[1]);
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0);
+    fill_stderr(fds[0], fds[1]);
+
+    int master = posix_openpt(O_RDWR | O_NOCTTY);
     if (master < 0 || grantpt(master) < 0 || unlockpt(master) < 0)
         return;
     int terminal = open(ptsname(master), O_RDWR | O_NOCTTY);
-    if (terminal < 0)
-        return;
-    assert(dup2(terminal, STDERR_FILENO) == STDERR_FILENO);
-    logger_open_terminal_again();
-
-    alarm(20);
-    for (int i = 0; i < 3000; i++)
-        notice("nobody reads message %d", i);
-    assert(fcntl(master, F_SETFL, O_NONBLOCK) == 0);
-    while (read(master, text, sizeof(text)) > 0)
-        ;
-    notice("read again");
-    for (ssize_t n; (n = read(master, text + len, sizeof(text) - 1 - len)) > 0; )
-        len += (size_t)n;
-    text[len] = '\0';
-    assert(strstr(text, "read again") != NULL);
-    assert(strstr(text, "dropped while nobody read standard error") != NULL);
+    if (terminal >= 0)
+        fill_stderr(master, terminal);
 }
 
 /* In a process of its own, as the limit stays */
@@ -267,7 +284,7 @@ main(void) {
     failing_sends_init();
     run(test_full_log, path, rotated, marks);
     run(test_full_log_without_logger, path, rotated, marks);
-    run(test_unread_terminal, path, rotated, marks);
+    run(test_unread_stderr, path, rotated, marks);
 
     struct Logger *logger = new_file_logger(path);
     assert(logger != NULL);

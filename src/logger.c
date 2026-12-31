@@ -1640,13 +1640,32 @@ timestamp(char *dst, size_t dst_len) {
     return copy_len;
 }
 
+/* poll() may find room for less than a line, and the write of a whole one
+ * then waits for the reader: a pipe on OpenBSD has room for PIPE_BUF bytes,
+ * a socket on FreeBSD for a single one */
+static ssize_t
+write_stderr(const char *text, size_t len) {
+    if (!stderr_has_room()) {
+        errno = EAGAIN;
+        return -1;
+    }
+
+    ssize_t n = send(STDERR_FILENO, text, len, MSG_DONTWAIT);
+    if (n < 0 && errno == ENOTSOCK)
+        n = write(STDERR_FILENO, text, len > PIPE_BUF ? PIPE_BUF : len);
+
+    return n;
+}
+
 /* Returns how much was written; errno says why it was not all */
 static size_t
 write_all(int fd, const char *text, size_t len) {
     size_t done = 0;
 
     while (done < len) {
-        ssize_t n = write(fd, text + done, len - done);
+        ssize_t n = fd == STDERR_FILENO ?
+                write_stderr(text + done, len - done) :
+                write(fd, text + done, len - done);
         if (n < 0 && errno == EINTR)
             continue;
         if (n <= 0)
