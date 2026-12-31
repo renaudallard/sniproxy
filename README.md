@@ -1011,7 +1011,9 @@ afterthought.
   be pinged. The main process writes the log files itself in the
   meantime, unless the logger stopped answering, as when the file system
   of a log file hangs: the lines are then dropped, and counted, until that
-  logger is gone and another one runs. A line is also dropped, and counted,
+  logger is gone and another one runs, and a reload reopens the log files
+  only once that one answers. Before the hang is noticed, within a minute, a
+  reload waits for the file system. A line is also dropped, and counted,
   when the logger does not keep up or the kernel has no memory to pass it
   on. Lines that a log file has no room for are counted too, and the count
   is written to that file once it has room again, unless the logger or

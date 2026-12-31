@@ -159,6 +159,15 @@ note_logger_pid(void) {
     *logger_pid = getpid();
 }
 
+/* Before the first logger starts */
+static void
+learn_logger_pid(void) {
+    logger_pid = mmap(NULL, sizeof(*logger_pid), PROT_READ | PROT_WRITE,
+            MAP_SHARED | MAP_ANON, -1, 0);
+    assert(logger_pid != MAP_FAILED);
+    logger_set_fork_child_hook(note_logger_pid);
+}
+
 static void
 kill_logger(void) {
     pid_t pid = *logger_pid;
@@ -178,10 +187,7 @@ test_full_log_without_logger(const char *path, const char *rotated,
     signal(SIGXFSZ, SIG_IGN);
     signal(SIGPIPE, SIG_IGN);
     assert(setrlimit(RLIMIT_FSIZE, &limit) == 0);
-    logger_pid = mmap(NULL, sizeof(*logger_pid), PROT_READ | PROT_WRITE,
-            MAP_SHARED | MAP_ANON, -1, 0);
-    assert(logger_pid != MAP_FAILED);
-    logger_set_fork_child_hook(note_logger_pid);
+    learn_logger_pid();
     set_default_logger(new_file_logger(path));
     struct Logger *marks = logger_ref_get(new_file_logger(marks_path));
     logger_start_health_check(EV_DEFAULT);
@@ -336,6 +342,46 @@ test_unread_report(const char *path, const char *rotated __attribute__((unused))
 }
 
 static void
+stop_loop(struct ev_loop *loop, struct ev_timer *w __attribute__((unused)),
+        int revents __attribute__((unused))) {
+    ev_break(loop, EVBREAK_ALL);
+}
+
+/* What stops the logger, as a file system that hangs, is not to stop the
+ * main process as well: it opens no log file until another logger answers */
+static void
+test_reopen_without_answer(const char *path, const char *rotated,
+        const char *marks_path __attribute__((unused))) {
+    struct ev_loop *loop = ev_default_loop(0);
+    struct ev_timer timer;
+
+    learn_logger_pid();
+    set_default_logger(new_file_logger(path));
+    assert(loop != NULL && logger_process_is_active());
+    logger_start_health_check(loop);
+    notice("before");
+    assert(appears(path, "before"));
+
+    assert(*logger_pid > 0 && kill(*logger_pid, SIGSTOP) == 0);
+    for (int i = 0; i < 20000; i++)
+        notice("line %d that no logger reads", i);
+    reopen_loggers();
+    assert(!logger_process_is_active());
+
+    assert(rename(path, rotated) == 0);
+    reopen_loggers();
+    assert(access(path, F_OK) != 0);
+
+    ev_timer_init(&timer, stop_loop, 0.5, 0.5);
+    ev_timer_start(loop, &timer);
+    /* Five seconds at best, and half a minute more if a check comes early */
+    for (int i = 0; i < 90 && access(path, F_OK) != 0; i++)
+        ev_run(loop, 0);
+    notice("after");
+    assert(appears(path, "after"));
+}
+
+static void
 test_unread_stderr(const char *path __attribute__((unused)),
         const char *rotated __attribute__((unused)),
         const char *marks_path __attribute__((unused))) {
@@ -391,6 +437,7 @@ main(void) {
     failing_sends_init();
     run(test_full_log, path, rotated, marks);
     run(test_full_log_without_logger, path, rotated, marks);
+    run(test_reopen_without_answer, path, rotated, marks);
     run(test_unread_stderr, path, rotated, marks);
     run(test_helper_reports_nothing, path, rotated, marks);
     run(test_unread_report, path, rotated, marks);

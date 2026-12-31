@@ -226,6 +226,8 @@ static int logger_stuck_sock = -1;
 /* Set from then until another logger runs: this process does not write the
  * log itself meanwhile, as what stopped the logger would stop it too */
 static int logger_unresponsive = 0;
+/* The log files are to be reopened once a logger answers again */
+static int logger_reopen_wanted = 0;
 static int logger_parent_fs_locked = 0;
 /* Set once the main process has pledged without fattr, see
  * logger_parent_notify_pledged(). */
@@ -332,7 +334,7 @@ static int logger_child_open_file(const char *filepath, int dirfd,
 static void logger_resend_sinks(void);
 static void logger_health_check_cb(struct ev_loop *, struct ev_timer *, int);
 static void logger_check_soon(void);
-static void logger_check_now(void);
+static void logger_check_in(double);
 static int logger_send_ping(void);
 static int logger_check_pong(void);
 
@@ -746,6 +748,12 @@ reopen_loggers(void) {
     /* First in a reload, which shares one second to wait for the logger */
     logger_control_waited = 0.0;
 
+    /* A file system that hangs and has stopped the logger would stop this
+     * process as well */
+    logger_reopen_wanted = logger_unresponsive;
+    if (logger_reopen_wanted)
+        return;
+
     sink = SLIST_FIRST(&sinks);
     while (sink != NULL) {
         if (sink->type == LOG_SINK_SYSLOG) {
@@ -1158,7 +1166,7 @@ vlog_msg(struct Logger *logger, int priority, const char *format, va_list args) 
         logger_dropped++;
         /* Once it is gone there is no reason to wait with another one */
         if (logger_stuck_sock >= 0 && !logger_is_stuck())
-            logger_check_now();
+            logger_check_in(0.0);
         return &logger_dropped;
     }
 
@@ -1797,7 +1805,8 @@ disable_logger_process(void) {
     logger_process_failed = 1;
     logger_check_soon();
 
-    struct LogSink *sink = SLIST_FIRST(&sinks);
+    /* Without an answer nothing is logged here either, see vlog_msg() */
+    struct LogSink *sink = logger_unresponsive ? NULL : SLIST_FIRST(&sinks);
     while (sink != NULL) {
         if (sink->type == LOG_SINK_FILE && sink->fd == NULL) {
             /* As in obtain_file_sink(): standard error only for a path
@@ -2967,6 +2976,8 @@ logger_health_restart(const char *reason) {
         else
             warn("Logger process %s, restarted it", reason);
         failing = NULL;
+        if (logger_reopen_wanted)
+            logger_check_in(0.0);
         return;
     }
 
@@ -3004,9 +3015,13 @@ logger_health_check_cb(struct ev_loop *loop, struct ev_timer *w, int revents) {
         return;
 
     /* Check if previous ping got a response */
-    if (logger_ping_pending && logger_check_pong() < 0) {
-        logger_health_restart("did not answer the health check");
-        return;
+    if (logger_ping_pending) {
+        if (logger_check_pong() < 0) {
+            logger_health_restart("did not answer the health check");
+            return;
+        }
+        if (logger_reopen_wanted)
+            reopen_loggers();
     }
 
     /* Send new ping. A socket found full again at the next check, with
@@ -3029,6 +3044,18 @@ logger_health_check_cb(struct ev_loop *loop, struct ev_timer *w, int revents) {
     }
     logger_ping_sent_at = now;
     logger_ping_blocked = 0;
+    if (logger_reopen_wanted)
+        logger_check_in(LOGGER_HEALTH_CHECK_TIMEOUT);
+}
+
+static void
+logger_check_in(double delay) {
+    if (logger_health_loop == NULL)
+        return;
+
+    ev_timer_stop(logger_health_loop, &logger_health_timer);
+    ev_timer_set(&logger_health_timer, delay, LOGGER_HEALTH_CHECK_INTERVAL);
+    ev_timer_start(logger_health_loop, &logger_health_timer);
 }
 
 static void
@@ -3038,24 +3065,11 @@ logger_check_soon(void) {
             logger_lost_delay)
         return;
 
-    ev_timer_stop(logger_health_loop, &logger_health_timer);
-    ev_timer_set(&logger_health_timer, logger_lost_delay,
-            LOGGER_HEALTH_CHECK_INTERVAL);
-    ev_timer_start(logger_health_loop, &logger_health_timer);
+    logger_check_in(logger_lost_delay);
 
     logger_lost_delay *= 2;
     if (logger_lost_delay > LOGGER_HEALTH_CHECK_INTERVAL)
         logger_lost_delay = LOGGER_HEALTH_CHECK_INTERVAL;
-}
-
-static void
-logger_check_now(void) {
-    if (logger_health_loop == NULL)
-        return;
-
-    ev_timer_stop(logger_health_loop, &logger_health_timer);
-    ev_timer_set(&logger_health_timer, 0.0, LOGGER_HEALTH_CHECK_INTERVAL);
-    ev_timer_start(logger_health_loop, &logger_health_timer);
 }
 
 void
