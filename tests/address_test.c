@@ -66,6 +66,11 @@ static const struct Test good[] = {
     {"2001:db8:0000:0000:0000:0000:0000:0001", "[2001:db8::1]", TYPE_SOCKADDR, 0},
     {"[2001:db8:0000:0000:0000:0000:0000:0001]:65535", "[2001:db8::1]:65535", TYPE_SOCKADDR, 65535},
     {"2001:db8::192.0.2.0", "[2001:db8::c000:200]", TYPE_SOCKADDR, 0},
+    /* An IPv4-mapped address is the IPv4 one */
+    {"::ffff:192.0.2.10", "192.0.2.10", TYPE_SOCKADDR, 0},
+    {"::ffff:c000:20a", "192.0.2.10", TYPE_SOCKADDR, 0},
+    {"[::ffff:192.0.2.10]", "192.0.2.10", TYPE_SOCKADDR, 0},
+    {"[::ffff:192.0.2.10]:80", "192.0.2.10:80", TYPE_SOCKADDR, 80},
     {"unix:/tmp/foo.sock", "unix:/tmp/foo.sock", TYPE_SOCKADDR, 0},
     {"unix:/a -> b\n", "unix:/a\\x20->\\x20b\\x0a", TYPE_SOCKADDR, 0},
     {"*", "*", TYPE_WILDCARD, 0},

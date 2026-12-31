@@ -9,8 +9,10 @@ use TestHTTPD;
 use File::Temp;
 use IO::Socket::INET;
 
-sub make_source_config($$) {
+sub make_source_config {
     my $proxy_port = shift;
+    my $mapped_source_port = shift;
+    my $mapped_backend_port = shift;
     my $httpd_port = shift;
 
     my ($fh, $filename) = File::Temp::tempfile();
@@ -30,8 +32,24 @@ listen 127.0.0.1 $proxy_port {
     access_log "$logfile"
 }
 
+# An IPv4-mapped address is the IPv4 one
+listen 127.0.0.1 $mapped_source_port {
+    proto http
+    source ::ffff:127.1.1.1
+}
+
+listen 127.0.0.1 $mapped_backend_port {
+    proto http
+    source 127.1.1.1
+    table mapped
+}
+
 table {
     localhost 127.0.0.1 $httpd_port
+}
+
+table mapped {
+    localhost ::ffff:127.0.0.1 $httpd_port
 }
 END
 
@@ -42,6 +60,7 @@ END
 
 sub main {
     my $proxy_port = $ENV{SNI_PROXY_PORT} || find_free_port();
+    my @mapped_ports = (find_free_port(), find_free_port());
     my $httpd_port = $ENV{TEST_HTTPD_PORT} || find_free_port();
     my $workers = $ENV{WORKERS} || 10;
     my $iterations = $ENV{ITERATIONS} || 10;
@@ -54,7 +73,8 @@ sub main {
         exit 77;
     }
 
-    my $config = make_source_config($proxy_port, $local_httpd || $httpd_port);
+    my $config = make_source_config($proxy_port, @mapped_ports,
+            $local_httpd || $httpd_port);
     my $proxy_pid = start_child('server', \&proxy, $config, @ARGV);
     # The backend answers only connections from the source address, so
     # that curl --fail catches a connection that did not bind to it
@@ -80,6 +100,7 @@ sub main {
     for (my $i = 0; $i < $workers; $i++) {
         start_child('worker', \&worker, 'localhost', '', $proxy_port, $iterations);
     }
+    start_child('worker', \&worker, 'localhost', '', $_, 1) for @mapped_ports;
 
     # Wait for all our children to finish
     wait_for_type('worker');

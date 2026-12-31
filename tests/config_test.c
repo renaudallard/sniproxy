@@ -278,6 +278,42 @@ test_mapped_acl_rule(void) {
     return 0;
 }
 
+/* c-ares gets such a name server as the IPv4 one, any other as written */
+static int
+test_mapped_nameserver(void) {
+    static const char *const expected[] = {
+        "192.0.2.1:5353", "192.0.2.2", "192.0.2.3", "[2001:db8::1]:53",
+        "2001:db8::2",
+    };
+    struct Config *config = load_test_config(
+            "resolver {\n"
+            "    nameserver [::ffff:192.0.2.1]:5353\n"
+            "    nameserver ::ffff:c000:202\n"
+            "    nameserver 192.0.2.3\n"
+            "    nameserver [2001:db8::1]:53\n"
+            "    nameserver 2001:db8::2\n"
+            "}\n"
+            "listen 127.0.0.1 8080 {\n"
+            "    proto http\n"
+            "}\n"
+            "table {\n"
+            "    localhost 127.0.0.1 8081\n"
+            "}\n");
+    char **nameservers = config != NULL ? config->resolver.nameservers : NULL;
+    size_t i = 0;
+
+    while (nameservers != NULL && i < 5 && nameservers[i] != NULL &&
+            strcmp(nameservers[i], expected[i]) == 0)
+        i++;
+    if (i < 5) {
+        fprintf(stderr, "Name server %s is not taken as such\n", expected[i]);
+        return 1;
+    }
+    free_config(config, EV_DEFAULT);
+
+    return 0;
+}
+
 /* A prefix may end within a byte, and one of 96 bits or more is still one
  * of IPv6 unless its address is an IPv4-mapped one */
 static int
@@ -887,6 +923,9 @@ int main(int argc, char **argv) {
         return 1;
 
     if (test_undefined_table_rejected() != 0)
+        return 1;
+
+    if (test_mapped_nameserver() != 0)
         return 1;
 
     if (test_mapped_acl_rule() != 0)

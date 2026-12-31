@@ -1947,6 +1947,7 @@ static int
 accept_resolver_nameserver(struct ResolverConfig *resolver, const char *nameserver) {
     const char *value = nameserver;
     char *dot_target_copy = NULL;
+    char plain[ADDRESS_BUFFER_SIZE];
     int is_dot = 0;
     int has_sni = 0;
     int sni_insecure = 0;
@@ -2130,6 +2131,10 @@ accept_resolver_nameserver(struct ResolverConfig *resolver, const char *nameserv
         }
     } else if (address_is_inet(ns_address)) {
         valid = 1;
+        /* c-ares would ask an IPv4-mapped one over IPv6, which systems may
+         * not allow */
+        if (ss.ss_family == AF_INET)
+            nameserver = display_address(ns_address, plain, sizeof(plain));
     }
 
     free(ns_address);

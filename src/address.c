@@ -73,6 +73,18 @@ apply_port_if_needed(struct Address *addr, int has_port, uint16_t port) {
     return addr;
 }
 
+/* An IPv4-mapped address, as in [::ffff:192.0.2.1], stands for the IPv4 one
+ * and is taken as such: it only gets IPv4, but a source address or the
+ * address of a client would not match its family, FreeBSD cannot answer
+ * datagrams there and OpenBSD does not bind it. */
+static struct Address *
+new_address_in6(const struct sockaddr_storage *in6) {
+    struct sockaddr_storage plain;
+    socklen_t len = sockaddr_unmap_ipv4(in6, sizeof(struct sockaddr_in6),
+            &plain);
+
+    return new_address_sa((const struct sockaddr *)&plain, len);
+}
 
 struct Address *
 new_address(const char *hostname_or_ip) {
@@ -109,7 +121,7 @@ new_address(const char *hostname_or_ip) {
         memset(&s, 0, sizeof(s));
         if (inet_pton(AF_INET6, input, &s.in6.sin6_addr) == 1) {
             s.in6.sin6_family = AF_INET6;
-            return apply_port_if_needed(new_address_sa(&s.a, sizeof(s.in6)),
+            return apply_port_if_needed(new_address_in6(&s.s),
                     has_port, parsed_port);
         }
 
@@ -190,7 +202,7 @@ new_address(const char *hostname_or_ip) {
                 return NULL;
             s.in6.sin6_family = AF_INET6;
 
-            return apply_port_if_needed(new_address_sa(&s.a, sizeof(s.in6)),
+            return apply_port_if_needed(new_address_in6(&s.s),
                     has_port, parsed_port);
         }
 

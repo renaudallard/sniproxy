@@ -784,8 +784,9 @@ and is ignored on other listeners. On Linux two listeners of the same
 kind, TCP or dtls, cannot share a port when their addresses overlap,
 such as '::' accepting IPv4 next to 0.0.0.0, or 0.0.0.0 next to
 127.0.0.1, unless both use reuseport; set ipv6_v6only yes on the '::'
-one. An IPv4-mapped listener address, such as [::ffff:192.0.2.1], is taken
-as the IPv4 one it stands for.
+one. An IPv4-mapped address, such as [::ffff:192.0.2.1], is taken as the
+IPv4 one it stands for, here as well as for a \fBsource\fR, a fallback, a
+backend or a name server.
 .PP
 Table specifies the name of the table used to look up which server
 to forward the connection to based on the hostname extracted from
