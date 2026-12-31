@@ -805,11 +805,10 @@ resolv_query(const char *hostname, int mode, uint32_t affinity_seed,
     handle->client_free_cb = client_free_cb;
     handle->client_cb_data = client_cb_data;
 
-    int requested_mode = mode != RESOLV_MODE_DEFAULT ? mode : resolver_saved_mode;
-    uint32_t host_hash = resolver_hostname_hash(hostname, hostname_len, requested_mode);
+    uint32_t host_hash = resolver_hostname_hash(hostname, hostname_len, mode);
 
     struct ResolverPending *pending = resolver_find_pending_host(hostname, hostname_len,
-            requested_mode, host_hash, affinity_seed);
+            mode, host_hash, affinity_seed);
     if (pending != NULL) {
         handle->next_client = pending->clients;
         pending->clients = handle;
@@ -831,14 +830,16 @@ resolv_query(const char *hostname, int mode, uint32_t affinity_seed,
     new_pending->hostname[hostname_len] = '\0';
 
     new_pending->hostname_len = hostname_len;
-    new_pending->resolv_mode = requested_mode;
-    new_pending->ask_mode = requested_mode;
+    /* The resolver process knows the default mode, which a reload may
+     * change while the name is looked up */
+    new_pending->resolv_mode = mode;
+    new_pending->ask_mode = mode;
     /* The name was answered while its other address family is still looked
      * up, for seconds if nothing answers that: do without it this time, or
      * these lookups use up the DNS limits */
     for (struct ResolverPending *iter = resolver_answered; iter != NULL;
             iter = iter->next_host)
-        if (resolver_same_name(iter, hostname, hostname_len, requested_mode,
+        if (resolver_same_name(iter, hostname, hostname_len, mode,
                     host_hash)) {
             new_pending->ask_mode = iter->ask_mode;
             break;
@@ -1593,6 +1594,8 @@ resolver_resubmit_pending_queries(void) {
             continue;
         }
 
+        /* The new process may be to look up another address family */
+        pending_list->ask_mode = pending_list->resolv_mode;
         resolver_attach_query(pending_list);
         if (resolver_submit_query(pending_list) < 0) {
             resolver_remove_pending(pending_list);

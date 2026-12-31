@@ -343,6 +343,35 @@ test_half_dead_name(struct ev_loop *loop) {
     assert(shared->questions > before);
 }
 
+/* A lookup under way takes the mode a reload brings, also one that asks
+ * for one address family only as it was the first to be answered */
+static void
+test_new_mode(struct ev_loop *loop) {
+    static struct lookup lookups[2];
+
+    for (size_t i = 0; i < 2; i++) {
+        assert(resolv_query("half.reload", RESOLV_MODE_DEFAULT, 0,
+                    answer_cb, done_cb, &lookups[i]) != NULL);
+        if (i == 0)
+            assert(wait_for(loop, &lookups[i].answered));
+    }
+
+    int before = shared->questions;
+    resolv_reload(resolver_saved_nameservers, NULL, RESOLV_MODE_IPV6_ONLY,
+            DNSSEC_VALIDATION_OFF, 0, 1);
+    for (int i = 0; i < 1000 && shared->questions == before; i++)
+        run_for(loop, 0.005);
+    assert(shared->questions > before);
+    run_for(loop, 0.2);
+    assert(!lookups[1].answered);
+
+    resolv_reload(resolver_saved_nameservers, NULL, RESOLV_MODE_IPV4_FIRST,
+            DNSSEC_VALIDATION_OFF, 0, 1);
+    assert(wait_for(loop, &lookups[1].answered));
+    assert(strcmp(lookups[1].address, "127.0.0.1:0") == 0 ||
+            strcmp(lookups[1].address, "127.0.0.1") == 0);
+}
+
 static void
 test_errors(struct ev_loop *loop) {
     struct lookup lookup;
@@ -396,6 +425,7 @@ main(void) {
     test_half_dead_name(loop);
     test_addresses_without_route(loop);
     test_errors(loop);
+    test_new_mode(loop);
     test_dead_child(loop);
 
     resolv_shutdown(loop);
