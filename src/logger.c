@@ -368,6 +368,7 @@ struct logger_ipc_header {
     uint32_t sink_id;
     uint32_t arg0;
     uint32_t arg1;
+    uint32_t arg2;
     uint32_t payload_len;
 };
 
@@ -2016,7 +2017,9 @@ send_logger_new_sink(struct LogSink *sink, int fd_to_send) {
         .type = LOGGER_CMD_NEW_SINK,
         .sink_id = sink->id,
         .arg0 = (uint32_t)sink->type,
-        .arg1 = 0,
+        /* What this process could not write without a logger */
+        .arg1 = (uint32_t)sink->loss.lines,
+        .arg2 = (uint32_t)sink->loss.error << 1 | (uint32_t)sink->loss.cut,
         .payload_len = 0,
     };
 
@@ -2032,6 +2035,8 @@ send_logger_new_sink(struct LogSink *sink, int fd_to_send) {
 
     if (fd_to_send >= 0)
         close(fd_to_send);
+    if (rc >= 0)
+        memset(&sink->loss, 0, sizeof(sink->loss));
 
     return rc;
 }
@@ -2334,6 +2339,9 @@ logger_child_handle_message(int sockfd, struct logger_ipc_header *header,
             }
             sink->id = header->sink_id;
             sink->type = (int)header->arg0;
+            sink->loss.lines = header->arg1;
+            sink->loss.error = (int)(header->arg2 >> 1);
+            sink->loss.cut = header->arg2 & 1;
             sink->fd = -1;
             sink->dirfd = -1;
             SLIST_INSERT_HEAD(&child_sink_head, sink, entries);

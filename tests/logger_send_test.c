@@ -10,10 +10,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include <ev.h>
 #include "logger.h"
 #include "failing_ipc_crypto.h"
 
@@ -138,6 +140,83 @@ test_full_log(const char *path, const char *rotated, const char *marks_path) {
 #endif
 }
 
+static volatile pid_t *logger_pid;
+
+static void
+note_logger_pid(void) {
+    *logger_pid = getpid();
+}
+
+static void
+kill_logger(void) {
+    pid_t pid = *logger_pid;
+
+    assert(pid > 0 && kill(pid, SIGKILL) == 0);
+    assert(waitpid(pid, NULL, 0) == pid);
+}
+
+/* What the main process could not write while there was no logger is told
+ * by the next one, and only once */
+static void
+test_full_log_without_logger(const char *path, const char *rotated,
+        const char *marks_path) {
+    const struct rlimit limit = { 4096, 4096 };
+    char text[4096];
+
+    signal(SIGXFSZ, SIG_IGN);
+    signal(SIGPIPE, SIG_IGN);
+    assert(setrlimit(RLIMIT_FSIZE, &limit) == 0);
+    logger_pid = mmap(NULL, sizeof(*logger_pid), PROT_READ | PROT_WRITE,
+            MAP_SHARED | MAP_ANON, -1, 0);
+    assert(logger_pid != MAP_FAILED);
+    logger_set_fork_child_hook(note_logger_pid);
+    set_default_logger(new_file_logger(path));
+    struct Logger *marks = logger_ref_get(new_file_logger(marks_path));
+    logger_start_health_check(EV_DEFAULT);
+
+    log_200_lines(marks, marks_path);
+    kill_logger();
+    for (int i = 0; i < 20; i++)
+        notice("without a logger");
+    assert(!logger_process_is_active());
+    for (int i = 0; i < 10 && !logger_process_is_active(); i++)
+        ev_run(EV_DEFAULT, EVRUN_ONCE);
+    assert(logger_process_is_active());
+
+    assert(rename(path, rotated) == 0);
+    reopen_loggers();
+    notice("after the rotation");
+    assert(appears(path, "after the rotation\n"));
+    read_file(path, text, sizeof(text));
+    assert(lost_lines(text) >= 20);
+
+    kill_logger();
+    notice("without a logger again");
+    read_file(path, text, sizeof(text));
+    assert(strstr(text, "without a logger again") != NULL);
+    assert(lost_lines(strstr(text, "after the rotation")) == 0);
+    logger_ref_put(marks);
+}
+
+/* In a process of its own, as the limit stays */
+static void
+run(void (*test)(const char *, const char *, const char *), const char *path,
+        const char *rotated, const char *marks_path) {
+    int status;
+    pid_t pid = fork();
+
+    assert(pid >= 0);
+    if (pid == 0) {
+        test(path, rotated, marks_path);
+        exit(EXIT_SUCCESS);
+    }
+    assert(waitpid(pid, &status, 0) == pid);
+    assert(WIFEXITED(status) && WEXITSTATUS(status) == EXIT_SUCCESS);
+    unlink(path);
+    unlink(rotated);
+    unlink(marks_path);
+}
+
 int
 main(void) {
     char cwd[PATH_MAX - 32], path[PATH_MAX], rotated[PATH_MAX];
@@ -154,18 +233,8 @@ main(void) {
     unlink(marks);
 
     failing_sends_init();
-    pid_t pid = fork();
-    assert(pid >= 0);
-    if (pid == 0) {
-        test_full_log(path, rotated, marks);
-        exit(EXIT_SUCCESS);
-    }
-    int status;
-    assert(waitpid(pid, &status, 0) == pid);
-    assert(WIFEXITED(status) && WEXITSTATUS(status) == EXIT_SUCCESS);
-    unlink(path);
-    unlink(rotated);
-    unlink(marks);
+    run(test_full_log, path, rotated, marks);
+    run(test_full_log_without_logger, path, rotated, marks);
 
     struct Logger *logger = new_file_logger(path);
     assert(logger != NULL);
