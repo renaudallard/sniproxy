@@ -294,16 +294,26 @@ test_not_opened(struct ev_loop *loop) {
 
 /* A question that finds the resolver process gone goes to the next one */
 static void
-test_dead_child(struct ev_loop *loop) {
+kill_child(void) {
     siginfo_t info;
 
-    /* Replaced again too soon it would start with a delay */
-    run_for(loop, 2.1);
     assert(kill(resolver_pid, SIGKILL) == 0);
     assert(waitid(P_PID, (id_t)resolver_pid, &info, WEXITED | WNOWAIT) == 0);
-    expect_answer(loop, "dead.example");
+}
 
-    /* So is one whose answers cannot be read */
+/* Only the fourth death in quick succession has it start with a delay, and
+ * a reload begins the count anew */
+static void
+test_dead_child(struct ev_loop *loop) {
+    resolv_reload(resolver_saved_nameservers, NULL, RESOLV_MODE_IPV4_FIRST,
+            DNSSEC_VALIDATION_OFF, 0, 1);
+    for (int i = 0; i < 3; i++) {
+        kill_child();
+        expect_answer(loop, "dead.example");
+    }
+
+    /* One whose answers cannot be read is replaced too */
+    run_for(loop, 2.1);
     pid_t pid = resolver_pid;
     shared->fail_recv = 1;
     expect_answer(loop, "unread.example");
