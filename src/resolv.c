@@ -672,6 +672,7 @@ resolv_init(struct ev_loop *loop, char **nameservers, char **search, int mode,
                     strerror(setup_errno));
             resolver_child_exit(EXIT_FAILURE);
         }
+        fd_child_lower_limit();
         resolver_child_main(child_fd, nameservers, search, mode,
                 dnssec_mode, cache_ttl);
     }

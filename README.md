@@ -1101,7 +1101,8 @@ also reduces spoofing exposure and upstream query volume. With c-ares
 port, of its own, which a forged reply has to guess as well as the
 query ID; older versions reuse one socket for all of them. A lookup
 then takes up to two descriptors of the resolver process, one for each
-address family.
+address family. On Linux that process may have 1024 fewer open than `-n`
+allows, when that is 4096 or more.
 
 ## Performance
 

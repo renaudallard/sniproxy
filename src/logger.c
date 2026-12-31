@@ -1964,6 +1964,7 @@ ensure_logger_process(void) {
         int child_fd = fd_child_setup(sockets[1]);
         if (child_fd < 0)
             _exit(EXIT_FAILURE);
+        fd_child_lower_limit();
         /* The main process's syslog connection went with its descriptors,
          * unknown to libc, which would use whatever takes its number */
         closelog();

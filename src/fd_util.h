@@ -44,6 +44,7 @@
 #ifdef __linux__
 #include <sys/fsuid.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #endif
 
 static inline int
@@ -154,6 +155,28 @@ fd_child_setup(int fd)
     }
 
     return 0;
+}
+
+/*
+ * For a helper that sends no descriptors. Linux counts those on their way
+ * through sockets for all processes of a user together, and lets one send
+ * no more past its own limit of open files. A message carries up to 253, so
+ * with a limit 1024 lower a compromised helper cannot use up what the main
+ * process and the binder need. A small limit is left alone: the resolver
+ * needs two descriptors for each of the 512 lookups allowed by default.
+ */
+static inline void
+fd_child_lower_limit(void)
+{
+#ifdef __linux__
+    struct rlimit limit;
+
+    if (getrlimit(RLIMIT_NOFILE, &limit) == 0 && limit.rlim_cur >= 4096) {
+        limit.rlim_cur -= 1024;
+        limit.rlim_max = limit.rlim_cur;
+        (void)setrlimit(RLIMIT_NOFILE, &limit);
+    }
+#endif
 }
 
 /*
