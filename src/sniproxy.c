@@ -75,7 +75,7 @@ static void use_error_log(void);
 static void tell_failed_start(void);
 static void daemonize(void);
 static int write_pidfile(const char *, pid_t, int);
-static void raise_fd_limit(rlim_t);
+static void fit_fd_limit(rlim_t);
 static rlim_t set_limits(rlim_t);
 static void drop_perms(uid_t, gid_t);
 static int lookup_user(const char *, const char *, uid_t *, gid_t *);
@@ -592,9 +592,10 @@ main(int argc, char **argv) {
      * which may already be gone when the next message goes to it. */
     signal(SIGPIPE, SIG_IGN);
 
-    /* The log files of the configuration take descriptors too. What cannot
-     * be had is reported once there is an error log. */
-    raise_fd_limit(max_nofiles);
+    /* The log files of the configuration take descriptors too, and the
+     * logger takes its limit from this one. What cannot be had is reported
+     * once there is an error log. */
+    fit_fd_limit(max_nofiles);
 
     config = init_config(config_file, loop, 1);
     if (config == NULL) {
@@ -999,15 +1000,12 @@ daemonize(void) {
     ev_default_fork();
 }
 
-/* Without privileges the hard limit cannot be raised, but the soft limit can
- * still go up to it */
+/* Set the soft limit alone, which needs no privileges up to the hard one */
 static void
-raise_fd_limit(rlim_t max_nofiles) {
+fit_fd_limit(rlim_t max_nofiles) {
     struct rlimit fd_limit;
 
-    if (getrlimit(RLIMIT_NOFILE, &fd_limit) == 0 &&
-            fd_limit.rlim_cur < fd_limit.rlim_max &&
-            fd_limit.rlim_cur < max_nofiles) {
+    if (getrlimit(RLIMIT_NOFILE, &fd_limit) == 0) {
         fd_limit.rlim_cur = fd_limit.rlim_max < max_nofiles ?
                 fd_limit.rlim_max : max_nofiles;
         (void)setrlimit(RLIMIT_NOFILE, &fd_limit);
@@ -1026,7 +1024,7 @@ set_limits(rlim_t max_nofiles) {
     int result = setrlimit(RLIMIT_NOFILE, &fd_limit);
     if (result < 0) {
         warn("Failed to set file handle limit: %s", strerror(errno));
-        raise_fd_limit(max_nofiles);
+        fit_fd_limit(max_nofiles);
     }
 
     /* A failure leaves the previous limit, and OpenBSD silently caps it

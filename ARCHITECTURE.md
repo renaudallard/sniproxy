@@ -613,12 +613,13 @@ buffer assembly, reducing the number of buffer operations required
 
 ### Initial Load
 
-1. Parse the configuration file, creating tables and backends (compiling
-   their regexes) and the loggers; the logger process is forked here
+1. Set the soft limit of open files, then parse the configuration file,
+   creating tables and backends (compiling their regexes) and the loggers;
+   the logger process is forked here
 2. On OpenBSD, unveil the paths the process needs and pledge
 3. Daemonize and write the pidfile, unless running with `-f`
 4. Start the binder process
-5. Apply the file descriptor and connection limits
+5. Apply the hard limit of open files and the connection limits
 6. Create listeners, bind sockets
 7. Drop privileges
 8. Start the resolver process
