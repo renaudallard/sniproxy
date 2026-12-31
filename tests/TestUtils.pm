@@ -9,7 +9,7 @@ require Exporter;
 our @ISA = qw(Exporter);
 our @EXPORT = qw(start_child reap_children wait_for_type wait_for_port make_config find_free_port test_user test_group test_ids log_tempfile config_tempfile);
 # Not by default, as some tests have ones of their own
-our @EXPORT_OK = qw(proxy worker cpu_seconds);
+our @EXPORT_OK = qw(proxy worker cpu_seconds name_server);
 our $VERSION = '0.01';
 
 $SIG{CHLD} = \&REAPER;
@@ -215,6 +215,30 @@ sub cpu_seconds {
         $scale *= 60;
     }
     return $seconds;
+}
+
+# Answer questions for an IPv4 address on a UDP socket with those of the
+# names given. No other name exists.
+sub name_server {
+    my ($socket, %addresses) = @_;
+
+    while (my $peer = $socket->recv(my $query, 512)) {
+        next unless length($query) > 12;
+        my @labels = unpack('x12 (C/a)*', $query);
+        my ($end) = grep { $labels[$_] eq '' } 0 .. $#labels;
+        next unless defined $end;
+        my $name = lc(join('.', @labels[0 .. $end - 1]));
+        my $length = 12 + length($name) + 2;
+        my $type = unpack("x$length n", $query);
+        my $address = $addresses{$name};
+        my $answers = defined $address && $type == 1 ? 1 : 0;
+        $socket->send(substr($query, 0, 2) .
+                pack('n5', defined $address ? 0x8180 : 0x8183, 1, $answers, 0, 0) .
+                substr($query, 12, $length + 4 - 12) .
+                ($answers ? pack('n3Nn/a', 0xc00c, 1, 1, 60,
+                        IO::Socket::INET::inet_aton($address)) : ''),
+                0, $peer);
+    }
 }
 
 # Run sniproxy, under the command given after its configuration if any

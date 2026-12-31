@@ -4,14 +4,20 @@ use strict;
 use warnings;
 use File::Basename;
 use lib dirname (__FILE__);
-use TestUtils;
+use TestUtils qw(:DEFAULT name_server);
 use File::Temp;
 use IO::Socket::INET;
+use IO::Socket::IP;
 use IO::Socket::UNIX;
 use IO::Select;
 use POSIX qw(:sys_wait_h);
 
 my %port = map { $_ => find_free_port() } qw(acl header first dtls dtls_acl backend);
+my $dns = IO::Socket::INET->new(LocalAddr => '127.0.0.1', Proto => 'udp')
+    or die "udp socket: $!";
+$port{'dns'} = $dns->sockport();
+my $ipv6 = IO::Socket::IP->new(LocalHost => '::1', Listen => 1) ? 1 : 0;
+print "No ::1 here, its limits are not tested\n" unless $ipv6;
 
 # The second configuration turns every answer of the first one around
 my $dropped_log = log_tempfile();
@@ -22,6 +28,7 @@ my %first = (
     acl => 'deny_except { 192.0.2.0/24 }',
     backend_acl => 'deny_except { 192.0.2.0/24 }',
     only => $port{'first'},
+    search => 'first.test',
 );
 my %second = (
     dtls => $port{dtls},
@@ -29,6 +36,7 @@ my %second = (
     log => '',
     acl => 'deny_except { 127.0.0.0/8 }',
     backend_acl => 'deny_except { 127.0.0.0/8 }',
+    search => 'second.test',
 );
 
 # What has to be refused at the end of a configuration that is fine
@@ -83,6 +91,12 @@ error_log {
     priority debug
 }
 
+resolver {
+    nameserver 127.0.0.1:$port{dns}
+    search $is{search}
+    mode ipv4_only
+}
+
 listen 127.0.0.1 $port{acl} {
     proto http
     acl $is{acl}
@@ -101,6 +115,8 @@ listen 127.0.0.1 $is{only} {
     $is{log}
 }
 
+@{[$ipv6 ? "listen [::1]:$is{only} {\n    proto http\n}" : '']}
+
 @{[map { "listen \"unix:$_\" {\n    proto http\n}\n" }
         $socket ? ($socket, "$socket.2") : ()]}
 
@@ -117,6 +133,7 @@ table {
     localhost 127.0.0.1:$port{backend}
     v1 127.0.0.1:$port{backend} proxy_protocol
     v2 127.0.0.1:$port{backend} proxy_protocol_v2
+    searched short:$port{backend}
 }
 END
     print $fh $tail;
@@ -159,8 +176,12 @@ sub check($$$) {
     $failed = 1;
 }
 
-sub client($) {
-    return IO::Socket::INET->new(PeerAddr => '127.0.0.1', PeerPort => shift);
+sub client($;$) {
+    my ($port, $address) = @_;
+
+    return IO::Socket::IP->new(PeerHost => $address || '127.0.0.1',
+                               PeerPort => $port,
+                               Type => SOCK_STREAM);
 }
 
 # The status and the body of the answer to a request, if any
@@ -179,9 +200,9 @@ sub answer($$$) {
 }
 
 # How many of eight connections stay open at once
-sub held($) {
-    my $listener = shift;
-    my @open = map { client($port{$listener}) } 1 .. 8;
+sub held($;$) {
+    my ($listener, $address) = @_;
+    my @open = map { client($port{$listener}, $address) } 1 .. 8;
     select(undef, undef, undef, 0.3);
     return scalar(@open) - IO::Select->new(@open)->can_read(0);
 }
@@ -245,10 +266,12 @@ sub check_second {
                 (answer(client($port{'header'}), $v1, $host))[1],
                 $header . sprintf($request, $host));
     }
+    check("$when, search domain", (answer(client($port{'acl'}), '', 'searched'))[0], '200');
     check("$when, unix socket", (answer(unix_client(), '', 'localhost'))[0], '200') if $socket;
     check("$when, per_ip_max_connections of dtls", dtls_answers(@dtls), 3);
     sleep 1; # the connections of the checks above are gone
     check("$when, per_ip_max_connections", held('second'), 3);
+    check("$when, per_ip_max_connections of ::1", held('second', '::1'), 3) if $ipv6;
 }
 
 sub main {
@@ -301,6 +324,8 @@ sub main {
             IO::Socket::INET->new(LocalAddr => '127.0.0.1',
                                   LocalPort => $port{'backend'},
                                   Proto => 'udp'));
+    my $dns_pid = start_child('server', \&name_server, $dns,
+            'short.second.test' => '127.0.0.1');
     wait_for_port(port => $port{'backend'});
     wait_for_port(port => $port{'first'});
 
@@ -353,6 +378,7 @@ sub main {
     kill 15, $proxy_pid;
     kill 15, $backend_pid;
     kill 15, $udp_pid;
+    kill 15, $dns_pid;
     for (1 .. 50) {
         last unless -e $socket;
         select(undef, undef, undef, 0.1);
