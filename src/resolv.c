@@ -3272,12 +3272,19 @@ resolver_child_dot_name(const struct ResolverChildDotSocket *sock, char *buf,
 }
 
 /* What made a TLS call fail with errcode: the OpenSSL error, or for a
- * socket error, which leaves none, the errno it set, if any */
+ * socket error, which leaves none, the errno it set, if any. On the BSDs that
+ * is a broken pipe for a connection that was refused: the socket knows more. */
 static const char *
-resolver_child_dot_error(int errcode, int saved_errno, char *buf, size_t len) {
+resolver_child_dot_error(ares_socket_t fd, int errcode, int saved_errno,
+        char *buf, size_t len) {
     unsigned long ssl_err = ERR_get_error();
+    int so_error = 0;
+    socklen_t so_len = sizeof(so_error);
 
-    if (ssl_err != 0)
+    if (errcode == SSL_ERROR_SYSCALL && getsockopt(fd, SOL_SOCKET, SO_ERROR,
+                &so_error, &so_len) == 0 && so_error != 0)
+        snprintf(buf, len, "%s", strerror(so_error));
+    else if (ssl_err != 0)
         ERR_error_string_n(ssl_err, buf, len);
     else if (errcode == SSL_ERROR_SYSCALL && saved_errno != 0)
         snprintf(buf, len, "%s", strerror(saved_errno));
@@ -3351,7 +3358,8 @@ resolver_child_dot_ensure_handshake(struct ResolverChildDotSocket *sock) {
     char buf[256];
     err("resolver child: DoT handshake with %s failed: %s",
             resolver_child_dot_name(sock, name, sizeof(name)),
-            resolver_child_dot_error(errcode, saved_errno, buf, sizeof(buf)));
+            resolver_child_dot_error(sock->fd, errcode, saved_errno, buf,
+                sizeof(buf)));
     sock->failed = 1;
     errno = ECONNABORTED;
     return -1;
@@ -3560,7 +3568,8 @@ resolver_child_dot_arecvfrom(ares_socket_t fd, void *buffer, size_t len, int fla
     char name[ADDRESS_BUFFER_SIZE];
     err("resolver child: DoT read from %s failed: %s",
             resolver_child_dot_name(sock, name, sizeof(name)),
-            resolver_child_dot_error(errcode, saved_errno, buf, sizeof(buf)));
+            resolver_child_dot_error(fd, errcode, saved_errno, buf,
+                sizeof(buf)));
     sock->failed = 1;
     errno = ECONNABORTED;
     return -1;
@@ -3630,7 +3639,8 @@ resolver_child_dot_asendv(ares_socket_t fd, const struct iovec *iov, int iovcnt,
     char name[ADDRESS_BUFFER_SIZE];
     err("resolver child: DoT write to %s failed: %s",
             resolver_child_dot_name(sock, name, sizeof(name)),
-            resolver_child_dot_error(errcode, saved_errno, errbuf, sizeof(errbuf)));
+            resolver_child_dot_error(fd, errcode, saved_errno, errbuf,
+                sizeof(errbuf)));
     sock->failed = 1;
     errno = ECONNABORTED;
     return -1;
