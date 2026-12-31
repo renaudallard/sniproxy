@@ -4,7 +4,7 @@ use strict;
 use warnings;
 use File::Basename;
 use lib dirname (__FILE__);
-use TestUtils qw(:DEFAULT name_server);
+use TestUtils qw(:DEFAULT name_server lines);
 use File::Temp;
 use IO::Socket::INET;
 use IO::Socket::IP;
@@ -232,14 +232,6 @@ sub dtls_clients($$) {
 
 sub unix_client {
     return IO::Socket::UNIX->new(Peer => $socket);
-}
-
-# How many lines of a file match
-sub lines($$) {
-    my ($file, $pattern) = @_;
-
-    open(my $fh, '<', $file) or return 0;
-    return scalar(grep(/$pattern/, <$fh>));
 }
 
 sub check_first {

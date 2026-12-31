@@ -9,7 +9,7 @@ require Exporter;
 our @ISA = qw(Exporter);
 our @EXPORT = qw(start_child reap_children wait_for_type wait_for_port make_config find_free_port test_user test_group test_ids log_tempfile config_tempfile);
 # Not by default, as some tests have ones of their own
-our @EXPORT_OK = qw(proxy worker cpu_seconds name_server);
+our @EXPORT_OK = qw(proxy worker cpu_seconds name_server lines);
 our $VERSION = '0.01';
 
 $SIG{CHLD} = \&REAPER;
@@ -194,6 +194,14 @@ sub find_free_port {
         $allocated_ports{$port} = 1;
         return $port;
     }
+}
+
+# How many lines of a log match, 0 when there is no log
+sub lines($$) {
+    my ($file, $pattern) = @_;
+
+    open(my $fh, '<', $file) or return 0;
+    return scalar(grep(/$pattern/, <$fh>));
 }
 
 # How many seconds of processor time a process has used, or undef where that

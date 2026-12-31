@@ -14,7 +14,7 @@ use strict;
 use warnings;
 use File::Basename;
 use lib dirname (__FILE__);
-use TestUtils;
+use TestUtils qw(:DEFAULT lines);
 use TestHTTPD;
 use IO::Socket::INET;
 
@@ -52,14 +52,6 @@ table {
 END
 
     close ($fh);
-}
-
-# How many lines of a file match
-sub lines($$) {
-    my ($file, $pattern) = @_;
-
-    open(my $fh, '<', $file) or die "open $file: $!";
-    return scalar(grep(/$pattern/, <$fh>));
 }
 
 sub worker($$$$) {
