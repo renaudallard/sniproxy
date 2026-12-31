@@ -1033,7 +1033,7 @@ lookup_user(const char *username, const char *groupname, uid_t *uid,
     struct passwd *user = getpwnam(username);
     if (user == NULL) {
         if (errno != 0)
-            err("getpwnam(): %s", strerror(errno));
+            err("getpwnam(): user %s: %s", username, strerror(errno));
         else
             err("getpwnam(): user %s does not exist", username);
         return -1;
@@ -1047,7 +1047,7 @@ lookup_user(const char *username, const char *groupname, uid_t *uid,
         struct group *group = getgrnam(groupname);
         if (group == NULL) {
             if (errno != 0)
-                err("getgrnam(): %s", strerror(errno));
+                err("getgrnam(): group %s: %s", groupname, strerror(errno));
             else
                 err("getgrnam(): group %s does not exist", groupname);
             return -1;
