@@ -904,7 +904,7 @@ static void
 resolver_overdue_cb(struct ev_loop *loop, struct ev_timer *w,
         int revents __attribute__((unused))) {
     /* The next check comes after the answers that wait are read */
-    if (read_waits(loop, &resolver_ipc_watcher))
+    if (io_waits(loop, &resolver_ipc_watcher, EV_READ))
         return;
 
     ev_tstamp now = monotonic_now();

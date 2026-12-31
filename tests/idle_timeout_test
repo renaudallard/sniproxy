@@ -171,6 +171,18 @@ sub idle_connection($) {
     return $socket;
 }
 
+# Take what is there now, and return how much that is
+sub take($) {
+    my $socket = shift;
+
+    my $got = 0;
+    while (IO::Select->new($socket)->can_read(0)) {
+        my $n = $socket->sysread(my $chunk, 65536) or last;
+        $got += $n;
+    }
+    return $got;
+}
+
 # Seconds until the proxy closes the socket, or undef if it is still
 # open after $wait seconds
 sub seconds_to_close($$) {
@@ -234,9 +246,24 @@ sub check_timeouts($$$$) {
         and die "a 3rd lookup is refused with 3 allowed\n";
     $_->close() foreach @lookups;
 
-    # What comes while the proxy stands still past the timeouts is read, and
-    # the client of a lookup that fails then is told
+    # What comes while the proxy stands still past the timeouts is read, a
+    # client that takes data then gets the rest, and that of a lookup that
+    # fails then is told
     refuse_lookups();
+    # The signals for a stopped and a continued child would cut waits short
+    my $reaper = $SIG{CHLD};
+    $SIG{CHLD} = 'DEFAULT';
+    my ($reader, $got);
+    if ($unix_socket) {
+        $reader = IO::Socket::UNIX->new(Peer => $unix_socket)
+            or die "couldn't connect: $!";
+        $reader->syswrite("GET /large HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        # The proxy sends once more, late enough to arm the timer anew
+        sleep 1.3;
+        kill 'STOP', $proxy_pid;
+        $got = take($reader);
+        kill 'CONT', $proxy_pid;
+    }
     my $late = idle_connection($proxy_port);
     my $told = IO::Socket::INET->new(PeerAddr => '127.0.0.1',
                                      PeerPort => $proxy_port,
@@ -249,15 +276,18 @@ sub check_timeouts($$$$) {
         or die "couldn't connect: $!";
     $slow->syswrite("GET / HTTP/1.1\r\n");
     sleep 0.5;
-    # The signals for a stopped and a continued child would cut waits short
-    my $reaper = $SIG{CHLD};
-    $SIG{CHLD} = 'DEFAULT';
     kill 'STOP', $proxy_pid;
     $late->syswrite('x');
     $slow->syswrite("Host: localhost\r\n\r\n");
     refuse_lookups();
+    $got += take($reader) if $reader;
     sleep 5;
     kill 'CONT', $proxy_pid;
+    while ($reader && (my $n = $reader->sysread(my $chunk, 65536))) {
+        $got += $n;
+    }
+    die "$got of 600000 bytes for a client that read while the proxy stood " .
+        "still\n" if $reader && $got != 600000;
     my $answer = '';
     $slow->sysread($answer, 4096) if IO::Select->new($slow)->can_read(10);
     die "no answer to a request sent while the proxy stood still: '$answer'\n"

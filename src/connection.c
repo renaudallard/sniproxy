@@ -1225,6 +1225,7 @@ reset_idle_timer(struct Connection *con, struct ev_loop *loop) {
     if (con->idle_timeout <= 0.0)
         return;
 
+    con->idle_send_tried = 0;
 #ifdef __linux__
     /* What is unread now has nothing to do with what was */
     con->client_unread = con->server_unread = 0;
@@ -2339,8 +2340,16 @@ connection_idle_cb(struct ev_loop *loop, struct ev_timer *w, int revents __attri
     }
 #endif
 
-    if (read_waits(loop, &con->client.watcher) ||
-            read_waits(loop, &con->server.watcher)) {
+    int waits = io_waits(loop, &con->client.watcher, EV_READ) ||
+            io_waits(loop, &con->server.watcher, EV_READ);
+    /* Once, as the kernel may refuse the data for want of memory though the
+     * socket is writable */
+    if (!waits && !con->idle_send_tried) {
+        con->idle_send_tried = 1;
+        waits = io_waits(loop, &con->client.watcher, EV_WRITE) |
+                io_waits(loop, &con->server.watcher, EV_WRITE);
+    }
+    if (waits) {
         ev_timer_set(&con->idle_timer, 0.0, 0.0);
         ev_timer_start(loop, &con->idle_timer);
         return;
@@ -2409,7 +2418,8 @@ connection_header_timeout_cb(struct ev_loop *loop, struct ev_timer *w,
     struct Connection *con = w->data;
     char client[INET6_ADDRSTRLEN + 8];
 
-    if (!con->client_shut && read_waits(loop, &con->client.watcher)) {
+    if (!con->client_shut &&
+            io_waits(loop, &con->client.watcher, EV_READ)) {
         ev_timer_set(w, 0.0, 0.0);
         ev_timer_start(loop, w);
         return;

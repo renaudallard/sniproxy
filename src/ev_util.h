@@ -43,18 +43,19 @@ watch_failed(struct ev_loop *loop, struct ev_io *w, int revents) {
     return 1;
 }
 
-/* After the process stood still, a timer comes due before what came in the
- * meantime is read: tell whether the socket of w holds any, and have w called
- * for it. */
+/* After the process stood still, a timer comes due before the sockets are
+ * looked at: tell whether that of w is ready for the event, one w waits for,
+ * and have w called for it. */
 static inline int
-read_waits(struct ev_loop *loop, struct ev_io *w) {
-    struct pollfd pfd = { .fd = w->fd, .events = POLLIN };
+io_waits(struct ev_loop *loop, struct ev_io *w, int event) {
+    short ready = event == EV_READ ? POLLIN : POLLOUT;
+    struct pollfd pfd = { .fd = w->fd, .events = ready };
 
-    if (!ev_is_active(w) || !(w->events & EV_READ) ||
-            poll(&pfd, 1, 0) <= 0 || !(pfd.revents & POLLIN))
+    if (!ev_is_active(w) || !(w->events & event) ||
+            poll(&pfd, 1, 0) <= 0 || !(pfd.revents & ready))
         return 0;
 
-    ev_feed_event(loop, w, EV_READ);
+    ev_feed_event(loop, w, event);
     return 1;
 }
 
