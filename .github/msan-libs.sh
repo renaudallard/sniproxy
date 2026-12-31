@@ -47,7 +47,14 @@ build
 
 fetch https://ftp.openbsd.org/pub/OpenBSD/LibreSSL/libressl-4.2.1.tar.gz \
 	6d5c2f58583588ea791f4c8645004071d00dfa554a5bf788a006ca1eb5abd70b
-build
+# MemorySanitizer does not see what assembly and some functions of the C
+# library write: arc4random_buf(), getentropy() and __vasprintf_chk(), which
+# the hardening calls. What LibreSSL's own arc4random gives is random, and no
+# error.
+printf '[memory]\nsrc:*compat/arc4random.c\n' > "$WORK/ignore"
+build --disable-asm --disable-hardening ac_cv_func_arc4random=no \
+	ac_cv_func_arc4random_buf=no ac_cv_func_arc4random_uniform=no \
+	CFLAGS="$CFLAGS -fsanitize-ignorelist=$WORK/ignore"
 
 fetch https://github.com/c-ares/c-ares/releases/download/v1.34.9/c-ares-1.34.9.tar.gz \
 	9364b70a12eb59a06830fb488d9357f90100dff0d98b23ea3593a183d43e6f2f

@@ -104,6 +104,8 @@ For local use, build instrumented libraries and point `PKG_CONFIG_PATH`, `CFLAGS
   - **MemorySanitizer**: builds and caches instrumented dependencies, then runs a plain `./configure` with `-fsanitize=memory` in `CFLAGS` and `LDFLAGS` rather than `--enable-msan`, so the hardening flags stay on in that job
 - Each job builds with `make -j$(nproc)` and runs `make check`, uploading `tests/*.log` on failure.
 
+MSAN does not see what assembly and some functions of glibc write, so `.github/msan-libs.sh` builds LibreSSL without assembly and hardening and with its own `arc4random`. Otherwise every TLS handshake is reported.
+
 MSAN caching: `.github/msan-libs.sh` builds the libraries, and the cache key is its checksum; a run without the cache compiles all instrumented libraries (about 20 minutes), while cache hits finish in about 2 minutes.
 
 ## Environment Variables
