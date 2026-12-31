@@ -457,15 +457,17 @@ static struct ev_io child_ipc_watcher;
 static struct ev_timer child_dns_timeout_watcher;
 static struct ev_timer child_dot_apply_timer;
 /* One per socket c-ares asked to watch, with no fixed limit: c-ares 1.34.6
- * opens a new UDP socket for each query sent to a server that has failed. */
+ * opens a new UDP socket for each query sent to a server that has failed.
+ * They are in lists by descriptor, as there may be thousands. */
 struct resolver_child_cares_io {
     struct ev_io watcher;
     ares_socket_t fd;
     int events;
     SLIST_ENTRY(resolver_child_cares_io) entries;
 };
-static SLIST_HEAD(, resolver_child_cares_io) child_dns_watchers =
-    SLIST_HEAD_INITIALIZER(child_dns_watchers);
+#define DNS_WATCHER_LISTS 1024
+static SLIST_HEAD(dns_watcher_list, resolver_child_cares_io)
+    child_dns_watchers[DNS_WATCHER_LISTS];
 
 struct ResolverChildQuery {
     uint32_t id;
@@ -2023,11 +2025,14 @@ resolver_child_shutdown_dns(struct ev_loop *loop) {
     resolver_child_free_processed_nameservers(child_pending_nameservers);
     child_pending_nameservers = NULL;
 
-    struct resolver_child_cares_io *io;
-    while ((io = SLIST_FIRST(&child_dns_watchers)) != NULL) {
-        SLIST_REMOVE_HEAD(&child_dns_watchers, entries);
-        ev_io_stop(loop, &io->watcher);
-        free(io);
+    for (size_t i = 0; i < DNS_WATCHER_LISTS; i++) {
+        struct resolver_child_cares_io *io;
+
+        while ((io = SLIST_FIRST(&child_dns_watchers[i])) != NULL) {
+            SLIST_REMOVE_HEAD(&child_dns_watchers[i], entries);
+            ev_io_stop(loop, &io->watcher);
+            free(io);
+        }
     }
 
     if (ev_is_active(&child_dns_timeout_watcher))
@@ -2382,9 +2387,11 @@ resolver_child_free_query(struct ResolverChildQuery *query) {
 
 static void
 resolver_child_watch_fd(struct ev_loop *loop, ares_socket_t fd, int events) {
+    struct dns_watcher_list *list =
+            &child_dns_watchers[(size_t)fd % DNS_WATCHER_LISTS];
     struct resolver_child_cares_io *io;
 
-    SLIST_FOREACH(io, &child_dns_watchers, entries)
+    SLIST_FOREACH(io, list, entries)
         if (io->fd == fd)
             break;
 
@@ -2393,8 +2400,7 @@ resolver_child_watch_fd(struct ev_loop *loop, ares_socket_t fd, int events) {
             /* May run from this watcher's own callback, which does not
              * touch the watcher after c-ares returns. */
             ev_io_stop(loop, &io->watcher);
-            SLIST_REMOVE(&child_dns_watchers, io, resolver_child_cares_io,
-                    entries);
+            SLIST_REMOVE(list, io, resolver_child_cares_io, entries);
             free(io);
         }
         return;
@@ -2412,7 +2418,7 @@ resolver_child_watch_fd(struct ev_loop *loop, ares_socket_t fd, int events) {
         io->events = events;
         ev_io_init(&io->watcher, resolver_child_cares_io_cb, fd, events);
         ev_io_start(loop, &io->watcher);
-        SLIST_INSERT_HEAD(&child_dns_watchers, io, entries);
+        SLIST_INSERT_HEAD(list, io, entries);
         return;
     }
 
