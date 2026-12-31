@@ -67,6 +67,7 @@ static const struct Test good[] = {
     {"[2001:db8:0000:0000:0000:0000:0000:0001]:65535", "[2001:db8::1]:65535", TYPE_SOCKADDR, 65535},
     {"2001:db8::192.0.2.0", "[2001:db8::c000:200]", TYPE_SOCKADDR, 0},
     {"unix:/tmp/foo.sock", "unix:/tmp/foo.sock", TYPE_SOCKADDR, 0},
+    {"unix:/a -> b\n", "unix:/a\\x20->\\x20b\\x0a", TYPE_SOCKADDR, 0},
     {"*", "*", TYPE_WILDCARD, 0},
     {"*:80", "*:80", TYPE_WILDCARD, 80},
     /* Please don't do this (add the port to the end of an IPv6 address) */

@@ -60,6 +60,9 @@ my $hello = pack('H*',
 my $config;
 # As root its whole path would have to be one that only root can change
 my $socket = $> == 0 ? '' : File::Temp::tempdir(CLEANUP => 1) . '/socket';
+# A client may give its socket a name that reads like a part of the log
+my $client_socket = "$socket -> [";
+$client_socket .= 'c' x (100 - length($client_socket));
 my $access_log = log_tempfile();
 my $error_log = log_tempfile();
 my $failed = 0;
@@ -117,7 +120,7 @@ listen 127.0.0.1 $is{only} {
 
 @{[$ipv6 ? "listen [::1]:$is{only} {\n    proto http\n}" : '']}
 
-@{[map { "listen \"unix:$_\" {\n    proto http\n}\n" }
+@{[map { "listen \"unix:$_\" {\n    proto http\n    access_log \"$access_log\"\n}\n" }
         $socket ? ($socket, "$socket.2") : ()]}
 
 listen 127.0.0.1 $is{dtls} {
@@ -231,7 +234,8 @@ sub dtls_clients($$) {
 }
 
 sub unix_client {
-    return IO::Socket::UNIX->new(Peer => $socket);
+    unlink($client_socket);
+    return IO::Socket::UNIX->new(Local => $client_socket, Peer => $socket);
 }
 
 sub check_first {
@@ -383,12 +387,18 @@ sub main {
     check('bad_requests log', lines($error_log, qr/ parse_packet\(\[redacted\]/), 2);
     check('first backend_acl asked for the dtls listener without acl only',
             lines($error_log, qr/ UDP: backend ACL denied /), 1);
+    if ($socket) {
+        my $name = $client_socket =~ s/ /\\x20/gr;
+        check('name of a unix client in the access log',
+                lines($access_log, qr/ unix:\Q$name\E -> unix:/), 1);
+    }
     check('unix socket after the end', -e $socket ? 'there' : 'gone', 'gone');
     check('unix socket of another instance after the end',
             -e "$socket.2" ? 'there' : 'gone', 'there') if $socket;
 
     rmdir($dropped_log);
-    unlink($config, "$access_log.1", "$dropped_log.1", "$socket.2");
+    unlink($config, "$access_log.1", "$dropped_log.1", "$socket.2",
+            $client_socket);
 
     reap_children();
 

@@ -610,7 +610,8 @@ display_sockaddr(const void *sa_ptr, socklen_t sa_len, char *buffer, size_t buff
             for (size_t i = 0; i < available && pos < buffer_len - 1; i++) {
                 unsigned char ch = name[i];
 
-                if (isprint(ch) && ch != '\\') {
+                /* Not a space: it separates the fields of the access log */
+                if (isgraph(ch) && ch != '\\') {
                     buffer[pos++] = (char)ch;
                 } else {
                     /* The escape does not fit: end the string here, as
