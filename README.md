@@ -1102,6 +1102,16 @@ Inspect with `ss -tlnp` or `netstat -tlnp`. For multi-worker setups, set
 `reuseport yes` on the listener. When the configuration has an `error_log`
 that names a file or syslog, the reason is only there, also with `-f`.
 
+**In a container it ends without a word, or its messages are nowhere**
+
+Most containers have no syslog daemon, and a log file may not be a symbolic
+link, as `/dev/stdout` is. Run `sniproxy -f` without an `error_log` block:
+its messages then go to standard error, which the engine collects. An access
+log needs a file, on a volume for instance. Started as root without the usual
+capabilities (`--cap-drop ALL`), sniproxy needs `NET_BIND_SERVICE`, `SETUID`
+and `SETGID`, and `CHOWN` and `DAC_OVERRIDE` for log files. Where the kernel has no IPv6, write
+`listen 0.0.0.0 80` in place of `listen 80`.
+
 **Clients behind one address are refused now and then**
 
 Each address may open 30 connections a second by default. The error log
