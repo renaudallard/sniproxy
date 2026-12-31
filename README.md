@@ -300,33 +300,38 @@ Fedora use `dnf`, as `rpm` refuses it.
 
 The `.deb`, `.rpm` and `.apk` packages install a default
 `/etc/sniproxy.conf` (mode 0640, group `daemon`), the `/var/log/sniproxy`
-directory, owned by `root:daemon` with mode 0750 so that the `daemon`
-user, which owns the log files but may not read them, cannot remove or
-replace them either, and a logrotate file, which rotates with copytruncate
-for the same reason. Nor can that user create a log file there, so a reload
-is refused when the configuration names a new one: run
-`sniproxy -t -g -c /etc/sniproxy.conf` as root first, which creates it. An
-upgrade of the `.apk` leaves an existing directory as it is; packages up to
-0.25.0 made it `daemon:adm`, which `chown root:daemon /var/log/sniproxy`
-puts right, with the group sniproxy runs as if it is another. A configuration file left by another package of sniproxy keeps
-its mode, and one that all may read is refused: give it to root and the group
+directory, owned by `root:daemon` with mode 0750 so that the `daemon` user,
+which owns the log files but may not read them, cannot remove or replace
+them either, and a logrotate file, which rotates with copytruncate for the
+same reason. Nor can that user create a log file there, so a reload is
+refused when the configuration names a new one: run `sniproxy -t -g -c
+/etc/sniproxy.conf` as root first, which creates it. An upgrade of the
+`.apk` leaves an existing directory as it is; packages up to 0.25.0 made it
+`daemon:adm`, which `chown root:daemon /var/log/sniproxy` puts right, with
+the group sniproxy runs as if it is another. An upgrade of the `.rpm` sets
+the directory to `root:daemon` each time: with another user give it its
+group again, or a reload cannot reopen the logs.
+
+A configuration file left by another package of sniproxy keeps its mode,
+and one that all may read is refused: give it to root and the group
 sniproxy runs as, `daemon` by default, with mode 0640. The `.deb` does that
-itself for a `root:root` file of mode 0644, as in Debian's own package up to
-0.7.0. The `.deb` and `.rpm` packages add a
-systemd unit and the `.apk` an OpenRC service, neither enabled. Both
-start sniproxy as root, which binds its listeners and drops to the
-`user` in the configuration, and pass `-g` so that user can read the
-configuration again on reload. The systemd unit makes the file system
-read-only apart from `/var/log/sniproxy` and `/run/sniproxy`, so a unix
-socket listener has to be in `/run/sniproxy` there. It has a `/tmp` of its
-own too, so a log file named there is found under
-`/tmp/systemd-private-*-sniproxy.service-*/tmp`. Enable the unit with
-`systemctl enable --now sniproxy`, or the OpenRC service with
-`rc-update add sniproxy` and `rc-service sniproxy start`; its options go
-in `/etc/conf.d/sniproxy` (`SNIPROXY_CONFIG`, `SNIPROXY_OPTS`). On a
-Debian host without systemd, the `.deb` init script is installed
-disabled as well: enable it with `update-rc.d sniproxy enable` and
-start it with `service sniproxy start`.
+itself for a `root:root` file of mode 0644, as in Debian's own package up
+to 0.7.0.
+
+The `.deb` and `.rpm` packages add a systemd unit and the `.apk` an OpenRC
+service, neither enabled. Both start sniproxy as root, which binds its
+listeners and drops to the `user` in the configuration, and pass `-g` so
+that user can read the configuration again on reload. The systemd unit
+makes the file system read-only apart from `/var/log/sniproxy` and
+`/run/sniproxy`, so a unix socket listener has to be in `/run/sniproxy`
+there. It has a `/tmp` of its own too, so a log file named there is found
+under `/tmp/systemd-private-*-sniproxy.service-*/tmp`. Enable the unit with
+`systemctl enable --now sniproxy`, or the OpenRC service with `rc-update
+add sniproxy` and `rc-service sniproxy start`; its options go in
+`/etc/conf.d/sniproxy` (`SNIPROXY_CONFIG`, `SNIPROXY_OPTS`). On a Debian
+host without systemd, the `.deb` init script is installed disabled as well:
+enable it with `update-rc.d sniproxy enable` and start it with `service
+sniproxy start`.
 
 ### Coming from sniproxy 0.7.0 or older
 
