@@ -2048,6 +2048,10 @@ accept_resolver_nameserver(struct ResolverConfig *resolver, const char *nameserv
                     return -1;
                 }
                 free(sni_address);
+                if (strchr(sni_buf, ':') != NULL)
+                    warn("resolver nameserver '%s': the port after the TLS "
+                            "hostname is not used, it goes with the address",
+                            nameserver);
             } else {
                 sni_insecure = 1;
             }
