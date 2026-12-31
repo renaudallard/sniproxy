@@ -1015,7 +1015,8 @@ afterthought.
   only once that one answers. Before the hang is noticed, within a minute, a
   reload waits for the file system. A line is also dropped, and counted,
   when the logger does not keep up or the kernel has no memory to pass it
-  on. Lines that a log file has no room for are counted too, and the count
+  on, and on Linux when there is no logger and the syslog daemon has stopped
+  reading. Lines that a log file has no room for are counted too, and the count
   is written to that file once it has room again, unless the logger or
   sniproxy ends before. Lines the lost logger
   had been sent but not written yet are lost without being counted.

@@ -43,6 +43,7 @@
 #include <sys/stat.h>
 #include <stdint.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <poll.h>
 #include <grp.h>
@@ -292,6 +293,8 @@ static void free_logger(struct Logger *);
 static void init_default_logger(void);
 static unsigned long *vlog_msg(struct Logger *, int, const char *, va_list);
 static int logger_requires_payload(const struct Logger *);
+static void report_logger_dropped(void);
+static int syslog_has_room(void);
 static void report_dropped(unsigned long *, const char *, ...)
         __attribute__((format(printf, 2, 3)));
 static size_t format_log_payload(char *, size_t, const char *, va_list, int);
@@ -1145,9 +1148,7 @@ vlog_msg(struct Logger *logger, int priority, const char *format, va_list args) 
     if (logger_process_enabled && have_payload &&
             logger->sink->type != LOG_SINK_STDERR) {
         if (send_logger_log(logger, priority, buffer, payload_len) == 0) {
-            report_dropped(&logger_dropped, "%lu log messages were dropped "
-                    "while the logger process could not take them",
-                    logger_dropped);
+            report_logger_dropped();
             return NULL;
         }
 
@@ -1171,7 +1172,12 @@ vlog_msg(struct Logger *logger, int priority, const char *format, va_list args) 
     }
 
     if (logger->sink->type == LOG_SINK_SYSLOG) {
+        if (!syslog_has_room()) {
+            logger_dropped++;
+            return &logger_dropped;
+        }
         vsyslog(logger->facility | priority, format, args);
+        report_logger_dropped();
     } else if (logger->sink->fd != NULL && have_payload) {
         return write_line(fileno(logger->sink->fd), &logger->sink->loss,
                 buffer, payload_len);
@@ -1208,11 +1214,46 @@ report_dropped(unsigned long *count, const char *format, ...) {
         *lost += dropped - 1;
 }
 
+static void
+report_logger_dropped(void) {
+    report_dropped(&logger_dropped, "%lu log messages were dropped while "
+            "the logger process or syslog could not take them",
+            logger_dropped);
+}
+
+/* On Linux syslog() waits for a daemon that has stopped reading. Without a
+ * logger process that would stop this one, so ask first. Elsewhere such a
+ * line is lost without a wait. Each line leaves from a new socket: what the
+ * last one sent and nobody has read yet would count against it. */
+static int
+syslog_has_room(void) {
+    int room = 1;
+#ifdef __linux__
+    struct sockaddr_un addr = { .sun_family = AF_UNIX, .sun_path = _PATH_LOG };
+    int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+
+    if (fd < 0)
+        return 1;
+    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0) {
+        struct pollfd pfd = { .fd = fd, .events = POLLOUT };
+
+        room = poll(&pfd, 1, 0) != 0;
+        if (room) {
+            closelog();
+            openlog(PACKAGE_NAME, LOG_PID | LOG_NDELAY, 0);
+        }
+    }
+    close(fd);
+#endif
+    return room;
+}
+
 /* In a new helper process: the main process reports the lines it lost */
 static void
 logger_forget_losses(void) {
     struct LogSink *sink;
 
+    logger_dropped = 0;
     SLIST_FOREACH(sink, &sinks, entries)
         memset(&sink->loss, 0, sizeof(sink->loss));
 }
