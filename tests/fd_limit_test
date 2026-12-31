@@ -16,20 +16,19 @@ use File::Basename;
 use lib dirname (__FILE__);
 use TestUtils;
 use TestHTTPD;
-use File::Temp;
 use IO::Socket::INET;
 
 sub proxy {
     my $config = shift;
 
-    exec(@_, '../src/sniproxy', '-f', '-c', $config, '-n', '16');
+    exec(@_, '../src/sniproxy', '-f', ($> == 0 ? '-g' : ()), '-c', $config,
+            '-n', '16');
 }
 
-sub make_fd_limit_config($$$) {
-    my ($proxy_port, $httpd_port, $logfile) = @_;
+sub write_config($$$$) {
+    my ($filename, $httpd_port, $logfile, $ports) = @_;
 
-    my ($fh, $filename) = File::Temp::tempfile();
-
+    open(my $fh, '>', $filename) or die "open $filename: $!";
     print $fh <<END;
 # Minimal file descriptor limit test configuration
 
@@ -45,9 +44,7 @@ error_log {
     priority notice
 }
 
-listen 127.0.0.1 $proxy_port {
-    proto http
-}
+@{[map { "listen 127.0.0.1 $_ {\n    proto http\n}\n" } @$ports]}
 
 table {
     localhost 127.0.0.1 $httpd_port
@@ -55,8 +52,14 @@ table {
 END
 
     close ($fh);
+}
 
-    return $filename;
+# How many lines of a file match
+sub lines($$) {
+    my ($file, $pattern) = @_;
+
+    open(my $fh, '<', $file) or die "open $file: $!";
+    return scalar(grep(/$pattern/, <$fh>));
 }
 
 sub worker($$$$) {
@@ -122,8 +125,10 @@ sub main {
     my $local_httpd = $ENV{LOCAL_HTTPD_PORT};
 
     my $logfile = log_tempfile();
-    my $config = make_fd_limit_config($proxy_port, $local_httpd || $httpd_port,
-            $logfile);
+    my $dropped_port = find_free_port();
+    my $config = config_tempfile();
+    write_config($config, $local_httpd || $httpd_port, $logfile,
+            [$proxy_port, $dropped_port]);
 
     my $proxy_pid = start_child('server', \&proxy, $config, @ARGV);
     my $httpd_pid = start_child('server', \&TestHTTPD::httpd, port => $httpd_port) unless $local_httpd;
@@ -135,11 +140,23 @@ sub main {
     # More than the proxy has descriptors for: on a fast machine the
     # workers alone may never run it out
     my @held = map { IO::Socket::INET->new(PeerAddr => '127.0.0.1',
-                                           PeerPort => $proxy_port,
+                                           PeerPort => $_,
                                            Proto => "tcp",
-                                           Type => SOCK_STREAM) } 1 .. 16;
+                                           Type => SOCK_STREAM) }
+            ($proxy_port, $dropped_port) x 8;
     sleep 1;
     close($_) for grep { defined } @held;
+
+    # A listener may be dropped while it waits for descriptors
+    select(undef, undef, undef, 0.3);
+    write_config($config, $local_httpd || $httpd_port, $logfile,
+            [$proxy_port]);
+    kill 1, $proxy_pid;
+    sleep 3;
+    my $dropped = lines($logfile,
+            qr/ Suspending .* 127\.0\.0\.1:$dropped_port for /) &&
+            !IO::Socket::INET->new(PeerAddr => '127.0.0.1',
+                                   PeerPort => $dropped_port);
 
     for (my $i = 0; $i < $workers; $i++) {
         start_child('worker', \&worker, 'localhost', '', $proxy_port, $iterations);
@@ -188,6 +205,12 @@ sub main {
     if (!$hit_limit) {
         print STDERR "proxy never ran out of descriptors, so nothing was " .
                 "tested; lower the -n argument\n";
+        exit 1;
+    }
+
+    if (!$dropped) {
+        print STDERR "the listener to be dropped was not suspended, or is " .
+                "still there\n";
         exit 1;
     }
 
