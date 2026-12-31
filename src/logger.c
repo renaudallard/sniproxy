@@ -2553,6 +2553,7 @@ logger_child_main(int sockfd) {
     default_logger = NULL;
     initializing = 0;
     logger_process_failed = 1;
+    stderr_dropped = 0; /* the main process reports them */
 
 #ifdef __linux__
     (void)prctl(PR_SET_NAME, "sniproxy-logger", 0, 0, 0);
@@ -2718,6 +2719,7 @@ logger_post_fork_child_disinherit(void) {
     logger_pid = -1;
     logger_process_enabled = 0;
     logger_process_failed = 1;
+    stderr_dropped = 0; /* the main process reports them */
     ipc_crypto_state_clear(&logger_crypto_parent);
 
     SLIST_FOREACH(sink, &sinks, entries) {
