@@ -162,7 +162,7 @@ static double data_moved_ago(int, int *);
 #endif
 static void read_server_rest(struct Connection *, struct ev_loop *);
 static void server_failed(struct Connection *, struct ev_loop *);
-static void push_abort_message(struct Connection *);
+static void push_abort_message(struct Connection *, struct ev_loop *);
 static int client_lingers(struct Connection *, struct ev_loop *);
 
 static void buffer_shrink_timer_cb(struct ev_loop *, struct ev_timer *, int);
@@ -2339,7 +2339,7 @@ connection_idle_cb(struct ev_loop *loop, struct ev_timer *w, int revents __attri
     /* A backend whose connection never completed, such as one dropping
      * the packets, gets the client the protocol's abort message, as one
      * refusing the connection does, and so does a lookup without an answer.
-     * The timer then gives the client one more period to take it. */
+     * The client has one more period to take it. */
     int resolving = con->state == RESOLVING;
     if (resolving || (con->state == CONNECTED &&
 #ifdef USE_SO_SPLICE
@@ -2360,8 +2360,6 @@ connection_idle_cb(struct ev_loop *loop, struct ev_timer *w, int revents __attri
         }
         if (client_socket_open(con) && buffer_len(con->server.buffer) > 0) {
             reactivate_watchers(con, loop);
-            ev_timer_set(&con->idle_timer, con->idle_timeout, 0.0);
-            ev_timer_start(loop, &con->idle_timer);
             return;
         }
         finish_connection(con, loop);
@@ -3101,7 +3099,7 @@ abort_connection(struct Connection *con, struct ev_loop *loop) {
         return;
 
     ev_timer_stop(loop, &con->header_timer);
-    push_abort_message(con);
+    push_abort_message(con, loop);
 
     con->state = SERVER_CLOSED;
 }
@@ -3110,12 +3108,17 @@ abort_connection(struct Connection *con, struct ev_loop *loop) {
  * from the backend, so keep it out of the bytes the access log counts as
  * received from there. */
 static void
-push_abort_message(struct Connection *con) {
+push_abort_message(struct Connection *con, struct ev_loop *loop) {
     size_t pushed = buffer_push(con->server.buffer,
             con->protocol->abort_message,
             con->protocol->abort_message_len);
 
     con->server.buffer->rx_bytes -= pushed;
+
+    /* The client gets the whole timeout to take it: after a stop of the
+     * machine the idle timer may be due at the same time */
+    ev_timer_stop(loop, &con->idle_timer);
+    reset_idle_timer(con, loop);
 }
 
 /* The lookup goes on in the resolver; its DNS slot is released with the
@@ -3639,7 +3642,7 @@ server_failed(struct Connection *con, struct ev_loop *loop) {
     if (answered)
         con->reset_client = 1;
     else
-        push_abort_message(con);
+        push_abort_message(con, loop);
 }
 
 /* Close server socket.

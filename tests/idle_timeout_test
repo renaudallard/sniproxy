@@ -26,9 +26,19 @@ my $stuck_port = 0;
 # As root its whole path would have to be one that only root can change
 my $unix_socket = $> == 0 ? '' : File::Temp::tempdir(CLEANUP => 1) . '/socket';
 
-# A name server that never answers
+# A name server that only answers for refuse_lookups()
 my $silent = IO::Socket::INET->new(LocalAddr => '127.0.0.1', Proto => 'udp')
     or die "udp socket: $!";
+
+# Answer what the name server was asked until now: there is no such name
+sub refuse_lookups() {
+    while (IO::Select->new($silent)->can_read(0.5)) {
+        my $from = $silent->recv(my $query, 512);
+        next unless defined $from && length($query) > 12;
+        substr($query, 2, 2) = "\x81\x83";
+        $silent->send($query, 0, $from);
+    }
+}
 
 # A listener whose queue is full, so that a further connection to it stays
 # in the making. Returns the sockets to keep open, or nothing where the
@@ -224,8 +234,15 @@ sub check_timeouts($$$$) {
         and die "a 3rd lookup is refused with 3 allowed\n";
     $_->close() foreach @lookups;
 
-    # What comes while the proxy stands still past the timeouts is read
+    # What comes while the proxy stands still past the timeouts is read, and
+    # the client of a lookup that fails then is told
+    refuse_lookups();
     my $late = idle_connection($proxy_port);
+    my $told = IO::Socket::INET->new(PeerAddr => '127.0.0.1',
+                                     PeerPort => $proxy_port,
+                                     Proto => 'tcp')
+        or die "couldn't connect: $!";
+    $told->syswrite("GET / HTTP/1.1\r\nHost: unknown\r\n\r\n");
     my $slow = IO::Socket::INET->new(PeerAddr => '127.0.0.1',
                                      PeerPort => $proxy_port,
                                      Proto => 'tcp')
@@ -238,12 +255,18 @@ sub check_timeouts($$$$) {
     kill 'STOP', $proxy_pid;
     $late->syswrite('x');
     $slow->syswrite("Host: localhost\r\n\r\n");
-    sleep 5.5;
+    refuse_lookups();
+    sleep 5;
     kill 'CONT', $proxy_pid;
     my $answer = '';
     $slow->sysread($answer, 4096) if IO::Select->new($slow)->can_read(10);
     die "no answer to a request sent while the proxy stood still: '$answer'\n"
         unless $answer =~ /\AHTTP\/1\.1 200 /;
+    $answer = '';
+    $told->sysread($answer, 4096) if IO::Select->new($told)->can_read(10);
+    die "no error for a lookup that failed while the proxy stood still\n"
+        unless $answer =~ /\AHTTP\/1\.1 503 /;
+    $told->close();
     $closed = seconds_to_close($late, 1);
     die "active connection closed as idle after the proxy stood still\n"
         if defined $closed;
