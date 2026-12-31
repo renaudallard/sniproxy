@@ -278,20 +278,24 @@ test_mapped_acl_rule(void) {
     return 0;
 }
 
-/* c-ares gets such a name server as the IPv4 one, any other as written */
+/* However a name server is written, c-ares gets its address and port in the
+ * form all versions take, and an IPv4-mapped one as the IPv4 one */
 static int
-test_mapped_nameserver(void) {
+test_nameserver_forms(void) {
     static const char *const expected[] = {
-        "192.0.2.1:5353", "192.0.2.2", "192.0.2.3", "[2001:db8::1]:53",
-        "2001:db8::2",
+        "192.0.2.1:5353", "192.0.2.2:53", "192.0.2.3:53",
+        "[2001:db8::1]:5353", "[2001:db8::2]:53", "[2001:db8::3]:5353",
+        "[2001:db8::4]:53",
     };
     struct Config *config = load_test_config(
             "resolver {\n"
             "    nameserver [::ffff:192.0.2.1]:5353\n"
             "    nameserver ::ffff:c000:202\n"
             "    nameserver 192.0.2.3\n"
-            "    nameserver [2001:db8::1]:53\n"
+            "    nameserver [2001:db8::1]:5353\n"
             "    nameserver 2001:db8::2\n"
+            "    nameserver 2001:db8:0:0:0:0:0:3:5353\n"
+            "    nameserver [2001:db8::4]\n"
             "}\n"
             "listen 127.0.0.1 8080 {\n"
             "    proto http\n"
@@ -300,12 +304,13 @@ test_mapped_nameserver(void) {
             "    localhost 127.0.0.1 8081\n"
             "}\n");
     char **nameservers = config != NULL ? config->resolver.nameservers : NULL;
+    const size_t count = sizeof(expected) / sizeof(expected[0]);
     size_t i = 0;
 
-    while (nameservers != NULL && i < 5 && nameservers[i] != NULL &&
+    while (nameservers != NULL && i < count && nameservers[i] != NULL &&
             strcmp(nameservers[i], expected[i]) == 0)
         i++;
-    if (i < 5) {
+    if (i < count) {
         fprintf(stderr, "Name server %s is not taken as such\n", expected[i]);
         return 1;
     }
@@ -925,7 +930,7 @@ int main(int argc, char **argv) {
     if (test_undefined_table_rejected() != 0)
         return 1;
 
-    if (test_mapped_nameserver() != 0)
+    if (test_nameserver_forms() != 0)
         return 1;
 
     if (test_mapped_acl_rule() != 0)

@@ -2132,9 +2132,11 @@ accept_resolver_nameserver(struct ResolverConfig *resolver, const char *nameserv
     } else if (address_is_inet(ns_address)) {
         valid = 1;
         /* c-ares would ask an IPv4-mapped one over IPv6, which systems may
-         * not allow */
-        if (ss.ss_family == AF_INET)
-            nameserver = display_address(ns_address, plain, sizeof(plain));
+         * not allow, and does not take every form an address may have here:
+         * an address with its port is good for all its versions */
+        if (address_port(ns_address) == 0)
+            address_set_port(ns_address, 53);
+        nameserver = display_address(ns_address, plain, sizeof(plain));
     }
 
     free(ns_address);
