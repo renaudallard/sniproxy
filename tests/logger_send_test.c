@@ -287,6 +287,44 @@ test_helper_reports_nothing(const char *path __attribute__((unused)),
     assert(strstr(report + 1, "could not be written") == NULL);
 }
 
+/* The number of lines a log lost is kept while nobody reads the report of it */
+static void
+test_unread_report(const char *path, const char *rotated __attribute__((unused)),
+        const char *marks_path __attribute__((unused))) {
+    static char text[1 << 20];
+    int fds[2];
+
+    failing_sends_init();
+    struct Logger *file = logger_ref_get(new_file_logger(path));
+    assert(file != NULL && logger_process_is_active());
+    assert(pipe(fds) == 0);
+    fail_sends(FAIL_MAIN, 60000);
+    for (int i = 0; i < 300; i++)
+        log_msg(file, LOG_NOTICE, "line %d", i);
+    assert(failed_sends() == 300);
+    fail_sends(FAIL_MAIN, 0);
+
+    assert(dup2(fds[1], STDERR_FILENO) == STDERR_FILENO);
+    for (int i = 0; i < 5000; i++)
+        notice("nobody reads message %0*d", message_width(0, i), i);
+    for (int i = 0; i < 3; i++)
+        log_msg(file, LOG_NOTICE, "taken again");
+    assert(appears(path, "taken again"));
+    assert(fcntl(fds[0], F_SETFL, O_NONBLOCK) == 0);
+
+    size_t len = 0;
+    for (int again = 0; again < 2; again++) {
+        for (ssize_t n; (n = read(fds[0], text + len,
+                        sizeof(text) - 1 - len)) > 0; )
+            len += (size_t)n;
+        if (!again)
+            notice("read again");
+    }
+    text[len] = '\0';
+    assert(accounted_for(text, 0) == 5000 + 300);
+    logger_ref_put(file);
+}
+
 static void
 test_unread_stderr(const char *path __attribute__((unused)),
         const char *rotated __attribute__((unused)),
@@ -345,6 +383,7 @@ main(void) {
     run(test_full_log_without_logger, path, rotated, marks);
     run(test_unread_stderr, path, rotated, marks);
     run(test_helper_reports_nothing, path, rotated, marks);
+    run(test_unread_report, path, rotated, marks);
 
     struct Logger *logger = new_file_logger(path);
     assert(logger != NULL);

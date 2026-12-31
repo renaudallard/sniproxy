@@ -288,14 +288,15 @@ struct logger_ipc_header;
 
 static void free_logger(struct Logger *);
 static void init_default_logger(void);
-static void vlog_msg(struct Logger *, int, const char *, va_list);
+static unsigned long *vlog_msg(struct Logger *, int, const char *, va_list);
 static int logger_requires_payload(const struct Logger *);
-static void report_dropped(unsigned long *, const char *);
+static void report_dropped(unsigned long *, const char *, ...)
+        __attribute__((format(printf, 2, 3)));
 static size_t format_log_payload(char *, size_t, const char *, va_list, int);
 static void free_at_exit(void);
 static int lookup_syslog_facility(const char *);
 static size_t timestamp(char *, size_t);
-static void write_line(int, struct LogLoss *, const char *, size_t);
+static unsigned long *write_line(int, struct LogLoss *, const char *, size_t);
 static struct LogSink *obtain_stderr_sink(void);
 static struct LogSink *obtain_syslog_sink(void);
 static struct LogSink *obtain_file_sink(const char *);
@@ -1088,13 +1089,14 @@ debug(const char *format, ...) {
     va_end(args);
 }
 
-static void
+/* Returns where a message that was lost has been counted, or NULL */
+static unsigned long *
 vlog_msg(struct Logger *logger, int priority, const char *format, va_list args) {
     if (logger == NULL)
-        return;
+        return NULL;
 
     if (priority > logger->priority)
-        return;
+        return NULL;
 
     /* What forwarding logs itself goes to syslog */
     static int forwarding = 0;
@@ -1112,7 +1114,7 @@ vlog_msg(struct Logger *logger, int priority, const char *format, va_list args) 
             int rc = log_forward(priority, text, text_len - 1);
             forwarding = 0;
             if (rc == 0)
-                return;
+                return NULL;
         }
     }
 
@@ -1135,9 +1137,10 @@ vlog_msg(struct Logger *logger, int priority, const char *format, va_list args) 
     if (logger_process_enabled && have_payload &&
             logger->sink->type != LOG_SINK_STDERR) {
         if (send_logger_log(logger, priority, buffer, payload_len) == 0) {
-            report_dropped(&logger_dropped,
-                    "the logger process could not take them");
-            return;
+            report_dropped(&logger_dropped, "%lu log messages were dropped "
+                    "while the logger process could not take them",
+                    logger_dropped);
+            return NULL;
         }
 
         if (ipc_crypto_send_may_retry(errno)) {
@@ -1145,7 +1148,7 @@ vlog_msg(struct Logger *logger, int priority, const char *format, va_list args) 
              * kernel memory. Drop this message rather than killing the
              * logger child process, and count it. */
             logger_dropped++;
-            return;
+            return &logger_dropped;
         }
 
         disable_logger_process();
@@ -1156,15 +1159,17 @@ vlog_msg(struct Logger *logger, int priority, const char *format, va_list args) 
         /* Once it is gone there is no reason to wait with another one */
         if (logger_stuck_sock >= 0 && !logger_is_stuck())
             logger_check_now();
-        return;
+        return &logger_dropped;
     }
 
     if (logger->sink->type == LOG_SINK_SYSLOG) {
         vsyslog(logger->facility | priority, format, args);
     } else if (logger->sink->fd != NULL && have_payload) {
-        write_line(fileno(logger->sink->fd), &logger->sink->loss, buffer,
-                payload_len);
+        return write_line(fileno(logger->sink->fd), &logger->sink->loss,
+                buffer, payload_len);
     }
+
+    return NULL;
 }
 
 /* For reports of lost messages: a warning, or as severe as the error log
@@ -1177,19 +1182,22 @@ report_priority(void) {
 
 /* Say how many messages were lost, once they go through again */
 static void
-report_dropped(unsigned long *count, const char *reason) {
+report_dropped(unsigned long *count, const char *format, ...) {
     unsigned long dropped = *count;
+    va_list args;
 
     if (dropped == 0)
         return;
 
     *count = 0;
     init_default_logger();
-    log_msg(default_logger, report_priority(),
-            "%lu log messages were dropped while %s", dropped, reason);
-    /* The report was dropped as well: keep the count */
-    if (*count > 0)
-        *count += dropped - 1;
+    va_start(args, format);
+    unsigned long *lost = vlog_msg(default_logger, report_priority(), format,
+            args);
+    va_end(args);
+    /* The report was lost as well: those it told of count in its place */
+    if (lost != NULL)
+        *lost += dropped - 1;
 }
 
 /* In a new helper process: the main process reports the lines it lost */
@@ -1701,8 +1709,9 @@ file_is_empty(int fd) {
 }
 
 /* Write a line to a log. One that cannot be written is counted, and the
- * count written on a line of its own before the next one that can. */
-static void
+ * count written on a line of its own before the next one that can. Returns
+ * the count when this line is in it, or NULL. */
+static unsigned long *
 write_line(int fd, struct LogLoss *loss, const char *text, size_t len) {
     if (loss->lines > 0) {
         char report[256];
@@ -1724,7 +1733,7 @@ write_line(int fd, struct LogLoss *loss, const char *text, size_t len) {
             if (done > 0)
                 loss->cut = done > cut;
             loss->lines++;
-            return;
+            return &loss->lines;
         }
         loss->lines = 0;
         loss->cut = 0;
@@ -1735,7 +1744,10 @@ write_line(int fd, struct LogLoss *loss, const char *text, size_t len) {
         loss->error = errno;
         loss->lines++;
         loss->cut = done > 0;
+        return &loss->lines;
     }
+
+    return NULL;
 }
 
 static void
@@ -2834,13 +2846,9 @@ log_helper_message(const char *helper, int priority, const uint8_t *msg,
     written++;
 
     init_default_logger();
-    if (dropped > 0) {
-        log_msg(default_logger, report_priority(), "at least %lu messages "
-                "of the helper processes were dropped, more than %d came in "
-                "a second",
-                dropped, LOG_HELPER_MAX_PER_SECOND);
-        dropped = 0;
-    }
+    report_dropped(&dropped, "at least %lu messages of the helper processes "
+            "were dropped, more than %d came in a second",
+            dropped, LOG_HELPER_MAX_PER_SECOND);
 
     if (len >= sizeof(text))
         len = sizeof(text) - 1;
