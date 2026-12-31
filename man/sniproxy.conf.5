@@ -56,7 +56,7 @@ Specify the path to the pid file, which must be absolute and contain no
 .BR -f :
 startup is refused while the file names a running process, or when
 another instance started at the same time creates it first, and
-otherwise it is written before privileges are dropped\&. When it cannot
+otherwise it is written with mode 0600 before privileges are dropped\&. When it cannot
 be, as in a directory that does not exist or where a symbolic link has its
 name, an error is logged and sniproxy runs without one\&. It is removed at
 exit by the unprivileged process, so its directory must be writable by
@@ -1045,6 +1045,12 @@ Begin a pattern that starts with a repeated or optional group with ^, as in
 \fB^(.*\e\e.)?example\e\e.com$\fR. Without it the pattern is tried at each
 place in the hostname, which takes a hundred times longer for a long one: a few
 clients can then keep the processor busy.
+.PP
+The steps a pattern may take on a hostname are limited. A request that
+reaches the limit is refused, also when a later entry would match, and the
+pattern is logged. It is reached where the pattern can match the same text in
+many ways, as \fB^([a-z0-9-]+\e.)*example\e.com$\fR does, whose dots match any
+character since the backslashes are not doubled.
 .PP
 Since { and } end a word, a pattern using them must be quoted or have
 its braces escaped, with its other backslashes still doubled:
