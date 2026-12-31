@@ -238,7 +238,11 @@ short. Raise it for protocols that keep a
 connection quiet for long periods, such as WebSockets without pings or
 IMAP IDLE. With 0, every idle connection keeps two descriptors until its
 peers close it; \fBmax_connections\fR, and \fBper_ip_max_connections\fR
-when set, still bound how many there can be. Whatever the setting, a
+when set, still bound how many there can be. That a peer has gone is only
+seen when there is something to read from it or to send to it: not when it had
+ended its data and the other side is silent, nor when the other side sends
+without reading what it is still to be sent. Such a connection ends with the
+timeout only. Whatever the setting, a
 client must send its request within 5 seconds of connecting. A backend
 that has not accepted the connection by the time it expires, or whose name
 has not been looked up by then, gets the client the protocol's error, as one
@@ -1112,5 +1116,8 @@ Comparing the requested host with the TLS server name is not enough for
 that: a TLS 1.3 client that is asked for a second ClientHello can name
 another host in it, which sniproxy does not look at and which OpenSSL and
 GnuTLS then use.
+.SS URGENT DATA
+Urgent data of TCP, sent with MSG_OOB, is not passed on: the byte is lost.
+None of the protocols a listener knows uses it.
 .SH "SEE ALSO"
 \fBsniproxy\fR(8)
