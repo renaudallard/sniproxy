@@ -486,18 +486,6 @@ accept_connection(struct Listener *listener, struct ev_loop *loop) {
         }
     }
 
-    if (!listener_acl_allows(listener, &con->client.addr)) {
-        char addrbuf[INET6_ADDRSTRLEN];
-        char listener_buf[ADDRESS_BUFFER_SIZE];
-        const char *ip = format_sockaddr_ip(&con->client.addr, addrbuf, sizeof(addrbuf));
-
-        info("Connection from %s denied by ACL on %s",
-                ip,
-                display_address(listener->address, listener_buf, sizeof(listener_buf)));
-        rc = 1;
-        goto cleanup;
-    }
-
     ev_tstamp now = ev_now(loop);
     /* A client over its limits may keep trying, so only one refusal a
      * second is a notice */
@@ -521,8 +509,20 @@ accept_connection(struct Listener *listener, struct ev_loop *loop) {
         /* Reset it, whether its request has arrived yet or not, so that
          * the connection it comes from sees a backend that failed, and
          * its client gets the protocol's error rather than an empty
-         * answer */
+         * answer, also where the acl would refuse this host */
         reset_on_close(sockfd);
+        rc = 1;
+        goto cleanup;
+    }
+
+    if (!listener_acl_allows(listener, &con->client.addr)) {
+        char addrbuf[INET6_ADDRSTRLEN];
+        char listener_buf[ADDRESS_BUFFER_SIZE];
+        const char *ip = format_sockaddr_ip(&con->client.addr, addrbuf, sizeof(addrbuf));
+
+        info("Connection from %s denied by ACL on %s",
+                ip,
+                display_address(listener->address, listener_buf, sizeof(listener_buf)));
         rc = 1;
         goto cleanup;
     }

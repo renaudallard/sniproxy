@@ -5,7 +5,8 @@
 # the address and port of sniproxy's own backend socket and is refused,
 # so the client gets the 503 of a backend that failed, and no chain of
 # connections builds up to the connection ceiling: the per-IP limits
-# would only see this host's address, so they are off here.
+# would only see this host's address, so they are off here. It is the same
+# when the entry leads to another listener, whose acl refuses this host.
 
 use strict;
 use warnings;
@@ -14,8 +15,8 @@ use lib dirname (__FILE__);
 use TestUtils qw(:DEFAULT proxy);
 use File::Temp;
 
-sub make_loop_config($$) {
-    my ($proxy_port, $logfile) = @_;
+sub make_loop_config($$$$) {
+    my ($proxy_port, $other_port, $acl_port, $logfile) = @_;
 
     my ($fh, $filename) = File::Temp::tempfile();
 
@@ -40,8 +41,22 @@ listen 127.0.0.1 $proxy_port {
     proto http
 }
 
+listen 127.0.0.1 $other_port {
+    proto http
+    table other
+}
+
+listen 127.0.0.1 $acl_port {
+    proto http
+    acl deny_except { 192.0.2.0/24 }
+}
+
 table {
     .* *
+}
+
+table other {
+    .* *:$acl_port
 }
 END
 
@@ -68,17 +83,19 @@ sub request($$) {
 
 sub main {
     my $proxy_port = $ENV{SNI_PROXY_PORT} || find_free_port();
+    my $other_port = find_free_port();
+    my $acl_port = find_free_port();
     my $logfile = log_tempfile();
 
-    my $config = make_loop_config($proxy_port, $logfile);
+    my $config = make_loop_config($proxy_port, $other_port, $acl_port, $logfile);
     my $proxy_pid = start_child('server', \&proxy, $config, @ARGV);
 
     wait_for_port(port => $proxy_port);
 
     # curl exits 22 on the 503 the refused backend gets the client
-    foreach my $i (1 .. 3) {
-        my $status = request('localhost', $proxy_port);
-        die "request $i: curl exited $status, expected 22 for a 503\n"
+    foreach my $port (($proxy_port) x 3, ($other_port) x 20) {
+        my $status = request('localhost', $port);
+        die "curl exited $status, expected 22 for a 503\n"
             unless $status == 22;
     }
     sleep 1;
