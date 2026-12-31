@@ -631,8 +631,12 @@ log_file_open(int dirfd, const char *path, struct stat *st, int *trusted) {
     } else {
         fd = open(path, open_flags, create_mode);
     }
-    if (fd < 0)
+    if (fd < 0) {
+        /* FreeBSD's way to say that O_NOFOLLOW met a symbolic link */
+        if (errno == EMLINK)
+            errno = ELOOP;
         return -1;
+    }
 
     if (fstat(fd, st) != 0) {
         int saved_errno = errno;
@@ -648,6 +652,12 @@ log_file_open(int dirfd, const char *path, struct stat *st, int *trusted) {
     }
 
     return fd;
+}
+
+static const char *
+log_file_strerror(int error) {
+    return error == ELOOP ? "a symbolic link in its path is not followed" :
+            strerror(error);
 }
 
 /* The permission bits a log file must not have: group and world write,
@@ -771,7 +781,7 @@ reopen_loggers(void) {
                         err("failed to reopen log file %s: %s; should the "
                                 "logger process be replaced, the next one "
                                 "goes on with the current file",
-                                sink->filepath, strerror(errno));
+                                sink->filepath, log_file_strerror(errno));
                     } else {
                         fclose(sink->fd);
                         sink->fd = file;
@@ -793,7 +803,7 @@ reopen_loggers(void) {
                      * disable logging until a later reopen succeeds. */
                     err("failed to reopen log file %s: %s; "
                             "keeping current file",
-                            sink->filepath, strerror(errno));
+                            sink->filepath, log_file_strerror(errno));
                 } else {
                     fclose(sink->fd);
                     sink->fd = file;
@@ -1423,7 +1433,7 @@ obtain_file_sink(const char *filepath) {
                 err("Refusing to write to non-regular log file: %s", filepath);
             else
                 err("Failed to open new log file %s: %s", filepath,
-                        strerror(saved_errno));
+                        log_file_strerror(saved_errno));
             return NULL;
         }
 
