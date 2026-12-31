@@ -200,11 +200,35 @@ test_full_log_without_logger(const char *path, const char *rotated,
     logger_ref_put(marks);
 }
 
+/* The width message i of a round is padded to */
+static int
+message_width(int round, int i) {
+    return 4 + (i * 37 + round) % 900;
+}
+
+/* The messages of a round that came whole, and those reported as lost */
+static long
+accounted_for(const char *text, int round) {
+    static const char start[] = "nobody reads message ";
+    static const char report[] = " log messages could not be written: ";
+    long count = 0;
+
+    for (const char *p = text; (p = strstr(p, start)) != NULL; ) {
+        p += strlen(start);
+        count += strspn(p, "0123456789") ==
+                (size_t)message_width(round, atoi(p));
+    }
+    for (const char *p = text; (p = strstr(p, report)) != NULL; p++)
+        count += lost_lines(p - 10);
+
+    return count;
+}
+
 /* Standard error may be a pipe, a socket or a terminal whose reader has
  * stopped */
 static void
 fill_stderr(int reader, int writer) {
-    static char text[65536];
+    static char text[1 << 20];
 
     assert(dup2(writer, STDERR_FILENO) == STDERR_FILENO);
     logger_open_terminal_again();
@@ -215,17 +239,52 @@ fill_stderr(int reader, int writer) {
         size_t len = 0;
 
         for (int i = 0; i < 2000; i++)
-            notice("nobody reads message %0*d", 1 + (i * 37 + round) % 900, i);
-        while (read(reader, text, sizeof(text)) > 0)
-            ;
-        notice("read again");
-        for (ssize_t n; (n = read(reader, text + len,
-                        sizeof(text) - 1 - len)) > 0; )
-            len += (size_t)n;
+            notice("nobody reads message %0*d", message_width(round, i), i);
+        for (int again = 0; again < 2; again++) {
+            for (ssize_t n; (n = read(reader, text + len,
+                            sizeof(text) - 1 - len)) > 0; )
+                len += (size_t)n;
+            if (!again)
+                notice("read again");
+        }
         text[len] = '\0';
         assert(strstr(text, "read again") != NULL);
-        assert(strstr(text, "dropped while nobody read standard error") != NULL);
+        assert(lost_lines(text) > 0);
+        assert(accounted_for(text, round) >= 2000);
     }
+}
+
+/* A helper process leaves the report of what was lost to the main process */
+static void
+test_helper_reports_nothing(const char *path __attribute__((unused)),
+        const char *rotated __attribute__((unused)),
+        const char *marks_path __attribute__((unused))) {
+    static char text[1 << 20];
+    int fds[2], status;
+
+    assert(pipe(fds) == 0);
+    assert(dup2(fds[1], STDERR_FILENO) == STDERR_FILENO);
+    for (int i = 0; i < 5000; i++)
+        notice("nobody reads message %d", i);
+    assert(fcntl(fds[0], F_SETFL, O_NONBLOCK) == 0);
+    while (read(fds[0], text, sizeof(text)) > 0)
+        ;
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        logger_post_fork_child_disinherit();
+        notice("the helper starts");
+        _exit(EXIT_SUCCESS);
+    }
+    assert(waitpid(pid, &status, 0) == pid && status == 0);
+    notice("the main process goes on");
+    ssize_t len = read(fds[0], text, sizeof(text) - 1);
+    assert(len > 0);
+    text[len] = '\0';
+    const char *report = strstr(text, "could not be written");
+    assert(report != NULL && strstr(text, "the helper starts") < report);
+    assert(strstr(report + 1, "could not be written") == NULL);
 }
 
 static void
@@ -285,6 +344,7 @@ main(void) {
     run(test_full_log, path, rotated, marks);
     run(test_full_log_without_logger, path, rotated, marks);
     run(test_unread_stderr, path, rotated, marks);
+    run(test_helper_reports_nothing, path, rotated, marks);
 
     struct Logger *logger = new_file_logger(path);
     assert(logger != NULL);

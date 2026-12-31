@@ -239,8 +239,6 @@ static int log_files_write_only = 0;
 /* Messages dropped because the logger's socket was full, or for want of
  * kernel memory */
 static unsigned long logger_dropped = 0;
-/* Messages dropped because standard error took no more */
-static unsigned long stderr_dropped = 0;
 
 /* Set in a logger child restarted after the main process pledged, which
  * only gets the promises needed to write its files, see
@@ -293,7 +291,6 @@ static void init_default_logger(void);
 static void vlog_msg(struct Logger *, int, const char *, va_list);
 static int logger_requires_payload(const struct Logger *);
 static void report_dropped(unsigned long *, const char *);
-static int stderr_has_room(void);
 static size_t format_log_payload(char *, size_t, const char *, va_list, int);
 static void free_at_exit(void);
 static int lookup_syslog_facility(const char *);
@@ -1165,14 +1162,8 @@ vlog_msg(struct Logger *logger, int priority, const char *format, va_list args) 
     if (logger->sink->type == LOG_SINK_SYSLOG) {
         vsyslog(logger->facility | priority, format, args);
     } else if (logger->sink->fd != NULL && have_payload) {
-        if (logger->sink->fd == stderr && !stderr_has_room()) {
-            stderr_dropped++;
-            return;
-        }
         write_line(fileno(logger->sink->fd), &logger->sink->loss, buffer,
                 payload_len);
-        if (logger->sink->fd == stderr)
-            report_dropped(&stderr_dropped, "nobody read standard error");
     }
 }
 
@@ -1199,6 +1190,15 @@ report_dropped(unsigned long *count, const char *reason) {
     /* The report was dropped as well: keep the count */
     if (*count > 0)
         *count += dropped - 1;
+}
+
+/* In a new helper process: the main process reports the lines it lost */
+static void
+logger_forget_losses(void) {
+    struct LogSink *sink;
+
+    SLIST_FOREACH(sink, &sinks, entries)
+        memset(&sink->loss, 0, sizeof(sink->loss));
 }
 
 /* Standard error may be a pipe whose reader has stopped, such as that of
@@ -1712,7 +1712,8 @@ write_line(int fd, struct LogLoss *loss, const char *text, size_t len) {
         size_t used = cut + timestamp(report + cut, sizeof(report) - cut);
         int n = snprintf(report + used, sizeof(report) - used,
                 "%lu log messages could not be written: %s\n",
-                loss->lines, strerror(loss->error));
+                loss->lines, loss->error == EAGAIN ?
+                "nobody reads them" : strerror(loss->error));
         if (n > 0 && (size_t)n < sizeof(report) - used)
             used += (size_t)n;
 
@@ -2612,7 +2613,7 @@ logger_child_main(int sockfd) {
     default_logger = NULL;
     initializing = 0;
     logger_process_failed = 1;
-    stderr_dropped = 0; /* the main process reports them */
+    logger_forget_losses();
 
 #ifdef __linux__
     (void)prctl(PR_SET_NAME, "sniproxy-logger", 0, 0, 0);
@@ -2778,9 +2779,9 @@ logger_post_fork_child_disinherit(void) {
     logger_pid = -1;
     logger_process_enabled = 0;
     logger_process_failed = 1;
-    stderr_dropped = 0; /* the main process reports them */
     ipc_crypto_state_clear(&logger_crypto_parent);
 
+    logger_forget_losses();
     SLIST_FOREACH(sink, &sinks, entries) {
         if (sink->type == LOG_SINK_FILE) {
             sink->fd = NULL;
