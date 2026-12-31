@@ -204,3 +204,18 @@ stop();
 pid_in_file() == $daemon or die "the first one took away the new pidfile\n";
 stop();
 !-e $pidfile or die "it left its pidfile\n";
+
+# One told to end as soon as its pidfile names it, when it does not serve
+# yet, has not forgotten that once it does
+my $starting = fork();
+defined $starting or die "fork: $!\n";
+if ($starting == 0) {
+    exec(@ARGV, '../src/sniproxy', '-c', "$dir/$port.conf") or POSIX::_exit(1);
+}
+my $end = time() + 30;
+1 until ($daemon = pid_in_file()) || time() > $end;
+$daemon or die "no process in the last pidfile\n";
+push(@daemons, $daemon);
+stop();
+ended($starting) or die "the command does not end\n";
+!-e $pidfile or die "it left its last pidfile\n";
