@@ -1417,34 +1417,27 @@ obtain_file_sink(const char *filepath) {
         }
 
         sink->fd = file;
-        sink->fd_owned = 1;
-
-        if (logger_process_enabled) {
-            fd_for_child = logger_dup_for_child(file);
-            if (fd_for_child < 0) {
-                int saved_errno = errno;
-                fclose(file);
-                free((char *)sink->filepath);
-                free(sink);
-                errno = saved_errno;
-                err("Failed to duplicate log file descriptor: %s", filepath);
-                return NULL;
-            }
-        }
     } else {
         /* Only the paths named at the start can still be opened */
-        FILE *file = open_log_file_checked(filepath);
-        if (file != NULL) {
-            fd_for_child = logger_dup_for_child(file);
-            fclose(file);
-        }
-        if (fd_for_child < 0)
+        sink->fd = open_log_file_checked(filepath);
+        if (sink->fd == NULL)
             warn("Log file %s cannot be opened before a restart, what goes "
                     "to it is lost until then: %s",
                     filepath, strerror(errno));
     }
+    sink->fd_owned = sink->fd != NULL;
 
     if (logger_process_enabled) {
+        if (sink->fd != NULL &&
+                (fd_for_child = logger_dup_for_child(sink->fd)) < 0) {
+            int saved_errno = errno;
+            fclose(sink->fd);
+            free((char *)sink->filepath);
+            free(sink);
+            errno = saved_errno;
+            err("Failed to duplicate log file descriptor: %s", filepath);
+            return NULL;
+        }
         /* send_logger_new_sink always closes fd_for_child */
         if (send_logger_new_sink(sink, fd_for_child) < 0) {
             int saved_errno = errno;
@@ -1454,8 +1447,6 @@ obtain_file_sink(const char *filepath) {
             err("Failed to register log file %s with logger process: %s", filepath,
                     strerror(saved_errno));
         }
-    } else if (fd_for_child >= 0) {
-        close(fd_for_child);
     }
 
     if (!logger_process_enabled && sink->fd == NULL) {

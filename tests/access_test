@@ -14,14 +14,17 @@ use POSIX qw(:sys_wait_h);
 my %port = map { $_ => find_free_port() } qw(acl header first dtls dtls_acl backend);
 
 # The second configuration turns every answer of the first one around
+my $dropped_log = log_tempfile();
 my %first = (
     limits => 'max_connections 5',
+    log => "access_log \"$dropped_log\"",
     acl => 'deny_except { 192.0.2.0/24 }',
     backend_acl => 'deny_except { 192.0.2.0/24 }',
     only => $port{'first'},
 );
 my %second = (
     limits => "per_ip_max_connections 3\nhttp_max_headers 10",
+    log => '',
     acl => 'deny_except { 127.0.0.0/8 }',
     backend_acl => 'deny_except { 127.0.0.0/8 }',
 );
@@ -95,6 +98,7 @@ listen 127.0.0.1 $port{header} {
 
 listen 127.0.0.1 $is{only} {
     proto http
+    $is{log}
 }
 
 @{[map { "listen \"unix:$_\" {\n    proto http\n}\n" }
@@ -331,6 +335,18 @@ sub main {
     sleep 1;
     check_second('reload refused', @dtls);
 
+    # A log file that is named again is looked after as one that always was
+    write_config('', %second, log => $first{'log'});
+    kill 1, $proxy_pid;
+    sleep 1;
+    rename($dropped_log, "$dropped_log.1") && mkdir($dropped_log)
+        or die "$dropped_log: $!";
+    kill 1, $proxy_pid;
+    sleep 1;
+    check('a log file that cannot be reopened', lines($error_log,
+            qr/ failed to reopen log file \Q$dropped_log\E: /) ? 'logged' : 'lost',
+            'logged');
+
     # Another instance takes the path of a socket that is gone
     my $other;
     !$socket or unlink("$socket.2") &&
@@ -356,7 +372,8 @@ sub main {
     check('unix socket of another instance after the end',
             -e "$socket.2" ? 'there' : 'gone', 'there') if $socket;
 
-    unlink($config, "$access_log.1", "$socket.2");
+    rmdir($dropped_log);
+    unlink($config, "$access_log.1", "$dropped_log.1", "$socket.2");
 
     reap_children();
 
