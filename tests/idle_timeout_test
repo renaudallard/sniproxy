@@ -8,7 +8,7 @@ use strict;
 use warnings;
 use File::Basename;
 use lib dirname (__FILE__);
-use TestUtils qw(:DEFAULT proxy);
+use TestUtils qw(:DEFAULT proxy cpu_seconds);
 use File::Temp;
 use IO::Socket::INET;
 use IO::Socket::UNIX;
@@ -113,6 +113,12 @@ sub backend($) {
                 print $client 'x' x 600000;
                 exit 0;
             }
+            if ($buffer =~ /\AGET \/huge /) {
+                # More than all the buffers on the way take
+                $client->syswrite('x' x 65536) or last for 1 .. 1024;
+                1 while $client->sysread($buffer, 4096);
+                exit 0;
+            }
             $client->syswrite("HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nok\n");
             1 while $client->sysread($buffer, 4096);
             exit 0;
@@ -177,8 +183,26 @@ sub seconds_to_close($$) {
 sub check_timeouts($$$$) {
     my ($config, $proxy_port, $backend_port, $proxy_pid) = @_;
 
+    # One that does not take its answer is waited for, not asked all the
+    # time whether it does
+    my $unread = IO::Socket::INET->new(PeerAddr => '127.0.0.1',
+                                       PeerPort => $proxy_port,
+                                       Proto => 'tcp')
+        or die "couldn't connect: $!";
+    $unread->syswrite("GET /huge HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    sleep 1;
+    my $start = time();
+    my $used = cpu_seconds($proxy_pid);
+    print "no processor time to be had here\n" unless defined $used;
+
     my $first = idle_connection($proxy_port);
     my $closed = seconds_to_close($first, 10);
+    if (defined $used) {
+        $used = cpu_seconds($proxy_pid) - $used;
+        my $passed = time() - $start;
+        die sprintf("%.1f of %.1f seconds spent on a client that waits\n",
+                $used, $passed) if $used > $passed / 2;
+    }
     die "idle connection not closed after 10 seconds with idle_timeout 2\n"
         unless defined $closed;
     die sprintf("idle connection closed after %.1f seconds with idle_timeout 2\n",
@@ -200,6 +224,18 @@ sub check_timeouts($$$$) {
             unless $answer =~ /\AHTTP\/1\.1 503 /;
         $waiting->close();
     }
+
+    # An answer cut short by the timeout does not end like a whole one
+    my $length = 0;
+    my $n;
+    while ($n = $unread->sysread(my $chunk, 65536)) {
+        $length += $n;
+    }
+    die "$length bytes of an answer cut short, then a normal end\n"
+        if defined $n;
+    die "all of an answer of 64 MiB for a client that did not read it\n"
+        if $length >= 1 << 26;
+    $unread->close();
 
     # No client has more lookups under way than it is allowed, the one from
     # above included, which may still be

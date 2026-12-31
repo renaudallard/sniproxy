@@ -9,7 +9,7 @@ require Exporter;
 our @ISA = qw(Exporter);
 our @EXPORT = qw(start_child reap_children wait_for_type wait_for_port make_config find_free_port test_user test_group test_ids log_tempfile config_tempfile);
 # Not by default, as some tests have ones of their own
-our @EXPORT_OK = qw(proxy worker);
+our @EXPORT_OK = qw(proxy worker cpu_seconds);
 our $VERSION = '0.01';
 
 $SIG{CHLD} = \&REAPER;
@@ -194,6 +194,27 @@ sub find_free_port {
         $allocated_ports{$port} = 1;
         return $port;
     }
+}
+
+# How many seconds of processor time a process has used, or undef where that
+# cannot be told
+sub cpu_seconds {
+    my $pid = shift;
+
+    if (open(my $fh, '<', "/proc/$pid/stat")) {
+        my $line = <$fh>;
+        my @fields = split(' ', $line =~ s/.*\)//r);
+        return ($fields[11] + $fields[12]) / POSIX::sysconf(POSIX::_SC_CLK_TCK());
+    }
+    local $SIG{CHLD} = 'DEFAULT';
+    my $time = `ps -o time= -p $pid`;
+    return undef unless $time =~ /^\s*(?:(\d+)-)?((?:\d+:)*\d+(?:[.,]\d+)?)\s*$/;
+    my ($seconds, $scale) = (($1 || 0) * 86400, 1);
+    for my $part (reverse(split(/:/, $2 =~ tr/,/./r))) {
+        $seconds += $part * $scale;
+        $scale *= 60;
+    }
+    return $seconds;
 }
 
 # Run sniproxy, under the command given after its configuration if any
