@@ -3489,7 +3489,10 @@ resolver_child_dot_pass_answers(struct ResolverChildDotSocket *sock,
         if (ares_dns_parse(msg + 2, msg_len - 2, 0, &record) == ARES_SUCCESS) {
             sock->in_checked += msg_len;
         } else {
-            info("resolver child: DoT answer that cannot be parsed ignored");
+            static ev_tstamp last_logged;
+            if (log_due(&last_logged, monotonic_now()))
+                info("resolver child: DoT answer that cannot be parsed "
+                        "ignored");
             sock->in_len -= msg_len;
             memmove(msg, msg + msg_len, sock->in_len - sock->in_checked);
         }
