@@ -338,7 +338,7 @@ static int sockaddr_equal_ip(const struct sockaddr_storage *,
         const struct sockaddr_storage *);
 static int rate_limit_allow_connection(const struct sockaddr_storage *,
         ev_tstamp, enum rate_limit_kind);
-static const char *format_sockaddr_ip(const struct sockaddr_storage *, char *, size_t);
+static const char *client_without_port(const struct Connection *, char *, size_t);
 static int backend_socket_add(struct Connection *, int);
 static void backend_socket_remove(struct Connection *);
 static int backend_socket_find(const struct sockaddr_storage *, socklen_t, int);
@@ -495,7 +495,7 @@ accept_connection(struct Listener *listener, struct ev_loop *loop) {
         static ev_tstamp last_logged;
 
         if (log_due(&last_logged, now)) {
-            char addrbuf[INET6_ADDRSTRLEN + 8];
+            char addrbuf[ADDRESS_BUFFER_SIZE];
             char listener_buf[ADDRESS_BUFFER_SIZE];
 
             warn("refusing a connection from %s on %s, which a backend "
@@ -516,9 +516,9 @@ accept_connection(struct Listener *listener, struct ev_loop *loop) {
     }
 
     if (!listener_acl_allows(listener, &con->client.addr)) {
-        char addrbuf[INET6_ADDRSTRLEN];
+        char addrbuf[ADDRESS_BUFFER_SIZE];
         char listener_buf[ADDRESS_BUFFER_SIZE];
-        const char *ip = format_sockaddr_ip(&con->client.addr, addrbuf, sizeof(addrbuf));
+        const char *ip = client_without_port(con, addrbuf, sizeof(addrbuf));
 
         info("Connection from %s denied by ACL on %s",
                 ip,
@@ -530,8 +530,8 @@ accept_connection(struct Listener *listener, struct ev_loop *loop) {
     int allowed = rate_limit_allow_connection(&con->client.addr, now,
             RATE_LIMIT_CONNECTION);
     if (allowed <= 0) {
-        char addrbuf[INET6_ADDRSTRLEN];
-        const char *ip = format_sockaddr_ip(&con->client.addr, addrbuf, sizeof(addrbuf));
+        char addrbuf[ADDRESS_BUFFER_SIZE];
+        const char *ip = client_without_port(con, addrbuf, sizeof(addrbuf));
 
         if (allowed < 0)
             info("Per-IP rate limiter has no room for %s, refusing its connection",
@@ -545,8 +545,8 @@ accept_connection(struct Listener *listener, struct ev_loop *loop) {
     }
 
     if (!conn_count_allow(&con->client.addr, CONN_COUNT_TCP)) {
-        char addrbuf[INET6_ADDRSTRLEN];
-        const char *ip = format_sockaddr_ip(&con->client.addr, addrbuf, sizeof(addrbuf));
+        char addrbuf[ADDRESS_BUFFER_SIZE];
+        const char *ip = client_without_port(con, addrbuf, sizeof(addrbuf));
 
         (log_due(&last_limit_notice, now) ? notice : info)(
                 "Per-IP max connections (%zu) exceeded for %s",
@@ -560,8 +560,8 @@ accept_connection(struct Listener *listener, struct ev_loop *loop) {
         static ev_tstamp last_logged;
 
         if (log_due(&last_logged, now)) {
-            char addrbuf[INET6_ADDRSTRLEN];
-            const char *ip = format_sockaddr_ip(&con->client.addr, addrbuf, sizeof(addrbuf));
+            char addrbuf[ADDRESS_BUFFER_SIZE];
+            const char *ip = client_without_port(con, addrbuf, sizeof(addrbuf));
             notice("Maximum global connections (%zu) reached; dropping %s",
                     max_global_connections, ip);
         }
@@ -582,11 +582,11 @@ accept_connection(struct Listener *listener, struct ev_loop *loop) {
     con->per_ip_counted = conn_count_increment(&con->peer_addr,
             CONN_COUNT_TCP);
     if (!con->per_ip_counted) {
-        char addrbuf[INET6_ADDRSTRLEN];
+        char addrbuf[ADDRESS_BUFFER_SIZE];
 
         (log_due(&last_limit_notice, now) ? warn : info)(
                 "Cannot count the connections of %s, refusing this one",
-                format_sockaddr_ip(&con->client.addr, addrbuf,
+                client_without_port(con, addrbuf,
                         sizeof(addrbuf)));
         rc = 1;
         goto cleanup;
@@ -1574,7 +1574,9 @@ rate_limit_allow_connection(const struct sockaddr_storage *addr, ev_tstamp now,
 }
 
 static const char *
-format_sockaddr_ip(const struct sockaddr_storage *addr, char *buffer, size_t len) {
+client_without_port(const struct Connection *con, char *buffer, size_t len) {
+    const struct sockaddr_storage *addr = &con->client.addr;
+
     if (addr->ss_family == AF_INET) {
         const struct sockaddr_in *in = (const struct sockaddr_in *)addr;
         if (inet_ntop(AF_INET, &in->sin_addr, buffer, len) != NULL)
@@ -1585,8 +1587,7 @@ format_sockaddr_ip(const struct sockaddr_storage *addr, char *buffer, size_t len
             return buffer;
     }
 
-    snprintf(buffer, len, "(unknown)");
-    return buffer;
+    return display_sockaddr(addr, con->client.addr_len, buffer, len);
 }
 
 static inline size_t
@@ -2279,7 +2280,7 @@ warn_backend_failed(const struct Connection *con, const char *reason) {
 static void
 connection_idle_cb(struct ev_loop *loop, struct ev_timer *w, int revents __attribute__((unused))) {
     struct Connection *con = w->data;
-    char client[INET6_ADDRSTRLEN + 8];
+    char client[ADDRESS_BUFFER_SIZE];
 
 #ifdef USE_SO_SPLICE
     /* The kernel moves the data while spliced, so the buffer timestamps
@@ -2395,7 +2396,7 @@ static void
 connection_header_timeout_cb(struct ev_loop *loop, struct ev_timer *w,
         int revents __attribute__((unused))) {
     struct Connection *con = w->data;
-    char client[INET6_ADDRSTRLEN + 8];
+    char client[ADDRESS_BUFFER_SIZE];
 
     if (!con->client_shut &&
             io_waits(loop, &con->client.watcher, EV_READ)) {
@@ -2570,7 +2571,7 @@ push_proxy_header(struct Connection *con, const char *header, size_t len) {
     size_t pushed = buffer_prepend(buffer, header, len);
     buffer_set_max_size(buffer, max_size);
     if (pushed != len) {
-        char client[INET6_ADDRSTRLEN + 8];
+        char client[ADDRESS_BUFFER_SIZE];
         warn("Failed to prepend PROXY header for %s: out of memory",
                 display_sockaddr(&con->client.addr, con->client.addr_len,
                         client, sizeof(client)));
@@ -2938,7 +2939,7 @@ parse_client_request(struct Connection *con, struct ev_loop *loop) {
             return;
         }
         if (rc == -2) {
-            char client[INET6_ADDRSTRLEN + 8];
+            char client[ADDRESS_BUFFER_SIZE];
             warn("Invalid PROXY protocol header from %s",
                     display_sockaddr(&con->client.addr,
                         con->client.addr_len,
@@ -2981,7 +2982,7 @@ parse_client_request(struct Connection *con, struct ev_loop *loop) {
     if (result == -1 && payload_len < buffer_len(con->client.buffer))
         result = -4;
     if (result < 0) {
-        char client[INET6_ADDRSTRLEN + 8];
+        char client[ADDRESS_BUFFER_SIZE];
         int fatal_parse_error = 0;
 
         if (result == -1 && con->client_eof) {
@@ -3211,7 +3212,7 @@ resolve_server_address(struct Connection *con, struct ev_loop *loop) {
                 connections_dns_query_acquire_addr(&con->client.addr, 0,
                         &cb_data->dns_client_usage);
         if (dns_status != DNS_ACQUIRE_OK) {
-            char client[INET6_ADDRSTRLEN + 8];
+            char client[ADDRESS_BUFFER_SIZE];
             const char *client_ip = display_sockaddr(&con->client.addr,
                     con->client.addr_len, client, sizeof(client));
 
@@ -3305,7 +3306,7 @@ resolv_cb(struct Address *result, void *data) {
 
     if (result == NULL) {
         const char *hostname = address_hostname(cb_data->address);
-        char client[INET6_ADDRSTRLEN + 8];
+        char client[ADDRESS_BUFFER_SIZE];
         notice("unable to resolve %s for %s, closing connection: %s",
                 hostname != NULL ? hostname : "(unknown)",
                 display_sockaddr(&con->client.addr, con->client.addr_len,
@@ -3377,7 +3378,7 @@ bind_source(const struct Connection *con, int fd, const struct sockaddr *addr,
         int error = errno;
         char source[INET6_ADDRSTRLEN + 8];
         char server[ADDRESS_BUFFER_SIZE];
-        char client[INET6_ADDRSTRLEN + 8];
+        char client[ADDRESS_BUFFER_SIZE];
 
         err("Failed to bind to %s to connect to %s for %s: %s",
                 display_sockaddr(addr, len, source, sizeof(source)),
@@ -3407,7 +3408,7 @@ initiate_server_connect(struct Connection *con, struct ev_loop *loop) {
 
     if (refusal != NULL) {
         char server[ADDRESS_BUFFER_SIZE];
-        char client[INET6_ADDRSTRLEN + 8];
+        char client[ADDRESS_BUFFER_SIZE];
         warn("%s %s for %s from %s", refusal,
                 display_sockaddr(&con->server.addr,
                     con->server.addr_len,
@@ -3429,7 +3430,7 @@ initiate_server_connect(struct Connection *con, struct ev_loop *loop) {
 #endif
     int sockfd = socket(con->server.addr.ss_family, socket_type, 0);
     if (sockfd < 0) {
-        char client[INET6_ADDRSTRLEN + 8];
+        char client[ADDRESS_BUFFER_SIZE];
         warn("socket failed: %s, closing connection from %s",
                 strerror(errno),
                 display_sockaddr(&con->client.addr,
@@ -3441,7 +3442,7 @@ initiate_server_connect(struct Connection *con, struct ev_loop *loop) {
 
 #ifndef SOCK_CLOEXEC
     if (set_cloexec(sockfd) < 0) {
-        char client[INET6_ADDRSTRLEN + 8];
+        char client[ADDRESS_BUFFER_SIZE];
         warn("fcntl(FD_CLOEXEC) failed on server socket: %s, closing connection from %s",
                 strerror(errno),
                 display_sockaddr(&con->client.addr,
@@ -3841,7 +3842,7 @@ cache_client_local_addr(struct Connection *con, int fd) {
 
 static void
 print_connection(FILE *file, const struct Connection *con) {
-    char client[INET6_ADDRSTRLEN + 8];
+    char client[ADDRESS_BUFFER_SIZE];
     char server[ADDRESS_BUFFER_SIZE];
 
     switch (con->state) {

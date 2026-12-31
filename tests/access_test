@@ -389,6 +389,8 @@ sub main {
             lines($error_log, qr/ UDP: backend ACL denied /), 1);
     if ($socket) {
         my $name = $client_socket =~ s/ /\\x20/gr;
+        check('name of a unix client in the error log',
+                lines($error_log, qr/ backend ACL .* from unix:\Q$name\E$/), 1);
         check('name of a unix client in the access log',
                 lines($access_log, qr/ unix:\Q$name\E -> unix:/), 1);
     }
