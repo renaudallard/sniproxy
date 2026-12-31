@@ -1286,7 +1286,7 @@ write_pidfile(const char *path, pid_t pid, int was_free) {
     }
 
     /* Defense-in-depth: verify file was just created and we own it */
-    if (st.st_nlink != 1) {
+    if (st.st_nlink > 1) {
         err("PID file has unexpected link count: %lu",
                 (unsigned long)st.st_nlink);
         close(fd);
@@ -1305,6 +1305,9 @@ write_pidfile(const char *path, pid_t pid, int was_free) {
         discard_pidfile(path, fd);
         return -1;
     }
+    /* While it was empty another one may have taken it for a stale file */
+    if (!path_names_file(path, fd))
+        fatal("PID file %s was replaced: another instance is starting", path);
     close(fd);
 
     return 0;
