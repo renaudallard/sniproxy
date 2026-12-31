@@ -259,8 +259,10 @@ static int logger_priv_recorded = 0;
 #define LOGGER_CONTROL_TIMEOUT 1.0
 #define LOGGER_CONTROL_RETRY_MS 10
 #define LOGGER_CONTROL_NOMEM_TRIES 8
-/* Seconds the messages of one reload have waited, together */
+/* Seconds the messages of one reload have waited, together, and when the
+ * last of them stopped waiting */
 static double logger_control_waited = 0.0;
+static double logger_control_last = 0.0;
 static struct ev_timer logger_health_timer;
 static struct ev_loop *logger_health_loop = NULL;
 static uint32_t logger_ping_id = 0;
@@ -1982,6 +1984,12 @@ send_logger_control(const struct logger_ipc_header *header,
         if (rc >= 0 || !ipc_crypto_send_may_retry(errno))
             return rc;
 
+        int full = errno == EAGAIN || errno == EWOULDBLOCK;
+
+        /* One sent later has as long as a reload has */
+        double start = monotonic_now();
+        if (start - logger_control_last > LOGGER_CONTROL_TIMEOUT)
+            logger_control_waited = 0.0;
         if (logger_control_waited >= LOGGER_CONTROL_TIMEOUT) {
             errno = ETIMEDOUT;
             return -1;
@@ -1992,13 +2000,12 @@ send_logger_control(const struct logger_ipc_header *header,
          * writable all along: just wait, but not as long, as this may last
          * and all clients wait as well. The clock tells how long a wait was:
          * it takes twice what was asked for on OpenBSD. */
-        int full = errno == EAGAIN || errno == EWOULDBLOCK;
         struct pollfd pfd = {
             .fd = logger_sock, .events = full ? POLLOUT : 0
         };
-        double start = monotonic_now();
         (void)poll(&pfd, 1, LOGGER_CONTROL_RETRY_MS);
-        logger_control_waited += full ? monotonic_now() - start :
+        logger_control_last = monotonic_now();
+        logger_control_waited += full ? logger_control_last - start :
                 LOGGER_CONTROL_TIMEOUT / LOGGER_CONTROL_NOMEM_TRIES;
     }
 }
