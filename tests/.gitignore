@@ -14,6 +14,7 @@ minecraft_test
 resolv_fault_test
 resolv_test
 seccomp_test
+silent_dns_test
 table_test
 tls_test
 xmpp_test

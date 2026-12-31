@@ -1034,8 +1034,12 @@ A query is sent up to five times to each server, waiting at most 2
 seconds for the first answer and 3 for the later ones, so one that always
 needs longer than that cannot be used over UDP. Built with c-ares older
 than 1.22 it is sent up to three times, waiting 2, 4 and 8 seconds, or
-once, waiting 5 seconds, over DNS over TLS. The `timeout` and `attempts`
-options of `/etc/resolv.conf` are not used.
+once, waiting 5 seconds, over DNS over TLS. Answers too long for UDP are
+asked for over TCP; a connection on which nothing comes back for 5 seconds
+is closed, and its lookups are sent again on a new one. With c-ares older
+than 1.22 a lookup is sent only once over a connection, and fails after 2
+seconds with a single name server. The `timeout` and
+`attempts` options of `/etc/resolv.conf` are not used.
 
 sniproxy does not validate DNSSEC itself. `dnssec_validation relaxed`
 (the default) only turns on EDNS0 in c-ares, and `off` leaves c-ares at

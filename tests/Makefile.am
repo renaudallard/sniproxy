@@ -51,6 +51,7 @@ TESTS += functional_test \
          tls_policy_test \
          transparent_proxy_test
 TESTS += dot_test \
+         silent_dns_test \
          resolv_test \
          resolv_fault_test \
          bad_dns_request_test
@@ -112,6 +113,7 @@ check_PROGRAMS = http_test \
                  cfg_tokenizer_test \
                  address_test \
                  dot_test \
+                 silent_dns_test \
                  resolv_test \
                  resolv_fault_test \
                  config_test \
@@ -206,6 +208,16 @@ dot_test_SOURCES = dot_test.c \
 
 dot_test_LDADD = $(LIBSSL_LIBS) $(LIBCRYPTO_LIBS) $(LIBSECCOMP_LIBS)
 
+silent_dns_test_SOURCES = silent_dns_test.c \
+                          ../src/resolv.c \
+                          ../src/address.c \
+                          ../src/logger.c \
+                          ../src/ipc_crypto.c \
+                          ../src/seccomp.c \
+                          ../src/capsicum.c
+
+silent_dns_test_LDADD = $(LIBSSL_LIBS) $(LIBCRYPTO_LIBS) $(LIBSECCOMP_LIBS)
+
 resolv_test_SOURCES = resolv_test.c \
                       ../src/resolv.c \
                       ../src/address.c \
@@ -277,6 +289,7 @@ buffer_test_CPPFLAGS = $(AM_CPPFLAGS)
 cfg_tokenizer_test_CPPFLAGS = $(AM_CPPFLAGS)
 address_test_CPPFLAGS = $(AM_CPPFLAGS)
 dot_test_CPPFLAGS = $(AM_CPPFLAGS)
+silent_dns_test_CPPFLAGS = $(AM_CPPFLAGS)
 resolv_test_CPPFLAGS = $(AM_CPPFLAGS)
 resolv_fault_test_CPPFLAGS = $(AM_CPPFLAGS)
 config_test_CPPFLAGS = $(AM_CPPFLAGS)

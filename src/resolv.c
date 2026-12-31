@@ -192,8 +192,10 @@ struct ResolverChildDotSocket {
 /* The start of an answer, and what one more TLS record can add to it */
 #define RESOLVER_DOT_IN_SIZE (2 + 65535 + 16384)
 #endif
-/* A DNS-over-TLS connection that waits this long is given up */
-#define RESOLVER_DOT_SILENT_TIMEOUT 5.0
+/* A connection to a name server that waits this long is given up: c-ares
+ * keeps one for as long as queries wait on it, even when each of them times
+ * out, and sends the new ones on it */
+#define RESOLVER_SILENT_TIMEOUT 5.0
 
 #define RESOLVER_IPC_CHANNEL_ID 0x52535652u
 
@@ -404,6 +406,8 @@ static void resolver_child_dot_apply_cb(struct ev_loop *loop, struct ev_timer *w
 static void resolver_child_use_dot_socket_functions(void);
 static void resolver_child_schedule_timeout(struct ev_loop *loop);
 static void resolver_child_dot_drop_silent(void);
+static void resolver_child_tcp_silent_cb(struct ev_loop *, struct ev_timer *,
+        int);
 static void resolver_child_cares_io_cb(struct ev_loop *loop, struct ev_io *w, int revents);
 static void resolver_child_process_fd(ares_socket_t read_fd, ares_socket_t write_fd);
 static void resolver_child_sock_state_cb(void *data, ares_socket_t socket_fd, int readable, int writable);
@@ -461,6 +465,8 @@ static struct ev_timer child_dot_apply_timer;
  * They are in lists by descriptor, as there may be thousands. */
 struct resolver_child_cares_io {
     struct ev_io watcher;
+    struct ev_timer silent; /* since when an answer over TCP is waited for */
+    int tcp;                /* without TLS, which has a check of its own */
     ares_socket_t fd;
     int events;
     SLIST_ENTRY(resolver_child_cares_io) entries;
@@ -2031,6 +2037,7 @@ resolver_child_shutdown_dns(struct ev_loop *loop) {
         while ((io = SLIST_FIRST(&child_dns_watchers[i])) != NULL) {
             SLIST_REMOVE_HEAD(&child_dns_watchers[i], entries);
             ev_io_stop(loop, &io->watcher);
+            ev_timer_stop(loop, &io->silent);
             free(io);
         }
     }
@@ -2386,6 +2393,16 @@ resolver_child_free_query(struct ResolverChildQuery *query) {
 }
 
 static void
+resolver_child_tcp_wait(struct ev_loop *loop,
+        struct resolver_child_cares_io *io) {
+    if (!io->tcp || ev_is_active(&io->silent))
+        return;
+
+    ev_timer_set(&io->silent, RESOLVER_SILENT_TIMEOUT, 0.0);
+    ev_timer_start(loop, &io->silent);
+}
+
+static void
 resolver_child_watch_fd(struct ev_loop *loop, ares_socket_t fd, int events) {
     struct dns_watcher_list *list =
             &child_dns_watchers[(size_t)fd % DNS_WATCHER_LISTS];
@@ -2400,6 +2417,7 @@ resolver_child_watch_fd(struct ev_loop *loop, ares_socket_t fd, int events) {
             /* May run from this watcher's own callback, which does not
              * touch the watcher after c-ares returns. */
             ev_io_stop(loop, &io->watcher);
+            ev_timer_stop(loop, &io->silent);
             SLIST_REMOVE(list, io, resolver_child_cares_io, entries);
             free(io);
         }
@@ -2417,8 +2435,18 @@ resolver_child_watch_fd(struct ev_loop *loop, ares_socket_t fd, int events) {
         io->fd = fd;
         io->events = events;
         ev_io_init(&io->watcher, resolver_child_cares_io_cb, fd, events);
+        io->watcher.data = io;
         ev_io_start(loop, &io->watcher);
         SLIST_INSERT_HEAD(list, io, entries);
+
+        int type = 0;
+        socklen_t len = sizeof(type);
+        ev_timer_init(&io->silent, resolver_child_tcp_silent_cb, 0.0, 0.0);
+        io->silent.data = io;
+        io->tcp = resolver_child_dot_socket_get(fd) == NULL &&
+                getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &len) == 0 &&
+                type == SOCK_STREAM;
+        resolver_child_tcp_wait(loop, io);
         return;
     }
 
@@ -2464,6 +2492,16 @@ resolver_child_cares_io_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
         return;
 
     (void)watch_failed(loop, w, revents);
+
+    struct resolver_child_cares_io *io = w->data;
+    if (revents & EV_READ)
+        ev_timer_stop(loop, &io->silent);
+#ifndef ARES_OPT_UDP_MAX_QUERIES
+    /* Before 1.20 c-ares keeps a connection nothing waits on for as long as
+     * any query is under way, and it sends only after this event */
+    if (revents & EV_WRITE)
+#endif
+        resolver_child_tcp_wait(loop, io);
 
     ares_socket_t read_fd = (revents & EV_READ) ? w->fd : ARES_SOCKET_BAD;
     ares_socket_t write_fd = (revents & EV_WRITE) ? w->fd : ARES_SOCKET_BAD;
@@ -3319,9 +3357,34 @@ resolver_child_dot_ensure_handshake(struct ResolverChildDotSocket *sock) {
     return -1;
 }
 
-/* c-ares keeps a TCP connection for as long as queries wait on it, even
- * when each of them times out. Fail one that has not answered at all for
- * a while, so that it sends them again on a new one. */
+/* Once shut down it reads as ended, and c-ares closes it and sends what
+ * waited on it again */
+static void
+resolver_child_tcp_silent_cb(struct ev_loop *loop __attribute__((unused)),
+        struct ev_timer *w, int revents) {
+    const struct resolver_child_cares_io *io = w->data;
+    struct sockaddr_storage addr;
+    socklen_t len = sizeof(addr);
+    char buf[ADDRESS_BUFFER_SIZE];
+    const char *server = "a name server";
+
+    if (!(revents & EV_TIMER))
+        return;
+
+    /* An answer that came while this process was stopped is read next */
+    struct pollfd pfd = { .fd = io->fd, .events = POLLIN };
+    if (poll(&pfd, 1, 0) > 0)
+        return;
+
+    if (getpeername(io->fd, (struct sockaddr *)&addr, &len) == 0)
+        server = display_sockaddr(&addr, len, buf, sizeof(buf));
+    warn("resolver child: no answer over TCP from %s for %.0f seconds, "
+            "closing the connection", server, RESOLVER_SILENT_TIMEOUT);
+    (void)shutdown(io->fd, SHUT_RDWR);
+}
+
+/* Fail a connection that has not answered at all for a while, so that c-ares
+ * sends the queries again on a new one */
 static void
 resolver_child_dot_drop_silent(void) {
     struct ResolverChildDotSocket *sock = child_dot_socket_list;
@@ -3329,7 +3392,7 @@ resolver_child_dot_drop_silent(void) {
 
     while (sock != NULL) {
         if (sock->failed || sock->waiting == 0.0 ||
-                now - sock->waiting < RESOLVER_DOT_SILENT_TIMEOUT) {
+                now - sock->waiting < RESOLVER_SILENT_TIMEOUT) {
             sock = sock->next;
             continue;
         }
@@ -3337,7 +3400,7 @@ resolver_child_dot_drop_silent(void) {
         warn("resolver child: no answer from DoT server %s for %.0f "
                 "seconds, closing the connection",
                 resolver_child_dot_name(sock, name, sizeof(name)),
-                RESOLVER_DOT_SILENT_TIMEOUT);
+                RESOLVER_SILENT_TIMEOUT);
         sock->failed = 1;
         resolver_child_ares_process(sock->fd, ARES_SOCKET_BAD);
         /* c-ares closed it, and maybe others: start again */
