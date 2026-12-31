@@ -4,37 +4,20 @@ use strict;
 use warnings;
 use File::Basename;
 use lib dirname (__FILE__);
-use TestUtils qw(:DEFAULT worker);
+use TestUtils qw(:DEFAULT proxy worker);
 use TestHTTPD;
-use File::Temp;
 use IO::Socket::INET;
-
-sub proxy {
-    my $config = shift;
-
-    # As root the config is readable by the test user through its group
-    exec(@_, '../src/sniproxy', '-f', ($> == 0 ? '-g' : ()), '-c', $config);
-}
 
 sub make_reload_config($$$) {
     my $proxy_port1 = shift;
     my $proxy_port2 = shift;
     my $httpd_port = shift;
 
-    my ($fh, $filename) = File::Temp::tempfile();
+    my $filename = config_tempfile();
     my $logfile = log_tempfile();
-    # sniproxy reads the file again on SIGHUP after dropping to the test
-    # user. Started as root it only accepts a file owned by root, so that
-    # user reads it through its group, which -g allows.
-    if ($> == 0) {
-        my $gid = test_group() =~ /^\d+$/ ? test_group() : getgrnam(test_group());
-        defined $gid or die "unknown group @{[test_group()]}\n";
-        chown(0, $gid, $filename);
-        chmod(0640, $filename);
-    } else {
-        chmod(0600, $filename);
-    }
     chmod(0666, $logfile);
+    open(my $fh, '>', $filename)
+        or die("open(): $!");
 
     # Write out a test config file
     print $fh <<END;
@@ -76,14 +59,8 @@ sub alter_config($$$$) {
     my $proxy_port2 = shift;
     my $httpd_port = shift;
 
-    # Rewrite in place, so that the file keeps the owner and mode set up
-    # in make_reload_config(): '>' implies O_CREAT, which
-    # fs.protected_regular refuses on another user's file in /tmp.
-    my $fh = undef;
-    open($fh, '+<', $filename)
+    open(my $fh, '>', $filename)
         or die("open(): $!");
-    truncate($fh, 0)
-        or die("truncate(): $!");
 
     # Write out a test config file
     print $fh <<END;

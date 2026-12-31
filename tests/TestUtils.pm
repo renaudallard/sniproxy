@@ -7,7 +7,7 @@ use IO::Socket::INET;
 require File::Temp;
 require Exporter;
 our @ISA = qw(Exporter);
-our @EXPORT = qw(start_child reap_children wait_for_type wait_for_port make_config find_free_port test_user test_group test_ids log_tempfile);
+our @EXPORT = qw(start_child reap_children wait_for_type wait_for_port make_config find_free_port test_user test_group test_ids log_tempfile config_tempfile);
 # Not by default, as some tests have ones of their own
 our @EXPORT_OK = qw(proxy worker);
 our $VERSION = '0.01';
@@ -200,7 +200,8 @@ sub find_free_port {
 sub proxy {
     my $config = shift;
 
-    exec(@_, '../src/sniproxy', '-f', '-c', $config);
+    # As root the test user reads some of them, see config_tempfile()
+    exec(@_, '../src/sniproxy', '-f', ($> == 0 ? '-g' : ()), '-c', $config);
 }
 
 # Make requests through the proxy, and exit with 0 when all succeed
@@ -231,7 +232,7 @@ sub make_config($$) {
     my $proxy_port = shift;
     my $httpd_port = shift;
 
-    my ($fh, $filename) = File::Temp::tempfile();
+    my ($fh, $filename) = File::Temp::tempfile(UNLINK => 1);
     my $user = test_user();
     my $group = test_group();
 
@@ -294,6 +295,19 @@ sub log_tempfile {
     if ($> == 0) {
         my ($uid, $gid) = test_ids();
         chown($uid, $gid, $filename) or die "chown $filename: $!\n";
+    }
+    return $filename;
+}
+
+# A file for a configuration that sniproxy reads again on SIGHUP, after
+# dropping to the test user. Started as root it only accepts a file owned
+# by root, so that user reads it through its group, which -g allows. What
+# writes it again has to do so in place, to keep its owner and mode.
+sub config_tempfile {
+    my (undef, $filename) = File::Temp::tempfile(UNLINK => 1);
+    if ($> == 0) {
+        chown(0, (test_ids())[1], $filename) && chmod(0640, $filename)
+            or die "$filename: $!\n";
     }
     return $filename;
 }

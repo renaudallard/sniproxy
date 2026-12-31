@@ -8,18 +8,12 @@ use strict;
 use warnings;
 use File::Basename;
 use lib dirname (__FILE__);
-use TestUtils;
+use TestUtils qw(:DEFAULT proxy);
 use File::Temp;
 use IO::Socket::INET;
 use IO::Socket::UNIX;
 use IO::Select;
 use Time::HiRes qw(sleep time);
-
-sub proxy {
-    my $config = shift;
-
-    exec(@_, '../src/sniproxy', '-f', ($> == 0 ? '-g' : ()), '-c', $config);
-}
 
 my $stuck_port = 0;
 
@@ -93,27 +87,6 @@ table {
 }
 END
     close($fh);
-}
-
-sub make_idle_config($$$) {
-    my ($proxy_port, $backend_port, $idle_timeout) = @_;
-
-    my ($fh, $filename) = File::Temp::tempfile();
-    close($fh);
-    # sniproxy reads the file again on SIGHUP after dropping to the test
-    # user. Started as root it only accepts a file owned by root, so that
-    # user reads it through its group, which -g allows.
-    if ($> == 0) {
-        my $gid = test_group() =~ /^\d+$/ ? test_group() : getgrnam(test_group());
-        defined $gid or die "unknown group @{[test_group()]}\n";
-        chown(0, $gid, $filename);
-        chmod(0640, $filename);
-    } else {
-        chmod(0600, $filename);
-    }
-    write_config($filename, $proxy_port, $backend_port, $idle_timeout);
-
-    return $filename;
 }
 
 # Answer each request, then keep the connection open without sending
@@ -344,7 +317,8 @@ sub main {
     my @stuck = stuck_backend();
     print "no backend that never accepts to be had here\n" unless @stuck;
 
-    my $config = make_idle_config($proxy_port, $backend_port, 2);
+    my $config = config_tempfile();
+    write_config($config, $proxy_port, $backend_port, 2);
     my $proxy_pid = start_child('server', \&proxy, $config, @ARGV);
     my $backend_pid = start_child('server', \&backend, $backend_port);
 

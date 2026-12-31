@@ -70,9 +70,7 @@ sub command {
 sub write_config($%) {
     my ($tail, %is) = @_;
 
-    # In place, so that the file keeps its owner and mode
-    open(my $fh, '+<', $config) or die "open $config: $!";
-    truncate($fh, 0) or die "truncate $config: $!";
+    open(my $fh, '>', $config) or die "open $config: $!";
     print $fh <<END;
 user @{[test_user()]}
 group @{[test_group()]}
@@ -254,12 +252,7 @@ sub check_second {
 }
 
 sub main {
-    (undef, $config) = File::Temp::tempfile();
-    # sniproxy reads the file again after dropping to the test user
-    if ($> == 0) {
-        chown(0, (test_ids())[1], $config);
-        chmod(0640, $config);
-    }
+    $config = config_tempfile();
 
     for (['a configuration without a mistake', ''], @refused) {
         my ($what, $tail) = @$_;
