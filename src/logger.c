@@ -1996,9 +1996,9 @@ ensure_logger_process(void) {
 
     if (ipc_crypto_channel_init(&logger_crypto_parent, LOGGER_IPC_CHANNEL_ID,
                 IPC_CRYPTO_ROLE_PARENT) < 0) {
-        /* Use fprintf instead of err() to avoid recursion:
+        /* Not err(), to avoid recursion:
          * err() -> init_default_logger() -> ensure_logger_process() */
-        fprintf(stderr, "Failed to initialize logger IPC crypto\n");
+        write_to_stderr("Failed to initialize logger IPC crypto\n");
         disable_logger_process();
         return 0;
     }
@@ -2792,9 +2792,7 @@ logger_parent_capsicum_limit_rights(void) {
     if (logger_sock < 0)
         return;
     if (capsicum_limit_ipc(logger_sock) < 0)
-        fprintf(stderr,
-                "logger: parent cap_rights_limit failed: %s\n",
-                strerror(errno));
+        err("logger: parent cap_rights_limit failed: %s", strerror(errno));
 #endif
 }
 
