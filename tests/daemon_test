@@ -188,7 +188,7 @@ listens($port) or die "the first one ended\n";
 !listens($other_port) or die "the second one serves\n";
 
 # Nor does it wait to say so when nobody reads what it says
-for my $mode ([], ['-f']) {
+for my $mode ([], ['-f', '-d']) {
     ended(start_unread(@$mode, '-c', "$dir/$port.conf"))
         or die "a failed start '@$mode' waits for the reader of standard error\n";
     $? != 0 or die "a failed start '@$mode' ended with 0\n";
@@ -223,6 +223,10 @@ lines("$dir/error.log", qr/ Invalid listener 127\.0\.0\.1:$port$/) > 0
     or die "the log does not name the listener that was refused\n";
 
 unlink($pidfile) or die "unlink: $!\n";
+# The first one still has the port, which only the daemon finds out
+ended(start_unread('-c', "$dir/$port.conf"))
+    or die "a daemon that fails waits for the reader of standard error\n";
+$? != 0 && !-e $pidfile or die "a daemon that fails ends with $?\n";
 start($other_port) == 0 or die "none starts once the pidfile is gone\n";
 if (defined $log_group) {
     my ($mode, $group) = (stat("$dir/error.log"))[2, 5];
