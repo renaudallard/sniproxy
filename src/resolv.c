@@ -2080,13 +2080,16 @@ resolver_child_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
                 break;
             if (errno == EINTR)
                 continue;
+        }
 
+        /* A reset when it had not read all of ours */
+        if (len < 0 && errno != ECONNRESET) {
             err("resolver child recv failed: %s (errno=%d), exiting", strerror(errno), errno);
             resolver_child_stop();
             break;
         }
 
-        if (len == 0) {
+        if (len <= 0) {
             notice("resolver child: parent closed socket, exiting");
             resolver_child_stop();
             break;
