@@ -3049,17 +3049,31 @@ resolver_child_init_dot_ssl_ctx(void) {
         return -1;
     child_dot_ssl_ctx_made = monotonic_now();
 
-    if (SSL_CTX_set_default_verify_paths(child_dot_ssl_ctx) != 1) {
+    /* An operator who named other CAs in the environment gets those instead.
+     * OpenSSL itself does not look there once a process has changed its user
+     * on FreeBSD, or has capabilities from its file on Linux. */
+    const char *own_file = NULL, *own_dir = NULL;
+#ifndef LIBRESSL_VERSION_NUMBER
+    own_file = getenv(X509_get_default_cert_file_env());
+    own_dir = getenv(X509_get_default_cert_dir_env());
+#endif
+    int own_paths = own_file != NULL || own_dir != NULL;
+
+    if (own_paths) {
+        if (SSL_CTX_load_verify_locations(child_dot_ssl_ctx,
+                    own_file != NULL ? own_file : X509_get_default_cert_file(),
+                    NULL) != 1 && own_file != NULL)
+            warn("DoT: no certificate could be read from SSL_CERT_FILE, "
+                    "\"%s\"", own_file);
+        (void)SSL_CTX_load_verify_locations(child_dot_ssl_ctx, NULL,
+                own_dir != NULL ? own_dir : X509_get_default_cert_dir());
+    } else if (SSL_CTX_set_default_verify_paths(child_dot_ssl_ctx) != 1) {
         SSL_CTX_free(child_dot_ssl_ctx);
         child_dot_ssl_ctx = NULL;
         return -1;
     }
 
-    /* A library built for a directory of its own finds nothing there. An
-     * operator who named other CAs in the environment gets only those. */
-    int own_paths = getenv(X509_get_default_cert_file_env()) != NULL ||
-            getenv(X509_get_default_cert_dir_env()) != NULL;
-
+    /* A library built for a directory of its own finds nothing there */
     for (size_t i = 0; !own_paths && resolver_cafile_fallbacks[i] != NULL; i++) {
         if (SSL_CTX_load_verify_locations(child_dot_ssl_ctx, resolver_cafile_fallbacks[i], NULL) == 1)
             break;
