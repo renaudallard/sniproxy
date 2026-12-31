@@ -31,6 +31,7 @@
 extern const struct Protocol *const dtls_protocol;
 
 #define DTLS_RANDOM_LEN 32
+#define DTLS_ERR_FRAGMENT (-10) /* apart from the TLS_ERR_ values */
 
 int dtls_is_late_record(const char *, size_t);
 int dtls_client_hello_random(const char *, size_t, uint8_t *);

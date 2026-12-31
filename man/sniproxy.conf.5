@@ -708,7 +708,9 @@ hostname without decryption of DTLS protocols whose clients send SNI,
 such as CoAP. WebRTC and OpenConnect clients send no SNI, so their
 sessions can only go to the fallback, as do those of clients whose
 ClientHello is fragmented over several datagrams, as a small MTU or
-large post-quantum key shares can make it. A dtls listener cannot be a unix
+large post-quantum key shares can make it. One that was whole at first and
+that the client repeats in fragments, as after losses, is routed by its
+name. A dtls listener cannot be a unix
 socket, nor send its sessions to one, whether as its fallback, which the
 configuration refuses, or from a table, where such a session is refused
 and a warning is logged when the configuration is loaded:
@@ -719,9 +721,9 @@ reflection/amplification attacks, a new DTLS session is held until a
 second datagram arrives from the same
 address and port, and is silently dropped if none does within 30
 seconds (DTLS clients retransmit by design per RFC 6347). The first
-datagram is discarded, and the second is the one parsed for SNI and
-forwarded, once it is seen to repeat the ClientHello of the first, with
-the same random, or to carry none when the first did. One of more than
+datagram is not forwarded; the second is, once it is seen to repeat the
+ClientHello of the first, with the same random, or to carry none when the
+first did. One of more than
 4096 bytes is not forwarded, but the client's next one is. A datagram with
 another ClientHello, as from a client that starts over, is held in place
 of the first and has to be repeated in turn; any other is dropped and

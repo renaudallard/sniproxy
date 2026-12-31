@@ -277,7 +277,7 @@ static struct test_case tests[] = {
         "DTLS fragmented ClientHello",
         dtls_fragmented,
         sizeof(dtls_fragmented),
-        -2,
+        DTLS_ERR_FRAGMENT,
         NULL,
     },
     {
@@ -306,8 +306,9 @@ test_handshake_header(void) {
         int result;
     } cases[] = {
         { "a ServerHello", 13, 0x02, -5 },
-        { "a later fragment", 21, 0x01, -2 },
-        { "a fragment shorter than the hello", 24, 0x22, -2 },
+        { "a later fragment", 21, 0x01, DTLS_ERR_FRAGMENT },
+        { "a fragment shorter than the hello", 24, 0x22,
+            DTLS_ERR_FRAGMENT },
     };
     int failures = 0;
 

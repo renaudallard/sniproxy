@@ -136,6 +136,7 @@ dtls_client_hello_random(const char *data_char, size_t data_len,
  *  -3   - Invalid hostname pointer
  *  -4   - malloc failure
  *  TLS_ERR_NOT_HANDSHAKE - a DTLS record other than an epoch 0 handshake
+ *  DTLS_ERR_FRAGMENT - a fragment of a ClientHello
  *  < -4 - Invalid DTLS ClientHello
  */
 static int
@@ -205,13 +206,13 @@ parse_dtls_header(const char *data_char, size_t data_len, char **hostname) {
     if (frag_offset != 0) {
         debug("DTLS: fragmented ClientHello (offset=%zu), cannot parse SNI",
               frag_offset);
-        return -2;
+        return DTLS_ERR_FRAGMENT;
     }
 
     if (frag_length != hs_length) {
         debug("DTLS: fragment length %zu != handshake length %zu",
               frag_length, hs_length);
-        return -2;
+        return DTLS_ERR_FRAGMENT;
     }
 
     if (DTLS_HANDSHAKE_HEADER_LEN + frag_length > record_payload_len)

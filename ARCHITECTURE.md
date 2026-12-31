@@ -307,8 +307,8 @@ Protocol handlers parse application-layer headers to extract hostnames.
    - Parses DTLS 1.0 and 1.2 record layer format
    - Shares SNI extension parsing with TLS via `sni_parse.h`
    - Cannot read SNI from a fragmented ClientHello, which is treated as a
-     request without a hostname: it goes to the fallback, or is dropped
-     when there is none
+     request without a hostname, unless it repeats one that was whole: it
+     goes to the fallback, or is dropped when there is none
    - Per-session connected server sockets with idle timeout
    - Supports source address binding and transparent proxy mode
 

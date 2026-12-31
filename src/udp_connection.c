@@ -95,7 +95,7 @@ struct UDPSession {
     uint32_t addr_hash;
     enum udp_session_state state;
     /* The random of the ClientHello in the first datagram, which the
-     * second one must repeat */
+     * second one must repeat. Its name is in hostname until then. */
     uint8_t hello_random[DTLS_RANDOM_LEN];
     int hello_random_set;
     int transparent;            /* its backend socket takes the client's
@@ -133,6 +133,7 @@ static struct UDPSession *udp_session_create(struct Listener *listener,
         const struct sockaddr_storage *addr, socklen_t addr_len,
         uint32_t hash, struct ev_loop *loop);
 static void udp_session_destroy(struct UDPSession *, struct ev_loop *);
+static void udp_log_no_memory(struct ev_loop *);
 static int udp_session_charge_per_ip(struct UDPSession *);
 static socklen_t udp_datagram_dst(struct msghdr *, struct sockaddr_storage *);
 static int udp_send_from(int, const void *, size_t, const struct UDPSession *);
@@ -215,6 +216,34 @@ udp_recv_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
     }
 }
 
+/* Hold the ClientHello a datagram carries until it is repeated. The name is
+ * kept with its random: a client may repeat in fragments, after losses, what
+ * was whole at first. Returns 0 when the datagram carries none, and -1
+ * without memory for the name, with nothing changed. */
+static int
+udp_session_hold_hello(struct UDPSession *session, const char *buf,
+        size_t len, struct ev_loop *loop) {
+    uint8_t random[DTLS_RANDOM_LEN];
+    char *hostname = NULL;
+
+    if (!dtls_client_hello_random(buf, len, random))
+        return 0;
+
+    int result = session->listener->protocol->parse_packet(buf, len,
+            &hostname);
+    if (result == -4) {
+        udp_log_no_memory(loop);
+        return -1;
+    }
+    memcpy(session->hello_random, random, sizeof(random));
+    session->hello_random_set = 1;
+    free(session->hostname);
+    session->hostname = result > 0 ? hostname : NULL;
+    session->hostname_len = result > 0 ? (size_t)result : 0;
+
+    return 1;
+}
+
 /* Whether a datagram carries the ClientHello the session began with, or
  * none when the first datagram had none */
 static int
@@ -268,9 +297,7 @@ udp_recv_one(struct ev_loop *loop, struct Listener *listener, int fd) {
         if (session->state == UDP_VALIDATING &&
                 !udp_session_same_hello(session, buf, (size_t)n)) {
             char client[INET6_ADDRSTRLEN + 8];
-            if (dtls_client_hello_random(buf, (size_t)n,
-                        session->hello_random)) {
-                session->hello_random_set = 1;
+            if (udp_session_hold_hello(session, buf, (size_t)n, loop) > 0) {
                 session->local_addr = local_addr;
                 session->local_addr_len = local_addr_len;
             }
@@ -387,8 +414,10 @@ udp_recv_one(struct ev_loop *loop, struct Listener *listener, int fd) {
         return 1;
     session->local_addr = local_addr;
     session->local_addr_len = local_addr_len;
-    session->hello_random_set = dtls_client_hello_random(buf, (size_t)n,
-            session->hello_random);
+    if (udp_session_hold_hello(session, buf, (size_t)n, loop) < 0) {
+        udp_session_destroy(session, loop);
+        return 1;
+    }
 
     /* Session starts in UDP_VALIDATING state. The datagram is not forwarded
      * yet; we wait for a second one from the same (IP, port), which DTLS
@@ -651,7 +680,7 @@ udp_log_no_memory(struct ev_loop *loop) {
     static ev_tstamp last_logged;
 
     if (log_due(&last_logged, ev_now(loop)))
-        err("UDP: out of memory, dropping a session");
+        err("UDP: out of memory for a session");
 }
 
 static struct UDPSession *
@@ -818,7 +847,13 @@ udp_parse_and_resolve(struct UDPSession *session, const char *data,
         return;
     }
 
-    /* Without a hostname the fallback is used */
+    /* Without a hostname the fallback is used. A fragment of a ClientHello
+     * that was whole before has the one held from that. */
+    if (result != DTLS_ERR_FRAGMENT) {
+        free(session->hostname);
+        session->hostname = NULL;
+        session->hostname_len = 0;
+    }
     if (result > 0) {
         session->hostname = hostname;
         session->hostname_len = (size_t)result;

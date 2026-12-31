@@ -127,7 +127,7 @@ fuzzing, and active maintenance.
 | Protocol | Hostname source | Notes |
 | --- | --- | --- |
 | TLS 1.0&ndash;1.3 | SNI extension in ClientHello | TLS 1.2+ enforced by default; `-T 1.0/1.1/1.2/1.3` overrides |
-| DTLS | SNI extension in UDP ClientHello | Session held until a second datagram repeating the same ClientHello arrives from the same source; a ClientHello fragmented over several datagrams goes to the fallback, while a renegotiation hello or a DTLS record other than an epoch 0 handshake drops the session; unix socket backends and fallbacks are refused |
+| DTLS | SNI extension in UDP ClientHello | Session held until a second datagram repeating the same ClientHello arrives from the same source; a ClientHello fragmented over several datagrams goes to the fallback, unless it repeats one that was whole, while a renegotiation hello or a DTLS record other than an epoch 0 handshake drops the session; unix socket backends and fallbacks are refused |
 | HTTP/1.x | `Host:` request header, or the host of an absolute-form or CONNECT target, which `Host:` must then name | Header count capped by `http_max_headers` (default 100) |
 | HTTP/2 | HPACK `:authority` pseudo-header of the first request | Bounded HPACK table (64 KiB, freed after each parse); later requests are not searched; a cleartext client that waits for the server's SETTINGS first, as most gRPC clients do, cannot be routed |
 | XMPP | `to` attribute on `<stream:stream>` | STARTTLS negotiation passes through untouched |

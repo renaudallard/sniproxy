@@ -78,13 +78,24 @@ sub client($) {
     return $socket;
 }
 
-# Whether the backend answers on a new session
-sub answered($) {
-    my $socket = shift;
+# The hello in two fragments, each in a datagram of its own
+sub fragments($) {
+    my ($record, $handshake, $body) = unpack('a11 x2 a6 x6 a*', shift);
+    my $first = substr($body, 0, 40, '');
+
+    return map { $record . pack('n', 12 + length($_->[1])) . $handshake .
+            substr(pack('N', $_->[0]), 1) . substr(pack('N', length($_->[1])), 1) .
+            $_->[1] } [0, $first], [length($first), $body];
+}
+
+# Whether the backend answers on a new session, to a hello repeated as given
+sub answered {
+    my ($socket, @repeated) = @_;
     my $answer = '';
 
+    $socket->send($hello);
     for (1 .. 6) {
-        $socket->send($hello);
+        $socket->send($_) for @repeated ? @repeated : $hello;
         next unless IO::Select->new($socket)->can_read(0.5);
         $socket->recv($answer, 65536);
         last;
@@ -266,6 +277,19 @@ END
         printf "after the forged datagram the backends received %d and %d "
                 . "datagrams instead of 1 and 0\n",
                 datagrams_received($log), datagrams_received($other_log);
+        $failed = 1;
+    }
+
+    # A client may repeat in fragments what was whole at first
+    if (!answered(client($proxy_port), fragments($hello))) {
+        print "no answer to a ClientHello repeated in fragments\n";
+        $failed = 1;
+    }
+    # but not one repeated without its name
+    (my $nameless = $hello) =~ s/\x00\x00(\x00\x0e\x00\x0c)/\x00\x15$1/
+        or die "no server name in the ClientHello\n";
+    if (answered(client($proxy_port), $nameless)) {
+        print "a ClientHello without a name went where one with a name would\n";
         $failed = 1;
     }
 
