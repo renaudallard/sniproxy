@@ -318,13 +318,49 @@ start sniproxy as root, which binds its listeners and drops to the
 `user` in the configuration, and pass `-g` so that user can read the
 configuration again on reload. The systemd unit makes the file system
 read-only apart from `/var/log/sniproxy` and `/run/sniproxy`, so a unix
-socket listener has to be in `/run/sniproxy` there. Enable the unit with
+socket listener has to be in `/run/sniproxy` there. It has a `/tmp` of its
+own too, so a log file named there is found under
+`/tmp/systemd-private-*-sniproxy.service-*/tmp`. Enable the unit with
 `systemctl enable --now sniproxy`, or the OpenRC service with
 `rc-update add sniproxy` and `rc-service sniproxy start`; its options go
 in `/etc/conf.d/sniproxy` (`SNIPROXY_CONFIG`, `SNIPROXY_OPTS`). On a
 Debian host without systemd, the `.deb` init script is installed
 disabled as well: enable it with `update-rc.d sniproxy enable` and
 start it with `service sniproxy start`.
+
+### Coming from sniproxy 0.7.0 or older
+
+Try the configuration with `sniproxy -t -g -c /etc/sniproxy.conf` first. It
+names what is refused now, such as:
+
+- a file that others than root may read; `-g` allows 0640
+- a log file that is a symbolic link, as `/dev/stdout` is, or a relative path
+- a table without an entry or defined twice, `protocol https`, a misspelled
+  syslog facility, and `user root`
+
+What it does not tell:
+
+- A table entry without regex characters matches that name only:
+  `example.com` no longer takes `www.example.com`. For both write
+  `^(.*\\.)?example\\.com$`, with each backslash doubled, as a single one is
+  removed: `example\.com` is the plain name again.
+- A connection without traffic is closed after 60 seconds (`idle_timeout`),
+  and a client has 5 seconds to send its request.
+- One address may open 30 connections a second (`per_ip_connection_rate`),
+  which is few for a NAT, a load balancer or a CDN.
+- TLS clients that offer nothing later than 1.1 are refused; `-T 1.0` lets
+  them in.
+- Names a `*` entry looks up are found in `/etc/hosts` too, so that
+  `localhost` leads to the proxy itself. Keep clients out of there with a
+  `backend_acl`.
+- New log files can be read by root only, and the pid file has mode 0600.
+- The main process is named `sniproxy-mainloop`, on Linux cut to
+  `sniproxy-mainlo`. An init script that stops it with
+  `start-stop-daemon --name sniproxy`, as that of Debian's package up to
+  0.7.0, does not find it: use `--exec` or the pid file. Nor does
+  `pgrep -x sniproxy`.
+- A systemd unit with `Type=forking` needs a `PIDFile=`, as systemd cannot
+  tell the main process from its helpers. Simpler is `Type=simple` with `-f`.
 
 ### Prerequisites
 
