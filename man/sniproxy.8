@@ -188,6 +188,8 @@ is private to the service, so the logged
 .I /tmp/sniproxy-<uid>
 path is found on the host under
 .IR /tmp/systemd-private-*-sniproxy.service-*/tmp \&.
+A connection is CONNECTING until its backend has accepted it, and CONNECTED
+from then on\&.
 .TP
 .B SIGINT\fR, \fBSIGTERM
 Shut down: every connection and UDP session is closed at once without

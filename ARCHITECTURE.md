@@ -209,7 +209,8 @@ as the kernel does not.
 - `PARSED`: Hostname extracted from protocol headers
 - `RESOLVING`: DNS lookup in progress (if backend is hostname)
 - `RESOLVED`: Backend address obtained
-- `CONNECTED`: Bidirectional proxy active
+- `CONNECTED`: Bidirectional proxy active; the SIGUSR1 dump says
+  CONNECTING until the backend has accepted the connection
 - `SERVER_CLOSED`: Server socket closed after an error or abort,
   draining server-to-client buffer
 - `CLIENT_CLOSED`: Client socket closed after an error, draining

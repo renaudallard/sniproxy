@@ -8,9 +8,10 @@ use strict;
 use warnings;
 use File::Basename;
 use lib dirname (__FILE__);
-use TestUtils qw(:DEFAULT proxy cpu_seconds);
+use TestUtils qw(:DEFAULT proxy cpu_seconds own_dump_dir connection_dump_files);
 use File::Temp;
 use IO::Socket::INET;
+use Socket qw(SO_LINGER);
 use IO::Socket::UNIX;
 use IO::Select;
 use Time::HiRes qw(sleep time);
@@ -119,6 +120,13 @@ sub backend($) {
                 1 while $client->sysread($buffer, 4096);
                 exit 0;
             }
+            if ($buffer =~ /\AGET \/reset /) {
+                $client->blocking(0);
+                $client->syswrite('x' x 65536)
+                    while IO::Select->new($client)->can_write(0.3);
+                $client->sockopt(SO_LINGER, pack('ii', 1, 0));
+                exit 0;
+            }
             $client->syswrite("HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nok\n");
             1 while $client->sysread($buffer, 4096);
             exit 0;
@@ -179,6 +187,30 @@ sub seconds_to_close($$) {
     return undef;
 }
 
+# Dies unless the dump soon gives the connection of a client the wanted state
+sub check_dumped_state($$$$) {
+    my ($proxy_pid, $client, $wanted, $what) = @_;
+    my $port = $client->sockport();
+    my $before = connection_dump_files();
+    my $state = 'not found';
+
+    for (1 .. 15) {
+        kill('USR1', $proxy_pid);
+        sleep 0.1;
+        for my $file (grep { !$before->{$_} } keys %{connection_dump_files()}) {
+            open(my $fh, '<', $file) or next;
+            /^(\w+) +127\.0\.0\.1:$port / && ($state = $1) while <$fh>;
+            close($fh);
+            unlink($file);
+        }
+        return if $state =~ /\A(?:$wanted)\z/;
+        # Only one without a backend may still change
+        last if $state =~ /CONNECT|CLOSED/;
+    }
+
+    die "$what is $state in the dump, not $wanted\n";
+}
+
 # Dies saying what failed
 sub check_timeouts($$$$) {
     my ($config, $proxy_port, $backend_port, $proxy_pid) = @_;
@@ -217,6 +249,9 @@ sub check_timeouts($$$$) {
                                             Proto => 'tcp')
             or die "couldn't connect: $!";
         $waiting->syswrite("GET / HTTP/1.1\r\nHost: $host\r\n\r\n");
+        check_dumped_state($proxy_pid, $waiting, 'CONNECTING',
+                           'a backend that never accepts')
+            if $host eq 'stuck';
         my $answer = '';
         $waiting->sysread($answer, 4096)
             if IO::Select->new($waiting)->can_read(6);
@@ -236,6 +271,24 @@ sub check_timeouts($$$$) {
     die "all of an answer of 64 MiB for a client that did not read it\n"
         if $length >= 1 << 26;
     $unread->close();
+
+    # A backend that has answered is not taken for one that has not, also
+    # when it has gone and the client has yet to take the rest
+    my $answered = idle_connection($proxy_port);
+    check_dumped_state($proxy_pid, $answered, 'CONNECTED',
+                       'a backend that has answered');
+    $answered->close();
+    my $reset = IO::Socket::INET->new(PeerAddr => '127.0.0.1',
+                                      PeerPort => $proxy_port,
+                                      Proto => 'tcp')
+        or die "couldn't connect: $!";
+    $reset->syswrite("GET /reset HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    IO::Select->new($reset)->can_read(10);
+    sleep 1;
+    # A spliced connection learns of it at once
+    check_dumped_state($proxy_pid, $reset, 'CONNECTED|SERVER_CLOSED',
+                       'a backend that has gone after an answer');
+    $reset->close();
 
     # No client has more lookups under way than it is allowed, the one from
     # above included, which may still be
@@ -350,6 +403,7 @@ sub main {
     my $proxy_port = $ENV{SNI_PROXY_PORT} || find_free_port();
     my $backend_port = find_free_port();
 
+    own_dump_dir();
     my @stuck = stuck_backend();
     print "no backend that never accepts to be had here\n" unless @stuck;
 

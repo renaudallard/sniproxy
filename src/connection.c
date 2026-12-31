@@ -1062,12 +1062,19 @@ server_eof_pending(const struct Connection *con) {
             con->client.buffer->tx_bytes > 0;
 }
 
-/* The backend's TCP connection is still being set up */
+/* The connection to the backend is still being set up. The socket of one
+ * that has gone since has no peer either, so ask first what came of it. */
 static int
 backend_connect_pending(const struct Connection *con) {
     struct sockaddr_storage peer;
     socklen_t len = sizeof(peer);
 
+#ifdef USE_SO_SPLICE
+    if (con->spliced)
+        return 0;
+#endif
+    if (backend_answered(con))
+        return 0;
     if (server_connecting(con))
         return 1;
 
@@ -2340,11 +2347,8 @@ connection_idle_cb(struct ev_loop *loop, struct ev_timer *w, int revents __attri
      * refusing the connection does, and so does a lookup without an answer.
      * The client has one more period to take it. */
     int resolving = con->state == RESOLVING;
-    if (resolving || (con->state == CONNECTED &&
-#ifdef USE_SO_SPLICE
-            !con->spliced &&
-#endif
-            !backend_answered(con) && backend_connect_pending(con))) {
+    if (resolving ||
+            (con->state == CONNECTED && backend_connect_pending(con))) {
         if (resolving) {
             notice("no answer to the lookup for %s from %s within "
                     "idle_timeout, closing connection",
@@ -3878,7 +3882,8 @@ print_connection(FILE *file, const struct Connection *con) {
                     buffer_len(con->client.buffer), buffer_size(con->client.buffer));
             break;
         case CONNECTED:
-            fprintf(file, "CONNECTED     %s %zu/%zu\t%s %zu/%zu\n",
+            fprintf(file, "%-13s %s %zu/%zu\t%s %zu/%zu\n",
+                    backend_connect_pending(con) ? "CONNECTING" : "CONNECTED",
                     display_sockaddr(&con->client.addr,
                         con->client.addr_len,
                         client, sizeof(client)),
