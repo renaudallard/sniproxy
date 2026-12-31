@@ -344,7 +344,7 @@ openbsd_unveil_address(const struct Address *address, const char *permissions,
 #endif
 
 
-/* The descriptor a configuration path such as /dev/fd/7 names, or -1 */
+/* The open descriptor a configuration path such as /dev/fd/7 names, or -1 */
 static int
 config_path_descriptor(const char *path) {
     static const char *const prefixes[] = { "/dev/fd/", "/proc/self/fd/" };
@@ -359,7 +359,8 @@ config_path_descriptor(const char *path) {
         errno = 0;
         long fd = strtol(path + len, &end, 10);
         if (errno == 0 && end != path + len && *end == '\0' &&
-                fd > STDERR_FILENO && fd <= INT_MAX)
+                fd > STDERR_FILENO && fd <= INT_MAX &&
+                fcntl((int)fd, F_GETFD) >= 0)
             return (int)fd;
     }
 
