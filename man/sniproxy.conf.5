@@ -91,7 +91,8 @@ descriptor limit given with
 the descriptors, and at least 256 or half of a smaller limit, in
 reserve for listeners, DNS sockets, and internal bookkeeping, and
 allows one connection for every two of the others, as each connection
-holds a client and a backend socket.
+holds a client and a backend socket. A higher value that needs more
+descriptors than there are is used as it is, with a warning.
 .SS PER_IP_CONNECTION_RATE
 .nf
 per_ip_connection_rate 20

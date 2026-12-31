@@ -1203,8 +1203,16 @@ apply_mainloop_settings(struct ev_loop *loop, const struct Config *cfg) {
 
 static size_t
 effective_max_connections(const struct Config *cfg) {
-    if (cfg->max_connections > 0)
+    if (cfg->max_connections > 0) {
+        /* The connections past it would get an error, not be refused */
+        if (configured_fd_limit != 0 &&
+                cfg->max_connections >= (size_t)configured_fd_limit / 2)
+            warn("max_connections %zu needs more file descriptors than the "
+                    "limit of %llu, two for each connection",
+                    cfg->max_connections,
+                    (unsigned long long)configured_fd_limit);
         return cfg->max_connections;
+    }
 
     if (configured_fd_limit == 0)
         return 0;

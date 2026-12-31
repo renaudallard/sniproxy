@@ -168,10 +168,12 @@ sub main {
     # Copy the proxy's own log into the test output, and note whether it
     # ever reported running out of descriptors.
     my $hit_limit = undef;
+    my $warned = undef;
     if (open(my $fh, '<', $logfile)) {
         while (my $line = <$fh>) {
             print STDERR $line;
             $hit_limit = 1 if $line =~ /File descriptor limit reached/;
+            $warned = 1 if $line =~ /max_connections 1000 needs more file/;
         }
         close($fh);
     }
@@ -186,6 +188,12 @@ sub main {
     if (!$hit_limit) {
         print STDERR "proxy never ran out of descriptors, so nothing was " .
                 "tested; lower the -n argument\n";
+        exit 1;
+    }
+
+    if (!$warned) {
+        print STDERR "no warning about a max_connections that needs more " .
+                "descriptors than there are\n";
         exit 1;
     }
 
