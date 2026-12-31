@@ -113,7 +113,8 @@ fuzzing, and active maintenance.
   a live connection.
 - **Bounded memory**: per-connection buffer caps and a global soft limit
   that aggressively trims idle buffers stop slow clients from pinning
-  unbounded RAM. An HTTP/1 request is only parsed again once a new line
+  unbounded RAM in sniproxy; the kernel's socket buffers come on top, and
+  `per_ip_max_connections` limits how many a client can have. An HTTP/1 request is only parsed again once a new line
   arrives, so a client trickling a large request does not make every byte
   cost a pass over all of it.
 - **Continuous fuzzing**: dedicated harnesses for TLS, DTLS, HTTP/1,

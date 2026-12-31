@@ -176,7 +176,9 @@ client catches up. The client buffer only grows to
 hold a request that is still being parsed, and past 64 KiB only within
 the same 64 MiB, and a request that does not fit is treated as one that
 cannot be parsed. Tighter caps protect the
-proxy from slow clients pinning RAM.
+proxy from slow clients pinning RAM. The kernel buffers data as well,
+up to some megabytes for a client that does not read its answer, which only
+\fBper_ip_max_connections\fR and \fBmax_connections\fR bound.
 .SS CLIENT_BUFFER_LIMIT
 .nf
 client_buffer_limit 8M
