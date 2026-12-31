@@ -1195,6 +1195,23 @@ stderr_has_room(void) {
     return poll(&pfd, 1, 0) != 0;
 }
 
+/* On Linux and FreeBSD poll() finds room in a terminal that has less than a
+ * line needs, and the write then waits for its reader. Opened once more it
+ * does not wait, and the shell's own descriptors stay as they are. */
+void
+logger_open_terminal_again(void) {
+    const char *name = isatty(STDERR_FILENO) ? ttyname(STDERR_FILENO) : NULL;
+
+    if (name == NULL)
+        return;
+
+    int fd = open(name, O_WRONLY | O_NOCTTY | O_NONBLOCK);
+    if (fd >= 0) {
+        (void)dup2(fd, STDERR_FILENO);
+        close(fd);
+    }
+}
+
 static void
 init_default_logger(void) {
     struct Logger *logger = NULL;

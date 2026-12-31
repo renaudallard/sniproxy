@@ -727,6 +727,11 @@ main(int argc, char **argv) {
 
         daemonize();
     }
+#ifndef __OpenBSD__
+    /* OpenBSD has no need of it, and hides the terminal by now */
+    else
+        logger_open_terminal_again();
+#endif
 
     /* Held back until the event loop handles them, or the pidfile and the
      * unix sockets made from here on would stay */

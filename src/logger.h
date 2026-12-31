@@ -60,6 +60,7 @@ void logger_set_fork_child_hook(void (*)(void));
 void logger_parent_capsicum_limit_rights(void);
 void logger_parent_notify_fs_locked(void);
 void logger_set_daemon_mode(void);
+void logger_open_terminal_again(void);
 void logger_parent_notify_pledged(void);
 int logger_writable_before_owner_check(const struct Logger *);
 int logger_check_file_owners(uid_t uid);
