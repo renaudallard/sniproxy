@@ -691,9 +691,6 @@ init_config(const char *filename, struct ev_loop *loop, int fatal_on_perm_error)
             /* Use original filename parameter to avoid use-after-free.
              * config->filename will be freed by free_config() below, so we
              * must not dereference it in the fatal() call. */
-            fprintf(stderr, "FATAL: Config file %s %s (owner %u, mode %04o)\n",
-                filename, perm_msg, (unsigned int)config_st.st_uid,
-                config_st.st_mode & 0777);
             fclose(file);
             free_config(config, loop);
             fatal("Config file %s %s (owner %u, mode %04o)",
@@ -1629,9 +1626,12 @@ accept_timeout_collect_interval(struct Config *config, const char *value) {
 
 static int
 end_listener_stanza(struct Config *config, struct Listener *listener) {
+    char address[ADDRESS_BUFFER_SIZE];
+
     if (valid_listener(listener) <= 0) {
-        err("Invalid listener");
-        print_listener_config(stderr, listener);
+        err("Invalid listener %s", listener->address == NULL ?
+                "without an address" :
+                display_address(listener->address, address, sizeof(address)));
         return -1;
     }
 
@@ -1641,8 +1641,6 @@ end_listener_stanza(struct Config *config, struct Listener *listener) {
     const struct Listener *iter;
     SLIST_FOREACH(iter, &config->listeners, entries) {
         if (listener_compare(iter, listener) == 0) {
-            char address[ADDRESS_BUFFER_SIZE];
-
             err("Listener %s defined more than once",
                     display_address(listener->address, address,
                         sizeof(address)));
@@ -1659,7 +1657,6 @@ static int
 end_table_stanza(struct Config *config, struct Table *table) {
     if (valid_table(table) <= 0) {
         err("Invalid table");
-        print_table_config(stderr, table);
         return -1;
     }
 

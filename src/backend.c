@@ -51,7 +51,6 @@
 #define BACKEND_REGEX_MATCH_PER_CHAR 32
 #define BACKEND_REGEX_MATCH_PATTERN_CHARS 2
 
-static const char *backend_config_options(const struct Backend *);
 static int pattern_has_regex_metachar(const char *);
 static int set_literal(struct Backend *);
 static int literal_can_match(const struct Backend *);
@@ -343,28 +342,6 @@ lookup_backend(const struct Backend_head *head, const char *name,
     }
 
     return NULL;
-}
-
-void
-print_backend_config(FILE *file, const struct Backend *backend) {
-    char address[ADDRESS_BUFFER_SIZE];
-
-    fprintf(file, "\t%s %s%s\n",
-            backend->pattern,
-            display_address(backend->address, address, sizeof(address)),
-            backend_config_options(backend));
-}
-
-static const char *
-backend_config_options(const struct Backend *backend) {
-    switch (backend->use_proxy_header) {
-    case PROXY_PROTOCOL_V1:
-        return " proxy_protocol";
-    case PROXY_PROTOCOL_V2:
-        return " proxy_protocol_v2";
-    default:
-        return "";
-    }
 }
 
 void

@@ -316,25 +316,6 @@ reload_tables(struct Table_head *tables, struct Table_head *new_tables) {
         reload_bucket(&tables->buckets[i], &new_tables->buckets[i]);
 }
 
-void
-print_table_config(FILE *file, struct Table *table) {
-    struct Backend *backend = STAILQ_FIRST(&table->backends);
-
-    if (table->name == NULL)
-        fprintf(file, "table {\n");
-    else
-        fprintf(file, "table %s {\n", table->name);
-
-    if (table->backend_affinity)
-        fprintf(file, "\tbackend_affinity on\n");
-
-    while (backend != NULL) {
-        print_backend_config(file, backend);
-        backend = STAILQ_NEXT(backend, entries);
-    }
-    fprintf(file, "}\n\n");
-}
-
 static void
 free_table(struct Table *table) {
     struct Backend *iter;

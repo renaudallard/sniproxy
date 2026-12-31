@@ -104,7 +104,6 @@ int listeners_unix_paths_trusted(const struct Listener_head *);
 int valid_listener(const struct Listener *);
 struct LookupResult listener_lookup_server_address(const struct Listener *,
         const char *, size_t);
-void print_listener_config(FILE *, const struct Listener *);
 void listener_ref_put(struct Listener *);
 struct Listener *listener_ref_get(struct Listener *);
 void cleanup_listener(void *);

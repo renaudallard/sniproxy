@@ -88,7 +88,6 @@ static void listener_acl_move(struct Listener *, struct Listener *);
 static int acl_rules_contain(const struct ListenerACLRule_head *, const struct sockaddr_storage *);
 static int listener_acl_rule_match_v4(const struct ListenerACLRule *, const struct in_addr *);
 static int listener_acl_rule_match_v6(const struct ListenerACLRule *, const struct in6_addr *);
-static const char *listener_acl_rule_to_string(const struct ListenerACLRule *, char *, size_t);
 
 
 static int
@@ -187,18 +186,6 @@ acl_rules_contain(const struct ListenerACLRule_head *rules, const struct sockadd
     }
 
     return 0;
-}
-
-static const char *
-listener_acl_rule_to_string(const struct ListenerACLRule *rule, char *buffer, size_t len) {
-    /* network is a union, and len takes the longest address and /128 */
-    if (inet_ntop(rule->family, &rule->network, buffer, len) == NULL)
-        return "(invalid)";
-
-    size_t used = strlen(buffer);
-    snprintf(buffer + used, len - used, "/%u", rule->prefix_len);
-
-    return buffer;
 }
 
 /*
@@ -1115,66 +1102,6 @@ acl_rules_allow(enum ListenerACLMode mode,
     int matched = acl_rules_contain(rules, addr);
 
     return mode == LISTENER_ACL_MODE_DENY_EXCEPT ? matched : !matched;
-}
-
-void
-print_listener_config(FILE *file, const struct Listener *listener) {
-    char address[ADDRESS_BUFFER_SIZE];
-    const struct ListenerACLRule *rule;
-
-    fprintf(file, "listener %s {\n",
-            display_address(listener->address, address, sizeof(address)));
-
-    fprintf(file, "\tprotocol %s\n", listener->protocol->name);
-
-    if (listener->table_name)
-        fprintf(file, "\ttable %s\n", listener->table_name);
-
-    if (listener->fallback_address) {
-        const char *pp = "";
-        if (listener->fallback_use_proxy_header == PROXY_PROTOCOL_V1)
-            pp = " proxy_protocol";
-        else if (listener->fallback_use_proxy_header == PROXY_PROTOCOL_V2)
-            pp = " proxy_protocol_v2";
-        fprintf(file, "\tfallback %s%s\n",
-                display_address(listener->fallback_address,
-                    address, sizeof(address)), pp);
-    }
-
-    if (listener->source_address)
-        fprintf(file, "\tsource %s\n",
-                display_address(listener->source_address,
-                    address, sizeof(address)));
-
-    if (listener->transparent_proxy)
-        fprintf(file, "\tsource client\n");
-
-    if (listener->accept_proxy_protocol)
-        fprintf(file, "\tproxy_protocol on\n");
-
-    if (listener->log_bad_requests)
-        fprintf(file, "\tbad_requests log\n");
-
-    if (listener->reuseport)
-        fprintf(file, "\treuseport on\n");
-
-    if (listener->ipv6_v6only != -1)
-        fprintf(file, "\tipv6_v6only %s\n",
-                listener->ipv6_v6only ? "yes" : "no");
-
-    if (listener->acl_mode != LISTENER_ACL_MODE_DISABLED) {
-        const char *policy = listener->acl_mode == LISTENER_ACL_MODE_ALLOW_EXCEPT ?
-                "allow_except" : "deny_except";
-        fprintf(file, "\tacl %s {\n", policy);
-        SLIST_FOREACH(rule, &listener->acl_rules, entries) {
-            char cidr_buf[INET6_ADDRSTRLEN + 8];
-            fprintf(file, "\t\t%s\n", listener_acl_rule_to_string(rule,
-                    cidr_buf, sizeof(cidr_buf)));
-        }
-        fprintf(file, "\t}\n");
-    }
-
-    fprintf(file, "}\n\n");
 }
 
 /*
