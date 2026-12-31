@@ -166,7 +166,7 @@ parse_http_header(const char* data, size_t data_len, char **hostname) {
         return result;
     }
 
-    if (authority_len == 0 || authority_len > HOSTNAME_MAX_LEN ||
+    if (authority_len == 0 || authority_len > HOST_FIELD_MAX_LEN ||
             memchr(authority, '@', authority_len) != NULL) {
         free(host);
         return -5;
@@ -338,7 +338,7 @@ get_header(const char *header, size_t header_len, const char *data, size_t data_
                     isblank((unsigned char)data[value_start + value_len - 1]))
                 value_len--;
 
-            if (value_len == 0 || value_len > HOSTNAME_MAX_LEN) {
+            if (value_len == 0 || value_len > HOST_FIELD_MAX_LEN) {
                 free(found_value);
                 return -5;
             }

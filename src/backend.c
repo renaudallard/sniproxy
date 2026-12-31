@@ -202,7 +202,7 @@ set_literal(struct Backend *backend) {
  * sanitize_hostname() does, such as .example.com or example.com:443 */
 static int
 literal_can_match(const struct Backend *backend) {
-    char name[HOSTNAME_MAX_LEN + 1];
+    char name[HOST_FIELD_MAX_LEN + 1];
     size_t len = backend->literal_len;
 
     if (len >= sizeof(name))

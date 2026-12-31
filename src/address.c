@@ -39,6 +39,7 @@
 #include <bsd/string.h>
 #endif
 #include "address.h"
+#include "hostname_sanitize.h"
 #include "util.h"
 
 
@@ -661,7 +662,8 @@ is_numeric(const char *s) {
 int
 valid_hostname(const char *hostname) {
     size_t hostname_len = strlen(hostname);
-    if (hostname_len < 1 || hostname_len > 255)
+    if (hostname_len < 1 || hostname_len > (size_t)HOSTNAME_MAX_LEN +
+            (hostname[hostname_len - 1] == '.'))
         return 0;
 
     const char *hostname_end = hostname + hostname_len;

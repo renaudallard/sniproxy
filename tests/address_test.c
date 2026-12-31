@@ -110,7 +110,29 @@ int compare_address_strings(const char *a, const char *b) {
     return result;
 }
 
+/* A name of the DNS has room for 253 characters and a final dot */
+static void test_name_length(void) {
+    static const char *const ends[] = { "", ".", ":65535", ".:65535" };
+
+    for (size_t i = 0; i < 4 * 10; i++) {
+        size_t len = 247 + i / 4;
+        char name[260], input[270];
+
+        for (size_t j = 0; j < len; j++)
+            name[j] = j % 60 == 59 && j + 1 < len ? '.' : 'a';
+        name[len] = '\0';
+        snprintf(input, sizeof(input), "%s%s", name, ends[i % 4]);
+
+        struct Address *addr = new_address(input);
+        assert((addr != NULL) == (len <= 253));
+        assert(addr == NULL || address_is_hostname(addr));
+        free(addr);
+    }
+}
+
 int main(void) {
+    test_name_length();
+
     /* using volatile variables so we can examine core dumps */
     for (volatile unsigned int i = 0; i < sizeof(good) / sizeof(struct Test); i++) {
         int port;

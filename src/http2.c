@@ -539,7 +539,7 @@ append_hostname_if_needed(struct host_accumulator *hosts,
     if (hosts->empty)
         return value_len > 0 || hosts->primary != NULL ? -5 : 0;
 
-    if (value_len > HOSTNAME_MAX_LEN)
+    if (value_len > HOST_FIELD_MAX_LEN)
         return -5;
 
     char *buffer = malloc(value_len + 1);

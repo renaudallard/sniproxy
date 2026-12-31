@@ -39,8 +39,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Longest hostname, and longest value of a field that names one */
-#define HOSTNAME_MAX_LEN 255
+/* Longest name of the DNS, without its final dot, and longest value of a
+ * field that names a host, with that dot and a port */
+#define HOSTNAME_MAX_LEN 253
+#define HOST_FIELD_MAX_LEN (HOSTNAME_MAX_LEN + sizeof(".:65535") - 1)
 
 static inline int
 sanitize_hostname(char *hostname, size_t *hostname_len) {
@@ -51,7 +53,7 @@ sanitize_hostname(char *hostname, size_t *hostname_len) {
 
     len = *hostname_len;
 
-    if (len == 0 || len > HOSTNAME_MAX_LEN)
+    if (len == 0 || len > (size_t)HOSTNAME_MAX_LEN + (hostname[len - 1] == '.'))
         return 0;
 
     /* Host headers may legally contain only hostnames, IPv4 literals or
@@ -189,7 +191,7 @@ sanitize_host_and_port(char *host, size_t *host_len) {
  */
 static inline int
 copy_hostname(const void *name, size_t len, char **hostname) {
-    if (len == 0 || len > HOSTNAME_MAX_LEN)
+    if (len == 0 || len > HOST_FIELD_MAX_LEN)
         return -5;
 
     char *copy = malloc(len + 1);

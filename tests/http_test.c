@@ -998,6 +998,32 @@ int main(void) {
         free(hostname);
     }
 
+    /* A name of the DNS has room for 253 characters and a final dot */
+    static const char *const formats[] = {
+        "GET / HTTP/1.1\r\nHost: %s%s%s\r\n\r\n",
+        "GET http://%s%s%s/ HTTP/1.1\r\n\r\n",
+        "CONNECT %s%s%s HTTP/1.1\r\n\r\n",
+    };
+    static const char *const ports[] = { "", ":", ":80", ":65535" };
+    for (i = 0; i < 3 * 4 * 2 * 10; i++) {
+        const char *format = formats[i % 3], *port = ports[i / 3 % 4];
+        const char *dot = i / 12 % 2 ? "." : "";
+        size_t len = 247 + i / 24;
+        char name[260], request[400];
+
+        for (size_t j = 0; j < len; j++)
+            name[j] = j % 60 == 59 && j + 1 < len ? '.' : 'a';
+        name[len] = '\0';
+        snprintf(request, sizeof(request), format, name, dot, port);
+
+        hostname = NULL;
+        result = http_protocol->parse_packet(request, strlen(request),
+                &hostname);
+        assert(result == (len <= 253 ? (int)len : -5));
+        assert(len <= 253 ? strcmp(hostname, name) == 0 : hostname == NULL);
+        free(hostname);
+    }
+
     return 0;
 }
 
