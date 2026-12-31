@@ -156,7 +156,8 @@ The grouping applies to every limit keyed on the client address:
 \fBper_ip_connection_rate\fR, \fBper_ip_max_connections\fR,
 \fBmax_concurrent_queries_per_client\fR, and the client hash used by
 \fBbackend_affinity\fR. Clients that share a prefix therefore also share
-one DNS query budget and select the same backend.
+one DNS query budget and select the same backend. A message about a limit
+names the client that was refused, not its prefix.
 .SS CONNECTION_BUFFER_LIMIT
 .nf
 connection_buffer_limit 4M
@@ -311,7 +312,9 @@ FreeBSD 12+ supports server-side TFO. Disabled by default. On platforms
 built without TFO support (such as OpenBSD), enabling this directive is
 a configuration error and sniproxy refuses to start; when the platform
 supports TFO at build time but the running kernel does not, the option
-is ignored with an informational log message.
+is ignored with an informational log message. In the access log what was
+sent along with the request for a connection counts as sent, also when the
+backend refused it.
 .SS MAINLOOP
 .nf
 io_collect_interval 0
@@ -412,7 +415,11 @@ and the hostname, then the bytes sent to the client and received from the
 backend, the bytes sent to the backend, a PROXY header included, and
 received from the client, and the seconds from accepting the connection to
 closing it. With \fBproxy_protocol\fR the first two addresses are those of the
-client's PROXY header.
+client's PROXY header. A connection refused by the acl or by a limit on
+connections has no line there. The error log tells of it: at info priority for
+the acl, and for a limit at notice priority once a second. More refusals by a
+limit in that second are logged at info priority, those by
+\fBmax_connections\fR not at all.
 .PP
 Only one global \fBaccess_log\fR block may be given; a second one is a
 configuration error. This does not affect the per-listener
