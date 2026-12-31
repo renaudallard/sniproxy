@@ -297,7 +297,8 @@ static void
 kill_child(void) {
     siginfo_t info;
 
-    assert(kill(resolver_pid, SIGKILL) == 0);
+    /* -1 would stand for every process of the user */
+    assert(resolver_pid > 0 && kill(resolver_pid, SIGKILL) == 0);
     assert(waitid(P_PID, (id_t)resolver_pid, &info, WEXITED | WNOWAIT) == 0);
 }
 
