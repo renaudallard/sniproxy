@@ -1310,12 +1310,22 @@ rate_limit_reset(void) {
  * later than now counts as now */
 static void
 rate_limit_cleanup(ev_tstamp now) {
-    if (rate_limit_count == 0 || (now >= rate_limit_last_cleanup &&
-            now - rate_limit_last_cleanup < RATE_LIMIT_CLEANUP_INTERVAL))
+    static size_t next = 0;
+    size_t chains = RATE_LIMIT_TABLE_SIZE;
+    ev_tstamp elapsed = now - rate_limit_last_cleanup;
+
+    if (rate_limit_count == 0 || (elapsed >= 0.0 && elapsed < 0.1))
         return;
 
-    for (size_t i = 0; i < RATE_LIMIT_TABLE_SIZE; i++) {
-        struct RateLimitBucket **current = &rate_limit_table[i];
+    /* Emptying a full table can take seconds, and no client is served
+     * meanwhile: do a share of it at a time */
+    if (elapsed >= 0.0 && elapsed < RATE_LIMIT_CLEANUP_INTERVAL)
+        chains = (size_t)(elapsed * RATE_LIMIT_TABLE_SIZE /
+                RATE_LIMIT_CLEANUP_INTERVAL) + 1;
+
+    for (size_t i = 0; i < chains; i++) {
+        struct RateLimitBucket **current = &rate_limit_table[next];
+        next = (next + 1) % RATE_LIMIT_TABLE_SIZE;
 
         while (*current != NULL) {
             struct RateLimitBucket *bucket = *current;
