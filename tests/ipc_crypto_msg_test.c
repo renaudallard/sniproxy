@@ -325,6 +325,21 @@ test_deadline(void) {
     close_channel();
 }
 
+/* Nor can one that sends an out-of-band byte, where a local socket has them */
+static void
+test_out_of_band(void) {
+    char got[MAX_PAYLOAD + 1];
+
+    open_channel();
+    if (send(sockets[0], "x", 1, MSG_OOB) == 1) {
+        receiver.recv_deadline = monotonic_now() + 0.1;
+        alarm(5);
+        assert(get(got, NULL) == -1);
+        alarm(0);
+    }
+    close_channel();
+}
+
 /* No waiting for good when poll() fails, as it does without descriptors on
  * Linux and OpenBSD */
 static void
@@ -361,6 +376,7 @@ main(void) {
     test_too_long();
     test_descriptor_without_message();
     test_deadline();
+    test_out_of_band();
     test_poll_error();
 
     return 0;

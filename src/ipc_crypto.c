@@ -963,9 +963,17 @@ ipc_crypto_recv_all(int sockfd, double deadline, void *buf, size_t len,
         if (deadline > 0 && ipc_crypto_wait_data(sockfd, deadline) < 0)
             return -1;
 
-        ssize_t ret = recvmsg(sockfd, &msg, deadline > 0 ? 0 : MSG_WAITALL);
+        ssize_t ret = recvmsg(sockfd, &msg,
+                deadline > 0 ? MSG_DONTWAIT : MSG_WAITALL);
         if (ret < 0 && errno == EINTR)
             continue;
+        /* On Linux poll() finds an out-of-band byte, which nobody sends
+         * here, and the read passes over it */
+        if (ret < 0 && deadline > 0 &&
+                (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            errno = EPROTO;
+            return -1;
+        }
         if (ret < 0 && (errno == EMSGSIZE || errno == EMFILE) && !*lost) {
             *lost = 1;
             continue;
