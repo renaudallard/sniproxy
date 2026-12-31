@@ -49,6 +49,16 @@ appears(const char *path, const char *line) {
     return 0;
 }
 
+static int
+open_files(void) {
+    int count = 0;
+
+    for (int fd = 0; fd < 256; fd++)
+        count += fcntl(fd, F_GETFD) != -1;
+
+    return count;
+}
+
 /* How many lines a log says could not be written */
 static long
 lost_lines(const char *text) {
@@ -430,6 +440,16 @@ main(void) {
     assert(logger_process_is_active());
     notice("line four");
     assert(appears(path, "line four"));
+
+    /* The files are the logger's: none stays open here */
+    int before = open_files();
+    for (int i = 0; i < 3; i++)
+        reopen_loggers();
+    struct Logger *other = logger_ref_get(new_file_logger(marks));
+    assert(other != NULL);
+    logger_ref_put(other);
+    assert(open_files() == before);
+    unlink(marks);
 
     unlink(path);
     unlink(rotated);
