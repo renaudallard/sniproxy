@@ -1063,6 +1063,10 @@ address family.
   grow to 64 KiB at most, so a larger request goes to the fallback or is
   refused until the pressure is gone.
 - **TCP_NODELAY** on both sides to avoid Nagle coalescing delays.
+- **Listen queue**: as many new connections wait to be accepted as the
+  system allows: `net.core.somaxconn` on Linux, `kern.somaxconn` on
+  OpenBSD and `kern.ipc.soacceptqueue` on FreeBSD. The BSDs start with
+  128, which a burst of clients can exceed.
 - **SO_SPLICE zero-copy on OpenBSD**: once the handshake is parsed the
   kernel splices client and server sockets directly; user-space buffers
   shrink to 4 KiB and the idle timer polls the kernel byte counters of

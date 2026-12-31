@@ -943,7 +943,9 @@ open_listener(struct Listener *listener, struct ev_loop *loop) {
             goto error;
         }
 
-        result = listen(sockfd, SOMAXCONN);
+        /* As many as the system allows: SOMAXCONN is 128 on the BSDs and
+         * with musl, whatever the administrator has set */
+        result = listen(sockfd, INT_MAX);
         if (result < 0) {
             err("listen failed: %s", strerror(errno));
             rc = result;
