@@ -42,6 +42,7 @@
 #ifdef __linux__
 #include <sys/prctl.h>
 #endif
+#include <ctype.h>
 #include <errno.h>
 #include <stddef.h>
 #ifdef HAVE_BSD_UNISTD_H
@@ -420,14 +421,11 @@ main(int argc, char **argv) {
                 break;
             case 'n':
                 {
-                    if (optarg[0] == '-') {
-                        err("Invalid file descriptor limit '%s'", optarg);
-                        return EXIT_FAILURE;
-                    }
                     errno = 0;
                     char *endptr = NULL;
                     unsigned long value = strtoul(optarg, &endptr, 10);
-                    if (errno != 0 || endptr == optarg || *endptr != '\0') {
+                    if (errno != 0 || !isdigit((unsigned char)*optarg) ||
+                            *endptr != '\0') {
                         err("Invalid file descriptor limit '%s'", optarg);
                         return EXIT_FAILURE;
                     }

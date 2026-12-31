@@ -977,13 +977,13 @@ reload_config(struct Config *config, struct ev_loop *loop) {
 
 static int
 parse_size_value(const char *value, size_t min, size_t max, size_t *out) {
-    if (strchr(value, '-') != NULL)
+    if (!isdigit((unsigned char)*value))
         return -1;
 
     errno = 0;
     char *end = NULL;
     unsigned long long base = strtoull(value, &end, 10);
-    if (errno != 0 || end == value)
+    if (errno != 0)
         return -1;
 
     unsigned long long factor = 1;
@@ -1125,7 +1125,7 @@ new_listener_acl_rule_from_cidr(const char *value) {
     prefix = slash + 1;
     errno = 0;
     prefix_len = strtol(prefix, &endptr, 10);
-    if (errno != 0 || endptr == prefix || *endptr != '\0' || prefix_len < 0) {
+    if (errno != 0 || !isdigit((unsigned char)*prefix) || *endptr != '\0') {
         err("Invalid prefix length in ACL entry: %s", value);
         free(tmp);
         return NULL;
@@ -1465,12 +1465,12 @@ static int
 parse_number(const char *value, unsigned long long *out) {
     char *end;
 
-    if (strchr(value, '-') != NULL)
+    if (!isdigit((unsigned char)*value))
         return 0;
 
     errno = 0;
     *out = strtoull(value, &end, 10);
-    return errno == 0 && end != value && *end == '\0';
+    return errno == 0 && *end == '\0';
 }
 
 /* The same for a global directive, which says why it refuses value */
@@ -1508,17 +1508,14 @@ parse_fraction(const char *name, const char *value, double *out) {
     errno = 0;
     double parsed = strtod(value, &end);
 
-    if (end == value || *end != '\0') {
+    if ((!isdigit((unsigned char)*value) && *value != '.') ||
+            end == value || *end != '\0') {
         err("Unable to parse %s '%s'", name, value);
         return 0;
     }
     /* Which would be no limit at all */
     if (parsed == 0.0 && errno == ERANGE) {
         err("%s is too small: %s", name, value);
-        return 0;
-    }
-    if (parsed < 0.0) {
-        err("%s must be non-negative: %s", name, value);
         return 0;
     }
     if (!isfinite(parsed)) {
