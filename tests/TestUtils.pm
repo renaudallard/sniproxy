@@ -9,7 +9,8 @@ require Exporter;
 our @ISA = qw(Exporter);
 our @EXPORT = qw(start_child reap_children wait_for_type wait_for_port make_config find_free_port test_user test_group test_ids log_tempfile config_tempfile);
 # Not by default, as some tests have ones of their own
-our @EXPORT_OK = qw(proxy worker cpu_seconds name_server lines);
+our @EXPORT_OK = qw(proxy worker cpu_seconds name_server lines own_dump_dir
+        connection_dump_files);
 our $VERSION = '0.01';
 
 $SIG{CHLD} = \&REAPER;
@@ -202,6 +203,42 @@ sub lines($$) {
 
     open(my $fh, '<', $file) or return 0;
     return scalar(grep(/$pattern/, <$fh>));
+}
+
+# Have the dumps of the connections in a directory of the test's own, which
+# sniproxy only uses when it belongs to the user it runs as
+sub own_dump_dir() {
+    my $dir = File::Temp::tempdir(CLEANUP => 1);
+
+    if ($> == 0) {
+        my ($uid, $gid) = test_ids();
+        chown($uid, $gid, $dir) or die "chown $dir: $!\n";
+    }
+    $ENV{XDG_RUNTIME_DIR} = $dir;
+}
+
+# Only OpenBSD does not use that directory, so that dumps of other runs are
+# seen there
+sub connection_dump_files() {
+    my @dirs = "$ENV{XDG_RUNTIME_DIR}/sniproxy";
+
+    if ($^O eq 'openbsd') {
+        # The dump is written by the user sniproxy runs as, not by us
+        my ($uid) = test_ids();
+        push(@dirs, '/var/run/sniproxy', "/tmp/sniproxy-$uid");
+    }
+
+    my %files;
+    foreach my $dir (@dirs) {
+        opendir(my $dh, $dir) or next;
+        foreach my $entry (readdir($dh)) {
+            $files{"$dir/$entry"} = 1
+                if $entry =~ /^connections-[0-9A-Za-z]{6,}$/;
+        }
+        closedir($dh);
+    }
+
+    return \%files;
 }
 
 # How many seconds of processor time a process has used, or undef where that

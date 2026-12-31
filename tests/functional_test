@@ -4,37 +4,8 @@ use strict;
 use warnings;
 use File::Basename;
 use lib dirname (__FILE__);
-use TestUtils qw(:DEFAULT proxy worker);
+use TestUtils qw(:DEFAULT proxy worker own_dump_dir connection_dump_files);
 use TestHTTPD;
-use File::Temp;
-
-sub connection_dump_files() {
-    # connection.c writes dumps as <secure-temp-dir>/connections-XXXXXXXX.
-    # The secure temp dir is whichever of these the daemon chose at its
-    # first dump (in priority order): $XDG_RUNTIME_DIR/sniproxy,
-    # /var/run/sniproxy, or /tmp/sniproxy-<uid>. The test gives it an
-    # XDG_RUNTIME_DIR of its own, which OpenBSD does not use, so that
-    # only there are the dumps of other runs seen.
-    my @candidates = ("$ENV{XDG_RUNTIME_DIR}/sniproxy");
-    if ($^O eq 'openbsd') {
-        push @candidates, '/var/run/sniproxy';
-        # The dump is written by the user sniproxy runs as, not by us
-        my ($uid) = test_ids();
-        push @candidates, "/tmp/sniproxy-$uid";
-    }
-
-    my %files;
-    foreach my $dir (@candidates) {
-        opendir(my $dh, $dir) or next;
-        foreach my $entry (readdir($dh)) {
-            $files{"$dir/$entry"} = 1
-                if $entry =~ /^connections-[0-9A-Za-z]{6,}$/;
-        }
-        closedir($dh);
-    }
-
-    return \%files;
-}
 
 # Asks for dumps until it is sent SIGTERM, then finishes the dump it
 # asked for, so that none is left behind
@@ -69,15 +40,7 @@ sub main {
     my $iterations = $ENV{ITERATIONS} || 10;
     my $local_httpd = $ENV{LOCAL_HTTPD_PORT};
 
-    # The connection dumps go to a directory of the test's own, which
-    # sniproxy only uses when it belongs to the user it runs as
-    my $runtime_dir = File::Temp::tempdir(CLEANUP => 1);
-    if ($> == 0) {
-        my ($uid, $gid) = test_ids();
-        chown($uid, $gid, $runtime_dir) or die "chown $runtime_dir: $!\n";
-    }
-    $ENV{XDG_RUNTIME_DIR} = $runtime_dir;
-
+    own_dump_dir();
     my $config = make_config($proxy_port, $local_httpd || $httpd_port);
     my $proxy_pid = start_child('server', \&proxy, $config, @ARGV);
     my $httpd_pid = start_child('server', \&TestHTTPD::httpd, port => $httpd_port) unless $local_httpd;
