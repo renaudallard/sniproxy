@@ -738,9 +738,11 @@ connections evenly between these instances, without an external
 load-balancing proxy; other systems accept the option but do not
 balance the load that way. Setting reuseport to "yes" enables this
 functionality. Linux only lets sockets share a port when the same user
-created them, so sniproxy creates its IP listeners as the user it runs
-as, even when started as root: instances sharing a port must run as the
-same user. On a dtls listener an instance that starts or stops moves
+created them, so sniproxy creates its IP listeners there as the user it
+runs as, even when started as root: instances sharing a port must run as
+the same user. On the BSDs and macOS the listeners of a start as root are
+root's, and a reload, which is not, cannot add one on a port such an
+instance has. On a dtls listener an instance that starts or stops moves
 datagrams of live sessions to instances that do not know them, and those
 clients have to handshake again. A unix socket listener cannot use it: a
 socket path is bound

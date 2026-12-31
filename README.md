@@ -417,6 +417,10 @@ sudo sysrc sniproxy_enable=YES
 sudo service sniproxy start
 ```
 
+In a jail without a network stack of its own, 127.0.0.1 stands for the
+jail's address: name that as the nameserver, as answers to a question sent
+to 127.0.0.1 come from the other address and are not taken.
+
 The rc script runs sniproxy with `-c /usr/local/etc/sniproxy.conf`
 (change it with `sysrc sniproxy_config=...`), and its `stop` and
 `reload` find the process through `/var/run/sniproxy.pid`, so the
@@ -1079,8 +1083,10 @@ address family.
 - **SO_REUSEPORT**: run several sniproxy instances on the same port;
   on Linux 3.9+ the kernel spreads new connections across them. Linux
   only lets sockets share a port when the same user created them, so
-  sniproxy creates its listeners as the user it runs as, even when
+  sniproxy creates its listeners there as the user it runs as, even when
   started as root: instances sharing a port must run as the same user.
+  On the BSDs and macOS the listeners of a start as root are root's, and
+  a reload, which is not, cannot add one on a port such an instance has.
   An instance that starts or stops breaks DTLS sessions of the others,
   whose clients have to handshake again.
 - **Hot reload**: SIGHUP updates routing tables in place; connections
