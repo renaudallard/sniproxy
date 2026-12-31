@@ -193,7 +193,9 @@ override only one direction. On a tls listener, a ClientHello larger
 than the client buffer is refused, even with a fallback, since its
 version could not be checked against the \fB\-T\fR minimum. So is one of
 more than 64 KiB, or in more than 128 records, whatever the buffer; with
-the records it comes in, one can need up to about 129 KiB of it.
+the records it comes in, one can need up to about 129 KiB of it. The
+opening stream tag of an xmpp client must end within its first 4096 bytes,
+whatever the buffer.
 .SS SERVER_BUFFER_LIMIT
 .nf
 server_buffer_limit 8M
@@ -903,7 +905,8 @@ sessions to an address of the other family are refused. The special
 argument \fBclient\fR enables
 transparent proxy mode (IP_TRANSPARENT) where supported, preserving the
 original source address when connecting to the backend. A hostname
-backend is then looked up in the client's address family only, but an
+backend is then looked up in the client's address family only, whatever
+the resolver \fBmode\fR, but an
 address literal of the other family cannot carry the client's address:
 TCP connections to it leave from the proxy's own address, while dtls
 sessions are refused. This mode is
@@ -1101,7 +1104,9 @@ resolver \fBmode\fR as well: in the default one the first family to
 answer is used, which can differ from one lookup to the next. The hash is
 seeded randomly when sniproxy starts,
 so the mapping changes on restart and differs between instances sharing
-a port with reuseport. DTLS sessions do not use it. The default is off:
+a port with reuseport. DTLS sessions do not use it. Clients of a unix
+socket listener without proxy_protocol have no address and all get the same
+backend. The default is off:
 each lookup then picks one of the records at random, for all the
 connections that wait for it.
 .SH CAVEATS
