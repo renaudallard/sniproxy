@@ -1,5 +1,6 @@
 /* Lookups over TLS get an answer only from a name server whose certificate
- * is one of an authority to be trusted, and has its name. */
+ * is one of an authority to be trusted, and has its name, and that speaks
+ * the version asked for. */
 
 #undef NDEBUG
 #include <arpa/inet.h>
@@ -115,19 +116,34 @@ answer(SSL *ssl) {
     }
 }
 
+/* Start a server that speaks TLS up to a version, 0 for the newest */
 static pid_t
-start_server(int fd, X509 *cert, EVP_PKEY *key) {
-    pid_t pid = fork();
+start_server(X509 *cert, EVP_PKEY *key, int max_version, unsigned int *port) {
+    struct sockaddr_in sin;
+    socklen_t len = sizeof(sin);
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
 
+    memset(&sin, 0, sizeof(sin));
+    sin.sin_family = AF_INET;
+    sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    assert(fd >= 0 && bind(fd, (struct sockaddr *)&sin, sizeof(sin)) == 0);
+    assert(listen(fd, 8) == 0);
+    assert(getsockname(fd, (struct sockaddr *)&sin, &len) == 0);
+    *port = ntohs(sin.sin_port);
+
+    pid_t pid = fork();
     assert(pid >= 0);
-    if (pid > 0)
+    if (pid > 0) {
+        close(fd);
         return pid;
+    }
 
     signal(SIGCHLD, SIG_IGN);
     signal(SIGPIPE, SIG_IGN);
     SSL_CTX *ctx = SSL_CTX_new(TLS_server_method());
     assert(ctx != NULL && SSL_CTX_use_certificate(ctx, cert) == 1);
     assert(SSL_CTX_use_PrivateKey(ctx, key) == 1);
+    assert(SSL_CTX_set_max_proto_version(ctx, max_version) == 1);
     alarm(120); /* the test may not get to stop it */
     for (;;) {
         int client = accept(fd, NULL, NULL);
@@ -194,9 +210,8 @@ main(void) {
     static const char right[] = "dot_test.right", wrong[] = "dot_test.wrong";
     static const char dir[] = "dot_test.dir";
     char hashed[sizeof(dir) + 16];
-    char trusted[64], misnamed[64], insecure[64];
-    struct sockaddr_in sin;
-    socklen_t len = sizeof(sin);
+    char trusted[64], misnamed[64], insecure[64], old[64], too_old[64];
+    unsigned int port, old_port;
 
     unsetenv("SSL_CERT_FILE");
     unsetenv("SSL_CERT_DIR");
@@ -210,18 +225,14 @@ main(void) {
     unlink(hashed);
     assert(link(right, hashed) == 0);
 
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
-    memset(&sin, 0, sizeof(sin));
-    sin.sin_family = AF_INET;
-    sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    assert(fd >= 0 && bind(fd, (struct sockaddr *)&sin, sizeof(sin)) == 0);
-    assert(listen(fd, 8) == 0);
-    assert(getsockname(fd, (struct sockaddr *)&sin, &len) == 0);
-    unsigned int port = ntohs(sin.sin_port);
+    pid_t server = start_server(cert, key, 0, &port);
+    pid_t old_server = start_server(cert, key, TLS1_2_VERSION, &old_port);
     snprintf(trusted, sizeof(trusted), "dot://127.0.0.1:%u/dns.test", port);
     snprintf(misnamed, sizeof(misnamed), "dot://127.0.0.1:%u/x.test", port);
     snprintf(insecure, sizeof(insecure), "dot://127.0.0.1:%u/insecure", port);
-    pid_t server = start_server(fd, cert, key);
+    snprintf(old, sizeof(old), "dot://127.0.0.1:%u/insecure/tls1.2", old_port);
+    snprintf(too_old, sizeof(too_old), "dot://127.0.0.1:%u/insecure/tls1.3",
+            old_port);
 
     /* On FreeBSD a process that has changed its user, as sniproxy has when
      * it was started as root, counts as one with a set-user-ID bit */
@@ -229,6 +240,8 @@ main(void) {
         assert(seteuid(0) == 0);
 
     check(insecure, NULL, NULL, 1);
+    check(old, NULL, NULL, 1);
+    check(too_old, NULL, NULL, 0);
     check(trusted, NULL, NULL, 0);
     check(trusted, "SSL_CERT_FILE", right, OWN_CAS);
     check(trusted, "SSL_CERT_FILE", wrong, 0);
@@ -237,6 +250,8 @@ main(void) {
 
     kill(server, SIGKILL);
     waitpid(server, NULL, 0);
+    kill(old_server, SIGKILL);
+    waitpid(old_server, NULL, 0);
     unlink(right);
     unlink(wrong);
     unlink(hashed);
