@@ -929,9 +929,6 @@ reload_config(struct Config *config, struct ev_loop *loop) {
         cur->dnssec_validation_mode = want->dnssec_validation_mode;
         cur->cache_ttl = want->cache_ttl;
     }
-    resolv_reload(cur->nameservers, cur->search, cur->mode,
-            cur->dnssec_validation_mode, cur->cache_ttl, changed);
-
     /* update access_log */
     logger_ref_put(config->access_log);
     config->access_log = logger_ref_get(new_config->access_log);
@@ -967,6 +964,11 @@ reload_config(struct Config *config, struct ev_loop *loop) {
 
     listeners_reload(&config->listeners, &new_config->listeners,
             &config->tables, loop);
+
+    /* Not before, or the process it forks would for a moment keep a listener
+     * open that has just been closed, and its port in use */
+    resolv_reload(cur->nameservers, cur->search, cur->mode,
+            cur->dnssec_validation_mode, cur->cache_ttl, changed);
 
     config_apply_settings(new_config);
 
