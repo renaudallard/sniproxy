@@ -2076,7 +2076,7 @@ backend_socket_remove(struct Connection *con) {
 static int
 backend_socket_find(const struct sockaddr_storage *peer, socklen_t peer_len,
         int fd) {
-    struct sockaddr_storage unmapped, local, dst, target;
+    struct sockaddr_storage unmapped, local, dst, server, target;
 
     (void)sockaddr_unmap_ipv4(peer, peer_len, &unmapped);
     uint32_t hash = sockaddr_hash_addr_port(&unmapped, backend_socket_key);
@@ -2085,6 +2085,7 @@ backend_socket_find(const struct sockaddr_storage *peer, socklen_t peer_len,
             backend_socket_table[hash & (BACKEND_SOCKET_BUCKETS - 1)];
             con != NULL; con = con->next_backend) {
         socklen_t local_len = sizeof(local);
+        socklen_t server_len = sizeof(server);
 
         if (con->backend_local_hash != hash ||
                 !sockaddr_addr_port_equal(&con->backend_local, &unmapped))
@@ -2093,8 +2094,14 @@ backend_socket_find(const struct sockaddr_storage *peer, socklen_t peer_len,
         if (getsockname(fd, (struct sockaddr *)&local, &local_len) < 0)
             return 1;
         (void)sockaddr_unmap_ipv4(&local, local_len, &dst);
-        (void)sockaddr_unmap_ipv4(&con->server.addr, con->server.addr_len,
-                &target);
+        /* Not always the address asked for: a FreeBSD jail without a
+         * loopback of its own gets to its first address by 127.0.0.1 */
+        if (getpeername(con->server.watcher.fd, (struct sockaddr *)&server,
+                    &server_len) == 0)
+            (void)sockaddr_unmap_ipv4(&server, server_len, &target);
+        else
+            (void)sockaddr_unmap_ipv4(&con->server.addr, con->server.addr_len,
+                    &target);
         /* The resolver gives a link-local address no scope */
         if (dst.ss_family == AF_INET6)
             ((struct sockaddr_in6 *)&dst)->sin6_scope_id =
