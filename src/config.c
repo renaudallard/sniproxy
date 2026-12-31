@@ -770,6 +770,10 @@ init_config(const char *filename, struct ev_loop *loop, int fatal_on_perm_error)
                     table_uses_proxy_header(table))
                 warn("dtls listener using table \"%s\" ignores the "
                         "proxy_protocol option of its entries", table_name);
+            if (listener->protocol->sock_type == SOCK_DGRAM &&
+                    table_uses_unix_socket(table))
+                warn("dtls listener using table \"%s\" cannot use the unix "
+                        "sockets among its entries", table_name);
             /* A unix socket listener has no port to give the entries and
              * the fallback that leave theirs out */
             if (address_sa(listener->address)->sa_family == AF_UNIX) {

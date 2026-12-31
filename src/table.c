@@ -202,6 +202,23 @@ table_uses_proxy_header(const struct Table *table) {
 }
 
 
+static int
+backend_is_unix_socket(const struct Backend *backend) {
+    return address_is_sockaddr(backend->address) &&
+            address_sa(backend->address)->sa_family == AF_UNIX;
+}
+
+int
+table_uses_unix_socket(const struct Table *table) {
+    const struct Backend *backend;
+
+    STAILQ_FOREACH(backend, &table->backends, entries)
+        if (backend_is_unix_socket(backend))
+            return 1;
+
+    return 0;
+}
+
 /* The first entry whose address has no port and is not a unix socket,
  * which takes the port of the listener it serves, or NULL */
 const struct Backend *
@@ -210,8 +227,7 @@ table_portless_backend(const struct Table *table) {
 
     STAILQ_FOREACH(backend, &table->backends, entries)
         if (address_port(backend->address) == 0 &&
-                !(address_is_sockaddr(backend->address) &&
-                  address_sa(backend->address)->sa_family == AF_UNIX))
+                !backend_is_unix_socket(backend))
             return backend;
 
     return NULL;
