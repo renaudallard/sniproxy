@@ -71,6 +71,8 @@
 
 
 static void usage(void);
+static void use_error_log(void);
+static void tell_failed_start(void);
 static void daemonize(void);
 static int write_pidfile(const char *, pid_t, int);
 static void raise_fd_limit(rlim_t);
@@ -129,6 +131,8 @@ static volatile sig_atomic_t early_sigusr1 = 0;
 /* The write end of the pipe on which the starting process waits to learn
  * whether the daemon came up, -1 when there is none */
 static int daemon_ready_fd = -1;
+/* The process that was started, until it serves or a daemon does */
+static pid_t starting_pid = 0;
 static const char *pidfile_path_at_exit = NULL;
 static int pidfile_fd = -1;
 
@@ -610,7 +614,7 @@ main(int argc, char **argv) {
      * is run by hand and keeps them on standard error */
     if (!test_config && (geteuid() != 0 ||
                 logger_writable_before_owner_check(config->error_log)))
-        set_default_logger(config->error_log);
+        use_error_log();
     if (lookup_user(config->user ? config->user : default_username,
                 config->group, &run_uid, &run_gid) < 0 ||
             ((getuid() != 0 || geteuid() != 0) &&
@@ -634,7 +638,7 @@ main(int argc, char **argv) {
      * caller may have left blocked. */
     (void)sigprocmask(SIG_SETMASK, &mask, NULL);
     if (!test_config)
-        set_default_logger(config->error_log);
+        use_error_log();
 
     /* Root creates the pidfile and unix socket listeners, and removes
      * stale ones, by path */
@@ -879,6 +883,7 @@ main(int argc, char **argv) {
             SIGNAL_PIPE_INTERVAL);
     ev_timer_start(loop, &signal_pipe_timer);
 
+    starting_pid = 0;
     /* The helpers closed their copy of this descriptor */
     if (daemon_ready_fd >= 0) {
         if (write(daemon_ready_fd, "", 1) < 0)
@@ -902,6 +907,22 @@ main(int argc, char **argv) {
     stop_binder();
 
     return 0;
+}
+
+/* A start that fails from here on tells why in the error log only */
+static void
+use_error_log(void) {
+    set_default_logger(config->error_log);
+    if (config->error_log != NULL && starting_pid == 0) {
+        starting_pid = getpid();
+        atexit(tell_failed_start);
+    }
+}
+
+static void
+tell_failed_start(void) {
+    if (getpid() == starting_pid)
+        fprintf(stderr, "sniproxy did not start, see its error log\n");
 }
 
 static void

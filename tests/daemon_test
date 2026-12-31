@@ -22,6 +22,7 @@ if ($> == 0) {
     chown((test_ids())[0], 0, $dir) or die "chown $dir: $!\n";
 }
 my $pidfile = "$dir/pid";
+my $said;
 my @daemons;
 
 END {
@@ -56,9 +57,11 @@ END
     # What reads its output is not to wait for the daemon
     local $SIG{ALRM} = sub { die "the command does not end\n" };
     alarm(30);
-    open(my $out, '-|', @ARGV, '../src/sniproxy', '-c', $config)
+    open(my $out, '-|', 'sh', '-c', 'exec "$@" 2>&1', 'sh', @ARGV,
+            '../src/sniproxy', '-c', $config)
         or die "sniproxy: $!\n";
-    print <$out>;
+    $said = join('', <$out>);
+    print $said;
     close($out);
     alarm(0);
 
@@ -133,6 +136,8 @@ if (pid_in_file() != $daemon) {
     die "the second one changed the pidfile\n";
 }
 $status != 0 or die "a second one started with the same pidfile\n";
+$said =~ /did not start, see its error log/
+    or die "the second one does not say that it did not start: '$said'\n";
 listens($port) or die "the first one ended\n";
 !listens($other_port) or die "the second one serves\n";
 
