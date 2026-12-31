@@ -10,15 +10,15 @@ use lib dirname (__FILE__);
 use TestUtils qw(:DEFAULT proxy);
 use TestHTTPD;
 use File::Temp;
-use IO::Socket::INET;
+use IO::Socket::IP;
 
 # Whether a request through the proxy got an answer
-sub answered($) {
-    my $port = shift;
+sub answered($$) {
+    my ($address, $port) = @_;
 
-    my $socket = IO::Socket::INET->new(PeerAddr => '127.0.0.1',
-                                       PeerPort => $port,
-                                       Proto => 'tcp')
+    my $socket = IO::Socket::IP->new(PeerHost => $address,
+                                     PeerPort => $port,
+                                     Type => SOCK_STREAM)
         or die "couldn't connect: $!";
     $socket->send("GET / HTTP/1.0\r\nHost: localhost\r\n\r\n");
 
@@ -35,6 +35,12 @@ sub answered($) {
 sub main {
     my $proxy_port = find_free_port();
     my $httpd_port = find_free_port();
+    my @addresses = ('127.0.0.1');
+    if (IO::Socket::IP->new(LocalHost => '::1', Listen => 1)) {
+        push(@addresses, '::1');
+    } else {
+        print "No ::1 here, IPv6 is not tested\n";
+    }
 
     my ($fh, $config) = File::Temp::tempfile();
     print $fh <<END;
@@ -42,9 +48,7 @@ user @{[test_user()]}
 group @{[test_group()]}
 per_ip_connection_rate 2
 
-listen 127.0.0.1 $proxy_port {
-    proto http
-}
+@{[map { "listen $_ $proxy_port {\n    proto http\n}\n" } @addresses]}
 
 table {
     localhost 127.0.0.1 $httpd_port
@@ -59,12 +63,12 @@ END
     # Let the allowance the port check used come back
     sleep 2;
 
-    my ($ok, $refused) = (0, 0);
-    for (my $i = 0; $i < 10; $i++) {
-        answered($proxy_port) ? $ok++ : $refused++;
+    my (%ok, %later);
+    for my $address (@addresses) {
+        $ok{$address} = grep { answered($address, $proxy_port) } 1 .. 10;
     }
     sleep 2;
-    my $later = answered($proxy_port);
+    $later{$_} = answered($_, $proxy_port) for @addresses;
 
     kill 15, $proxy_pid;
     sleep 1;
@@ -72,9 +76,10 @@ END
     reap_children();
 
     # A burst of two at most, and one more per half second
-    if ($ok < 2 || $refused < 3 || !$later) {
-        print "$ok answered and $refused refused of 10 at once, " .
-                ($later ? "" : "not ") . "answered 2 s later\n";
+    for my $address (@addresses) {
+        next if $ok{$address} >= 2 && $ok{$address} <= 7 && $later{$address};
+        print "$address: $ok{$address} answered of 10 at once, " .
+                ($later{$address} ? "" : "not ") . "answered 2 s later\n";
         exit 1;
     }
 
