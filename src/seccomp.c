@@ -869,8 +869,12 @@ seccomp_install_filter(enum seccomp_process_type type) {
     int rc;
     int saved_errno;
 
-    if (ctx == NULL)
+    /* It does not say why: the kernel, or the filter of a container, knows
+     * nothing of the action */
+    if (ctx == NULL) {
+        errno = EOPNOTSUPP;
         return -1;
+    }
 
     rc = add_rules(ctx, type);
     if (rc == 0)
