@@ -3365,6 +3365,15 @@ resolver_child_dot_ensure_handshake(struct ResolverChildDotSocket *sock) {
     return -1;
 }
 
+/* An answer may wait on a connection that seems silent, one that came while
+ * this process was stopped, and is read next */
+static int
+resolver_child_unread(int fd) {
+    struct pollfd pfd = { .fd = fd, .events = POLLIN };
+
+    return poll(&pfd, 1, 0) > 0;
+}
+
 /* Once shut down it reads as ended, and c-ares closes it and sends what
  * waited on it again */
 static void
@@ -3376,12 +3385,7 @@ resolver_child_tcp_silent_cb(struct ev_loop *loop __attribute__((unused)),
     char buf[ADDRESS_BUFFER_SIZE];
     const char *server = "a name server";
 
-    if (!(revents & EV_TIMER))
-        return;
-
-    /* An answer that came while this process was stopped is read next */
-    struct pollfd pfd = { .fd = io->fd, .events = POLLIN };
-    if (poll(&pfd, 1, 0) > 0)
+    if (!(revents & EV_TIMER) || resolver_child_unread(io->fd))
         return;
 
     if (getpeername(io->fd, (struct sockaddr *)&addr, &len) == 0)
@@ -3400,7 +3404,8 @@ resolver_child_dot_drop_silent(void) {
 
     while (sock != NULL) {
         if (sock->failed || sock->waiting == 0.0 ||
-                now - sock->waiting < RESOLVER_SILENT_TIMEOUT) {
+                now - sock->waiting < RESOLVER_SILENT_TIMEOUT ||
+                resolver_child_unread(sock->fd)) {
             sock = sock->next;
             continue;
         }
