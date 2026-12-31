@@ -6,16 +6,19 @@
 # forged source sends, never reaches the backend, and a second one that
 # carries another ClientHello, as one forged while a client's first
 # datagram is held, is held in its place rather than routed, and one
-# without a ClientHello is dropped.
+# without a ClientHello is dropped. A backend may be a name to look up, but
+# not lead back to the listener or to a multicast address, and what a
+# listener on all addresses answers comes from the one the client used.
 
 use strict;
 use warnings;
 use File::Basename;
 use lib dirname (__FILE__);
-use TestUtils qw(:DEFAULT proxy);
+use TestUtils qw(:DEFAULT proxy name_server lines);
 use File::Temp;
 use IO::Select;
 use IO::Socket::INET;
+use IO::Socket::IP;
 
 # A DTLS 1.2 ClientHello for "localhost", as in dtls_test.c
 my $hello = pack('H*',
@@ -39,7 +42,8 @@ sub fit_datagrams($) {
         for SO_SNDBUF, SO_RCVBUF;
 }
 
-# Log each datagram received and answer it, a large one with itself
+# Log each datagram received and its source, and answer it, a large one with
+# itself
 sub udp_backend($$) {
     my ($port, $log) = @_;
 
@@ -52,7 +56,7 @@ sub udp_backend($$) {
     fit_datagrams($socket);
     while (my $peer = $socket->recv($datagram, 65536)) {
         open(my $fh, '>>', $log) or die "couldn't open $log: $!";
-        print $fh length($datagram), "\n";
+        print $fh length($datagram), ' ', inet_ntoa((sockaddr_in($peer))[1]), "\n";
         close($fh);
         $socket->send(length($datagram) > 9216 ? $datagram : 'pong', 0, $peer);
     }
@@ -60,13 +64,7 @@ sub udp_backend($$) {
 }
 
 sub datagrams_received($) {
-    my $log = shift;
-
-    open(my $fh, '<', $log) or return 0;
-    my @lines = <$fh>;
-    close($fh);
-
-    return scalar(@lines);
+    return lines(shift, qr/^/);
 }
 
 sub client($) {
@@ -80,11 +78,54 @@ sub client($) {
     return $socket;
 }
 
+# Whether the backend answers on a new session
+sub answered($) {
+    my $socket = shift;
+    my $answer = '';
+
+    for (1 .. 6) {
+        $socket->send($hello);
+        next unless IO::Select->new($socket)->can_read(0.5);
+        $socket->recv($answer, 65536);
+        last;
+    }
+    return $answer eq 'pong';
+}
+
+# Only Linux has all of 127.0.0.0/8
+sub second_loopback {
+    return IO::Socket::INET->new(LocalAddr => '127.0.0.2', Proto => 'udp') ?
+            '127.0.0.2' : undef;
+}
+
+# An address of this host other than the one it is asked from here, if any
+sub other_address($$) {
+    my ($address, $far) = @_;
+
+    if ($address eq '127.0.0.1' && second_loopback()) {
+        return second_loopback();
+    }
+    # Nothing is sent
+    my $socket = IO::Socket::IP->new(PeerHost => $far,
+                                     PeerPort => 9,
+                                     Type => SOCK_DGRAM)
+        or return undef;
+    my $other = $socket->sockhost();
+    return $other eq $address || $other =~ /^fe80:/ ? undef : $other;
+}
+
 sub main {
     my $proxy_port = find_free_port();
     my $http_port = find_free_port();
     my $backend_port = find_free_port();
     my $other_port = find_free_port();
+    my ($named_port, $any_port) = (find_free_port(), find_free_port());
+    my ($all_port, $all6_port) = (find_free_port(), find_free_port());
+    my $dns = IO::Socket::INET->new(LocalAddr => '127.0.0.1', Proto => 'udp')
+        or die "udp socket: $!";
+    my $ipv6 = IO::Socket::IP->new(LocalHost => '::1', Listen => 1);
+    my $source = second_loopback() || '127.0.0.1';
+    my $error_log = log_tempfile();
     my ($log_fh, $log) = File::Temp::tempfile();
     close($log_fh);
     my ($other_log_fh, $other_log) = File::Temp::tempfile();
@@ -94,6 +135,33 @@ sub main {
     print $fh <<END;
 user @{[test_user()]}
 group @{[test_group()]}
+
+error_log {
+    filename "$error_log"
+}
+
+resolver {
+    nameserver 127.0.0.1:@{[$dns->sockport()]}
+    mode ipv4_only
+}
+
+listen 127.0.0.1 $named_port {
+    proto dtls
+    table named
+    source $source
+}
+
+listen 127.0.0.1 $any_port {
+    proto dtls
+    table any
+}
+
+listen 0.0.0.0 $all_port {
+    proto dtls
+    table dtls
+}
+
+@{[$ipv6 ? "listen :: $all6_port {\n    proto dtls\n    table dtls\n}" : '']}
 
 listen 127.0.0.1 $proxy_port {
     proto dtls
@@ -109,11 +177,21 @@ table dtls {
     localhost 127.0.0.1 $backend_port
     other.test 127.0.0.1 $other_port
 }
+
+table named {
+    localhost backend.test:$backend_port
+}
+
+table any {
+    .* *
+}
 END
     close($fh);
 
     start_child('backend', \&udp_backend, $backend_port, $log);
     start_child('other', \&udp_backend, $other_port, $other_log);
+    start_child('dns', \&name_server, $dns, 'backend.test' => '127.0.0.1',
+            'other.test' => '224.0.0.1');
     my $proxy_pid = start_child('server', \&proxy, $config, @ARGV);
     wait_for_port(port => $http_port);
 
@@ -191,8 +269,54 @@ END
         $failed = 1;
     }
 
+    if (!answered(client($named_port))) {
+        print "no answer from a backend given by its name\n";
+        $failed = 1;
+    }
+    if ($source eq '127.0.0.1') {
+        print "no other address to ask the backend from: not tested\n";
+    } elsif (!lines($log, qr/ \Q$source\E$/)) {
+        print "the backend was not asked from the source address\n";
+        $failed = 1;
+    }
+    print "no ::1: not tested\n" unless $ipv6;
+
+    for (['127.0.0.1', '192.0.2.1', $all_port],
+            $ipv6 ? ['::1', '2001:db8::1', $all6_port] : ()) {
+        my ($from, $far, $port) = @$_;
+        my $address = other_address($from, $far);
+        my $socket = defined $address ?
+                IO::Socket::IP->new(LocalHost => $from,
+                                    PeerHost => $address,
+                                    PeerPort => $port,
+                                    Type => SOCK_DGRAM) : undef;
+        if (!$socket) {
+            print "no other address to ask from $from: not tested\n";
+        } elsif (!answered($socket)) {
+            print "no answer from $address, which $from asked\n";
+            $failed = 1;
+        }
+    }
+
+    # Back to the listener itself, and to a multicast address
+    for my $message ($hello, $other_hello) {
+        my $socket = client($any_port);
+        $socket->send($message) for 1, 2;
+    }
+    sleep 1;
+
     kill 15, $proxy_pid;
     sleep 1;
+    open(my $errors, '<', $error_log) or die "open $error_log: $!";
+    my $logged = join('', <$errors>);
+    close($errors);
+    print STDERR $logged;
+    for my $refusal ('refusing a session from 127\.0\.0\.1:',
+            'refusing multicast backend address 224\.0\.0\.1:') {
+        next if $logged =~ /$refusal/;
+        print "nothing was logged like '$refusal'\n";
+        $failed = 1;
+    }
     unlink($config);
     unlink($log);
     unlink($other_log);
