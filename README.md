@@ -181,7 +181,9 @@ SNIProxy runs as four cooperating processes:
    lets root share with any user's socket. Only there, and on the
    systems with socketcall(2), could a compromised binder hold up the
    main loop for good, through the flags or options of a listening socket
-   it handed over.
+   it handed over. On Linux, where the binder may not listen itself, the
+   main loop takes no socket from it that is bound to another IP address
+   or port than it asked for.
 3. **`sniproxy-logger`**: writes the log files. The main loop sends it
    log lines over an encrypted, authenticated Unix socket.
 4. **`sniproxy-resolver`**: runs c-ares for async DNS and DNS-over-TLS.

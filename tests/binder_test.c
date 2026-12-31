@@ -254,6 +254,16 @@ test_binder(int port) {
 
     close(fd);
 
+#ifdef __linux__
+    /* A socket with another address than asked for is not taken, as here,
+     * where the kernel chooses the port */
+    addr.sin_port = 0;
+    assert(binder_register_allowed_address((struct sockaddr *)&addr,
+                sizeof(addr)) == 0);
+    assert(bind_socket((struct sockaddr *)&addr, sizeof(addr), SOCK_STREAM,
+                0, 0) == -1);
+#endif
+
     return 0;
 }
 

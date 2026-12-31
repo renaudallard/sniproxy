@@ -560,6 +560,34 @@ binder_restart_child(void) {
     return 0;
 }
 
+/* On Linux a compromised binder may neither listen nor accept, and must not
+ * have the main process do it on an address of the binder's choosing. A unix
+ * socket is bound with a path relative to its directory, so only the family
+ * counts. Elsewhere it could listen itself, and in a FreeBSD jail without a
+ * network stack of its own the kernel binds to another address than asked
+ * for. */
+static int
+binder_socket_matches(int fd, const struct sockaddr *addr, size_t addr_len) {
+#ifdef __linux__
+    struct sockaddr_storage bound;
+    socklen_t len = sizeof(bound);
+
+    memset(&bound, 0, sizeof(bound));
+    if (getsockname(fd, (struct sockaddr *)&bound, &len) < 0)
+        return 0;
+    if (addr->sa_family == AF_UNIX)
+        return bound.ss_family == AF_UNIX;
+
+    return binder_sockaddr_equal((struct sockaddr *)&bound, len, addr,
+            addr_len);
+#else
+    (void)fd;
+    (void)addr;
+    (void)addr_len;
+    return 1;
+#endif
+}
+
 int
 bind_socket(const struct sockaddr *addr, size_t addr_len, int sock_type,
         int ipv6_v6only, int reuseport) {
@@ -623,6 +651,11 @@ bind_socket(const struct sockaddr *addr, size_t addr_len, int sock_type,
             if (set_cloexec(received_fd) < 0) {
                 err("failed to set close-on-exec on bound socket: %s",
                         strerror(errno));
+                close(received_fd);
+                return -1;
+            }
+            if (!binder_socket_matches(received_fd, addr, addr_len)) {
+                err("binder answered with another socket than asked for");
                 close(received_fd);
                 return -1;
             }
