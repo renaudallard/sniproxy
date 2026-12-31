@@ -2102,6 +2102,9 @@ accept_resolver_nameserver(struct ResolverConfig *resolver, const char *nameserv
                     htonl(INADDR_BROADCAST)))
         warn("resolver nameserver '%s' cannot answer: it is not the address "
                 "of one host", nameserver);
+    else if (!is_dot && sockaddr_is_unspecified(&ss))
+        warn("resolver nameserver '%s' cannot answer: one on this host is "
+                "127.0.0.1 or ::1", nameserver);
 
     /* Mirror the resolver child's rules so an entry it would refuse is
      * rejected at config load instead of crashing the child at startup:

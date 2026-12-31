@@ -458,7 +458,9 @@ not 0. An IPv6 link-local one is not
 used, which is logged, as it needs an interface: it can only be given in
 \fI/etc/resolv.conf\fR, which is read when there is no \fBnameserver\fR
 directive. Nor is one of the former site-local range fec0::/10, which c-ares
-refuses. Nameservers may also
+refuses. A name server on this host is 127.0.0.1 or ::1, here and in
+\fI/etc/resolv.conf\fR: c-ares gets no answer from 0.0.0.0 or ::. Nameservers
+may also
 point at DNS-over-TLS upstreams using the
 \fBdot://ADDRESS[/SNI[/tls1.2|tls1.3]]\fR form, where ADDRESS may carry
 a port and defaults to port 853. ADDRESS can be an IP literal

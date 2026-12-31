@@ -133,6 +133,27 @@ sockaddr_is_multicast(const struct sockaddr_storage *addr) {
     return 0;
 }
 
+/* The unspecified address, which connect() takes to mean the local host */
+static inline int
+sockaddr_is_unspecified(const struct sockaddr_storage *addr) {
+    if (addr->ss_family == AF_INET) {
+        const struct sockaddr_in *sin = (const struct sockaddr_in *)addr;
+        return sin->sin_addr.s_addr == htonl(INADDR_ANY);
+    }
+
+    if (addr->ss_family == AF_INET6) {
+        const struct sockaddr_in6 *sin6 = (const struct sockaddr_in6 *)addr;
+        static const uint8_t zero[4];
+
+        return IN6_IS_ADDR_UNSPECIFIED(&sin6->sin6_addr) ||
+                (IN6_IS_ADDR_V4MAPPED(&sin6->sin6_addr) &&
+                 memcmp(&sin6->sin6_addr.s6_addr[12], zero,
+                     sizeof(zero)) == 0);
+    }
+
+    return 0;
+}
+
 /* 1 for yes, true or on, 0 for no, false or off, in any case, and -1 for
  * anything else. */
 static inline int

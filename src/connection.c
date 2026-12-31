@@ -2012,27 +2012,6 @@ connections_set_backend_acl(int mode, struct ListenerACLRule_head *rules) {
     }
 }
 
-/* The unspecified address, which connect() takes to mean the local host */
-static int
-sockaddr_is_unspecified(const struct sockaddr_storage *addr) {
-    if (addr->ss_family == AF_INET) {
-        const struct sockaddr_in *sin = (const struct sockaddr_in *)addr;
-        return sin->sin_addr.s_addr == htonl(INADDR_ANY);
-    }
-
-    if (addr->ss_family == AF_INET6) {
-        const struct sockaddr_in6 *sin6 = (const struct sockaddr_in6 *)addr;
-        static const uint8_t zero[4];
-
-        return IN6_IS_ADDR_UNSPECIFIED(&sin6->sin6_addr) ||
-                (IN6_IS_ADDR_V4MAPPED(&sin6->sin6_addr) &&
-                 memcmp(&sin6->sin6_addr.s6_addr[12], zero,
-                     sizeof(zero)) == 0);
-    }
-
-    return 0;
-}
-
 /* Enter con in backend_socket_table under the address fd sends from */
 static int
 backend_socket_add(struct Connection *con, int fd) {
