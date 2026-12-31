@@ -16,6 +16,7 @@ my %port = map { $_ => find_free_port() } qw(acl header first dtls dtls_acl back
 # The second configuration turns every answer of the first one around
 my $dropped_log = log_tempfile();
 my %first = (
+    dtls => $port{dtls},
     limits => 'max_connections 5',
     log => "access_log \"$dropped_log\"",
     acl => 'deny_except { 192.0.2.0/24 }',
@@ -23,6 +24,7 @@ my %first = (
     only => $port{'first'},
 );
 my %second = (
+    dtls => $port{dtls},
     limits => "per_ip_max_connections 3\nhttp_max_headers 10",
     log => '',
     acl => 'deny_except { 127.0.0.0/8 }',
@@ -104,7 +106,7 @@ listen 127.0.0.1 $is{only} {
 @{[map { "listen \"unix:$_\" {\n    proto http\n}\n" }
         $socket ? ($socket, "$socket.2") : ()]}
 
-listen 127.0.0.1 $port{dtls} {
+listen 127.0.0.1 $is{dtls} {
     proto dtls
 }
 
@@ -335,10 +337,12 @@ sub main {
     sleep 1;
     check_second('reload refused', @dtls);
 
-    # A log file that is named again is looked after as one that always was
-    write_config('', %second, log => $first{'log'});
+    # A log file that is named again is looked after as one that always was,
+    # and the sessions of a listener that is gone no longer count
+    write_config('', %second, log => $first{'log'}, dtls => $port{'first'});
     kill 1, $proxy_pid;
     sleep 1;
+    check('moved dtls listener', dtls_answers(dtls_clients('first', 8)), 3);
     rename($dropped_log, "$dropped_log.1") && mkdir($dropped_log)
         or die "$dropped_log: $!";
     kill 1, $proxy_pid;

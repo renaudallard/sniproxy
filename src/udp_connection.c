@@ -160,13 +160,15 @@ udp_init_sessions(void) {
     arc4random_buf(&udp_hash_key, sizeof(udp_hash_key));
 }
 
+/* End the sessions of a listener, or all of them for NULL */
 void
-udp_free_sessions(struct ev_loop *loop) {
+udp_free_sessions(const struct Listener *listener, struct ev_loop *loop) {
     for (size_t i = 0; i < UDP_SESSION_BUCKETS; i++) {
         struct UDPSession *s = session_table[i];
         while (s != NULL) {
             struct UDPSession *next = s->next;
-            udp_session_destroy(s, loop);
+            if (listener == NULL || s->listener == listener)
+                udp_session_destroy(s, loop);
             s = next;
         }
     }

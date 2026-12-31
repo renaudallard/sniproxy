@@ -49,6 +49,9 @@ void udp_recv_cb(struct ev_loop *loop __attribute__((unused)),
 
 void udp_print_sessions(FILE *f __attribute__((unused))) {}
 
+void udp_free_sessions(const struct Listener *listener __attribute__((unused)),
+        struct ev_loop *loop __attribute__((unused))) {}
+
 int
 LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (data == NULL || size == 0)

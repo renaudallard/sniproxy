@@ -1317,6 +1317,8 @@ close_listener(struct ev_loop *loop, struct Listener *listener) {
 
     if (listener->watcher.fd >= 0) {
         ev_io_stop(loop, &listener->watcher);
+        if (listener->protocol->sock_type == SOCK_DGRAM)
+            udp_free_sessions(listener, loop);
         unlink_unix_listener(listener);
         close(listener->watcher.fd);
         listener->watcher.fd = -1;

@@ -875,7 +875,7 @@ main(int argc, char **argv) {
         ev_run(loop, 0);
 
     logger_stop_health_check();
-    udp_free_sessions(loop);
+    udp_free_sessions(NULL, loop);
     free_connections(loop);
     resolv_shutdown(loop);
 
