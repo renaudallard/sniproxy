@@ -357,8 +357,9 @@ the logger pledges without fattr once privileges are dropped, as the main
 process does, so that log rotation has to create the new file with mode
 0200 or 0240 there, or a warning is logged, and the resolver and binder may
 not change a file's mode at all.
-Read them as root, or grant their group read permission. Lines that a log
-file has no room for are lost; how many is written to the file once it has
+Read them as root, or give them the group that is to read them and mode
+0240: a start leaves the group of a file that already belongs to that user
+as it is. Lines that a log file has no room for are lost; how many is written to the file once it has
 room again, unless the logger process ends before.
 The priority directive indicates what severity of
 messages should be logged. Accepted priorities are the standard

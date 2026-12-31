@@ -1179,8 +1179,10 @@ an address.
   back: on Linux the main and logger filters then refuse an `fchmod()`
   with the owner's read bit, and on OpenBSD neither process keeps the
   `fattr` promise, so log rotation has to create the new file there with
-  mode 0200 or 0240, or the log gets a warning. Read them as root or
-  through a group read permission. If logs are rotated by renaming them,
+  mode 0200 or 0240, or the log gets a warning. Read them as root, or
+  give them the group that is to read them and mode 0240: a start keeps
+  the group of a file that user already owns. If logs are rotated by
+  renaming them,
   the log directory must be writable by that user so SIGHUP can create the
   new file. A log path that is a symlink, a FIFO or a file with more than
   one hard link is refused ("Too many links" for the latter), and on a

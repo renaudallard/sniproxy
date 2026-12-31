@@ -117,6 +117,14 @@ my $daemon = pid_in_file() or die "no process in the pidfile\n";
 push(@daemons, $daemon);
 kill(0, $daemon) or die "process $daemon of the pidfile: $!\n";
 check_user($daemon) if $> == 0;
+# Root lets another group read the log
+my ($log_user, $log_group) = $> == 0 ? test_ids() : ();
+if (defined $log_group) {
+    (stat("$dir/error.log"))[4] == $log_user && (stat(_))[5] == $log_group
+        or die "the log was not handed over\n";
+    chown($log_user, --$log_group, "$dir/error.log") or die "chown: $!\n";
+    chmod(0640, "$dir/error.log") or die "chmod: $!\n";
+}
 listens($port) or die "nothing listens once the command has ended\n";
 
 $status = start($other_port);
@@ -130,6 +138,11 @@ listens($port) or die "the first one ended\n";
 
 unlink($pidfile) or die "unlink: $!\n";
 start($other_port) == 0 or die "none starts once the pidfile is gone\n";
+if (defined $log_group) {
+    my ($mode, $group) = (stat("$dir/error.log"))[2, 5];
+    $group == $log_group && ($mode & 07777) == 0240
+        or die sprintf("the log has group %d and mode %o\n", $group, $mode);
+}
 $daemon = pid_in_file() or die "no process in the new pidfile\n";
 push(@daemons, $daemon);
 stop();

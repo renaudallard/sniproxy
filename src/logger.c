@@ -892,7 +892,12 @@ logger_chown_files(uid_t uid, gid_t gid) {
     while (sink != NULL) {
         if (sink->type == LOG_SINK_FILE && sink->fd != NULL && sink->fd_owned) {
             int fd = fileno(sink->fd);
-            if (fd >= 0 && fchown(fd, uid, gid) < 0)
+            struct stat st;
+
+            /* One the user already owns keeps its group, which root may
+             * have changed to let its members read the log */
+            if (fd >= 0 && (fstat(fd, &st) < 0 || st.st_uid != uid) &&
+                    fchown(fd, uid, gid) < 0)
                 warn("Failed to chown log file %s: %s",
                         sink->filepath, strerror(errno));
         }
