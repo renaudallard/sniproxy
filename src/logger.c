@@ -1217,15 +1217,6 @@ logger_forget_losses(void) {
         memset(&sink->loss, 0, sizeof(sink->loss));
 }
 
-/* Standard error may be a pipe whose reader has stopped, such as that of
- * a container engine, and a write to a full one would stop this process */
-static int
-stderr_has_room(void) {
-    struct pollfd pfd = { .fd = STDERR_FILENO, .events = POLLOUT };
-
-    return poll(&pfd, 1, 0) != 0;
-}
-
 /* On Linux and FreeBSD poll() finds room in a terminal that has less than a
  * line needs, and the write then waits for its reader. Opened once more it
  * does not wait, and the shell's own descriptors stay as they are. */

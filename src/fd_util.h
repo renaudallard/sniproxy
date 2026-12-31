@@ -30,6 +30,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
 #include <signal.h>
 #include <string.h>
 #include <time.h>
@@ -242,6 +243,16 @@ socket_as_user(int family, int type, uid_t uid) {
     return fd;
 }
 
+/* Standard error may be a pipe whose reader has stopped, such as that of
+ * a container engine, and a write to a full one would stop this process */
+static inline int
+stderr_has_room(void)
+{
+    struct pollfd pfd = { .fd = STDERR_FILENO, .events = POLLOUT };
+
+    return poll(&pfd, 1, 0) != 0;
+}
+
 /* The name helper_crash_handler() gives the process, as "resolver child" */
 static inline const char **
 helper_crash_name(void)
@@ -274,8 +285,8 @@ helper_signal_from_fault(const siginfo_t *info)
 /*
  * Say on stderr that a helper process crashed, and with which signal: the
  * main process does too, but it may be gone or blocked. Only
- * async-signal-safe calls: write() to stderr and raise(), no IPC, no
- * allocation. SA_RESETHAND has restored the default action, under which
+ * async-signal-safe calls: poll(), write() to stderr and raise(), no IPC,
+ * no allocation. SA_RESETHAND has restored the default action, under which
  * the helper then ends.
  */
 static inline void
@@ -306,12 +317,14 @@ helper_crash_handler(int signum, siginfo_t *info,
             break;
     }
 
-    unused_write = write(STDERR_FILENO, name, strlen(name));
-    unused_write = write(STDERR_FILENO, " crashed with signal ",
-            sizeof(" crashed with signal ") - 1);
-    unused_write = write(STDERR_FILENO, signame, strlen(signame));
-    unused_write = write(STDERR_FILENO, "\n", 1);
-    (void)unused_write;
+    if (stderr_has_room()) {
+        unused_write = write(STDERR_FILENO, name, strlen(name));
+        unused_write = write(STDERR_FILENO, " crashed with signal ",
+                sizeof(" crashed with signal ") - 1);
+        unused_write = write(STDERR_FILENO, signame, strlen(signame));
+        unused_write = write(STDERR_FILENO, "\n", 1);
+        (void)unused_write;
+    }
 
     if (!helper_signal_from_fault(info))
         raise(signum);

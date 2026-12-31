@@ -18,6 +18,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <ev.h>
+#include "fd_util.h"
 #include "logger.h"
 #include "failing_ipc_crypto.h"
 
@@ -400,6 +401,33 @@ test_unread_stderr(const char *path __attribute__((unused)),
         fill_stderr(master, terminal);
 }
 
+/* A helper that crashes ends then, for the main process to replace it */
+static void
+test_unread_crash(const char *path __attribute__((unused)),
+        const char *rotated __attribute__((unused)),
+        const char *marks_path __attribute__((unused))) {
+    const struct rlimit no_core = { 0, 0 };
+    int fds[2], status;
+
+    assert(pipe(fds) == 0 && fcntl(fds[1], F_SETFL, O_NONBLOCK) == 0);
+    while (write(fds[1], "x", 1) == 1)
+        ;
+    assert(fcntl(fds[1], F_SETFL, 0) == 0);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        assert(setrlimit(RLIMIT_CORE, &no_core) == 0);
+        assert(dup2(fds[1], STDERR_FILENO) == STDERR_FILENO);
+        helper_install_crash_handler("helper");
+        alarm(10);
+        raise(SIGSEGV);
+        _exit(EXIT_SUCCESS);
+    }
+    assert(waitpid(pid, &status, 0) == pid);
+    assert(WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV);
+}
+
 /* In a process of its own, as the limit stays */
 static void
 run(void (*test)(const char *, const char *, const char *), const char *path,
@@ -439,6 +467,7 @@ main(void) {
     run(test_full_log_without_logger, path, rotated, marks);
     run(test_reopen_without_answer, path, rotated, marks);
     run(test_unread_stderr, path, rotated, marks);
+    run(test_unread_crash, path, rotated, marks);
     run(test_helper_reports_nothing, path, rotated, marks);
     run(test_unread_report, path, rotated, marks);
 
