@@ -232,7 +232,9 @@ absolute_form_authority(const char *data, const char *end, size_t *len) {
      * host, as they take that of an absolute-form target; a path is not
      * one, and they take the Host header with it */
     if (is_connect && p < end && *p != '/') {
-        *len = authority_length(p, end);
+        /* This is the version when there is no target */
+        *len = end - p >= 5 && memcmp(p, "HTTP/", 5) == 0 ?
+                0 : authority_length(p, end);
         return p;
     }
 

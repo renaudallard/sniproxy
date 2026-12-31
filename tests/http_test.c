@@ -969,6 +969,8 @@ int main(void) {
         "CONNECT internal.example:443 HTTP/1.1\r\n"
             "Host: example.com:443\r\n"
             "\r\n",
+        "CONNECT  HTTP/1.1\r\n"
+            "\r\n",
     };
     for (i = 0; i < sizeof(bad_target) / sizeof(bad_target[0]); i++) {
         hostname = NULL;
