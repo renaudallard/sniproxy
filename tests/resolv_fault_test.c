@@ -154,8 +154,9 @@ wait_for(struct ev_loop *loop, const int *what) {
 
 /* Every name has the address 127.0.0.1, which every host has a route to,
  * and no IPv6 one, and is not told so when it begins with "half". One that
- * begins with "mixed" has ::1 among link-local addresses, and one with
- * "none" does not exist. */
+ * begins with "mixed" has ::1 among link-local addresses, one with
+ * "several" four addresses, each answer beginning with the next of them,
+ * and one with "none" does not exist. */
 static void
 serve_names(int sock) {
     static const uint8_t record[] = { 0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 0,
@@ -190,6 +191,19 @@ serve_names(int sock) {
         memset(packet + 6, 0, 6);
         if (memcmp(packet + 13, "none", 4) == 0) {
             packet[3] |= 3;
+        } else if (!is_aaaa && memcmp(packet + 13, "several", 7) == 0) {
+            static int turn;
+
+            turn++;
+            packet[7] = 4;
+            for (int i = 0; i < 4; i++) {
+                memcpy(packet + end, record, sizeof(record) - 4);
+                end += sizeof(record) - 4;
+                packet[end++] = 192;
+                packet[end++] = 0;
+                packet[end++] = 2;
+                packet[end++] = (uint8_t)(1 + (turn + i) % 4);
+            }
         } else if (!is_aaaa) {
             packet[7] = 1;
             memcpy(packet + end, record, sizeof(record));
@@ -411,6 +425,96 @@ test_addresses_without_route(struct ev_loop *loop) {
     free(address);
 }
 
+/* With backend_affinity a client gets the same one of several addresses
+ * whatever their order, and another client may get another one */
+static void
+test_affinity(struct ev_loop *loop) {
+    char first[4][ADDRESS_BUFFER_SIZE];
+    struct lookup lookup;
+
+    for (uint32_t i = 0; i < 12; i++) {
+        look_up(loop, "several.example", RESOLV_MODE_IPV4_ONLY, 1 + i % 4,
+                &lookup);
+        assert(strncmp(lookup.address, "192.0.2.", 8) == 0);
+        if (i < 4)
+            memcpy(first[i], lookup.address, sizeof(first[i]));
+        else
+            assert(strcmp(lookup.address, first[i % 4]) == 0);
+        for (uint32_t j = 0; j < i && i < 4; j++)
+            assert(strcmp(first[j], first[i]) != 0);
+    }
+}
+
+/* Which family answers, of the one preferred and the other one */
+static void
+test_choice_of_family(void) {
+    enum { NONE, FIRST, OTHER };
+    static const struct {
+        size_t first, other;    /* how many addresses */
+        int first_pending, other_pending;
+        int first_has_route, other_has_route;
+        int choice;
+    } cases[] = {
+        { 1, 0, 0, 0, 1, 0, FIRST },
+        { 1, 0, 0, 0, 0, 0, FIRST },
+        { 1, 0, 0, 1, 1, 0, FIRST },
+        { 1, 0, 0, 1, 0, 0, NONE },
+        { 1, 1, 0, 0, 1, 1, FIRST },
+        { 1, 1, 0, 0, 0, 1, OTHER },
+        { 1, 1, 0, 0, 0, 0, FIRST },
+        { 0, 1, 1, 0, 0, 1, NONE },
+        { 0, 1, 0, 0, 0, 1, OTHER },
+        { 0, 1, 0, 0, 0, 0, OTHER },
+        { 0, 0, 1, 0, 0, 0, NONE },
+        { 0, 0, 0, 1, 0, 0, NONE },
+        { 0, 0, 0, 0, 0, 0, NONE },
+    };
+    static const int modes[] = {
+        RESOLV_MODE_IPV4_FIRST, RESOLV_MODE_IPV6_FIRST, RESOLV_MODE_DEFAULT,
+        RESOLV_MODE_DEFAULT
+    };
+    struct Address *addresses[] = {
+        new_address("192.0.2.1"), new_address("[2001:db8::1]")
+    };
+
+    assert(addresses[0] != NULL && addresses[1] != NULL);
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]) * 4; i++) {
+        size_t mode = i % 4;
+        size_t n = i / 4;
+        int v6 = mode % 2 == 1;
+        int families[] = { AF_UNSPEC, v6 ? AF_INET6 : AF_INET,
+            v6 ? AF_INET : AF_INET6 };
+
+        /* Without a preference the first to answer is the first */
+        if (modes[mode] == RESOLV_MODE_DEFAULT && cases[n].first == 0)
+            continue;
+
+        struct ResolverChildQuery query = {
+            .resolv_mode = modes[mode],
+            .response_count = cases[n].first + cases[n].other,
+            .responses = &addresses[v6],
+            .ipv4_response_count = v6 ? cases[n].other : cases[n].first,
+            .ipv6_response_count = v6 ? cases[n].first : cases[n].other,
+            .pending_v4 = v6 ? cases[n].other_pending :
+                    cases[n].first_pending,
+            .pending_v6 = v6 ? cases[n].first_pending :
+                    cases[n].other_pending,
+            .ipv4_has_route = v6 ? cases[n].other_has_route :
+                    cases[n].first_has_route,
+            .ipv6_has_route = v6 ? cases[n].first_has_route :
+                    cases[n].other_has_route,
+        };
+        if (resolver_child_choose_family(&query) !=
+                families[cases[n].choice]) {
+            fprintf(stderr, "case %zu with mode %d, %s first\n", n,
+                    modes[mode], v6 ? "IPv6" : "IPv4");
+            abort();
+        }
+    }
+    free(addresses[0]);
+    free(addresses[1]);
+}
+
 int
 main(void) {
     struct ev_loop *loop = EV_DEFAULT;
@@ -435,6 +539,8 @@ main(void) {
     test_not_watched(loop);
     test_half_dead_name(loop);
     test_addresses_without_route(loop);
+    test_choice_of_family();
+    test_affinity(loop);
     test_errors(loop);
     test_new_mode(loop);
     test_dead_child(loop);
