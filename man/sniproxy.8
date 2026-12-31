@@ -158,8 +158,8 @@ left a request unanswered for 30 seconds or given an answer that could not
 be read, as the binder that replaces
 it runs without that privilege, and one that needs the binder once it
 knows 4096 listener addresses, counting those reloads have added since
-startup, which the reload logs\&. While the main process waits for those 30
-seconds at most, it serves no one\&. That the binder process has died,
+startup, which the reload logs\&. While the main process waits for the binder,
+up to 30 seconds for each request, it serves no one\&. That the binder process has died,
 other than by SIGTERM, is logged as a warning\&.
 .TP
 .B SIGUSR1
