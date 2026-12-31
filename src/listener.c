@@ -332,7 +332,9 @@ listener_update(struct Listener *existing_listener, struct Listener *new_listene
     if (existing_listener->reuseport != new_listener->reuseport)
         warn("ignoring changed reuseport directive on reload "
              "(requires listener restart)");
-    if (existing_listener->ipv6_v6only != new_listener->ipv6_v6only)
+    /* It does nothing to other listeners */
+    if (existing_listener->ipv6_v6only != new_listener->ipv6_v6only &&
+            address_sa(existing_listener->address)->sa_family == AF_INET6)
         warn("ignoring changed ipv6_v6only directive on reload "
              "(requires listener restart)");
 
