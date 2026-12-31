@@ -620,7 +620,9 @@ resolver {
     # nameserver 2001:4860:4860::8888
 
     # Lookups in flight, overall and per client (0 turns the per-client
-    # limit off); these values are the defaults. DTLS sessions may use
+    # limit off); these values are the defaults. Every connection that
+    # waits for a lookup counts, even for the same name, so raise the
+    # second one for many clients behind one address. DTLS sessions may use
     # at most half of max_concurrent_queries (the one lookup when it is
     # 1), and count apart from TCP connections against the per-client
     # limit, as their source addresses may be forged.

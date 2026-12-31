@@ -570,7 +570,10 @@ wildcard or hostname targets.
 .PP
 The optional \fBmax_concurrent_queries_per_client\fR directive limits how many
 DNS lookups a single source IP may have in flight at once (default 16). Set to
-0 to disable the per-client guard. A lookup counts against both limits until
+0 to disable the per-client guard. Each connection that waits for a lookup
+takes a place of its own in both, also when several wait for the same name
+and only one query is sent, so many clients behind one address need a higher
+per-client limit. A lookup counts against both limits until
 the resolver has finished it, even when the client closes its connection
 before the answer arrives. A lookup without an answer, as when the
 resolver process hangs, is given up 50 to 55 seconds after the first
