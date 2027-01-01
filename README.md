@@ -151,7 +151,10 @@ SNIProxy runs as four cooperating processes:
    socket paths whose directory really lies under `/run` or `/var/run`,
    symlinks resolved. It learns those addresses from the main loop, as a
    reload may add any, so a compromised main loop can have it bind any
-   free port. On Linux it does not keep root: it switches to the
+   free port, and learn from it whether a name is taken in a directory
+   under `/run` or `/var/run` that its user cannot look into. Why a
+   directory cannot be used the binder does not say.
+   On Linux it does not keep root: it switches to the
    configured user with only the `CAP_NET_BIND_SERVICE` capability, and
    `CAP_DAC_OVERRIDE` as well when a Unix socket listener at startup
    is under `/run` or `/var/run`, so a Unix socket listener a reload adds

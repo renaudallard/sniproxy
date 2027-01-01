@@ -907,6 +907,12 @@ binder_open_socket(const struct binder_request *req, char *error,
     umask(old_umask);
     errno = bind_errno;
     step = "bind()";
+    if (bound == -2) {
+        snprintf(error, error_size, "bind(): the socket is in no "
+                "directory below /run or /var/run that can be used");
+        close(fd);
+        return -1;
+    }
     if (bound < 0)
         goto fail;
 
@@ -939,7 +945,11 @@ binder_dir_within(const char *dir, const char *root) {
  * among its directories could lead out of /run, so open the directory,
  * check where it is and bind the last component relative to it: the
  * directory cannot be swapped once it is open. OpenBSD needs none of
- * this, as unveil(2) confines the binder to the real paths already. */
+ * this, as unveil(2) confines the binder to the real paths already.
+ * Returns what bind() does, or -2 when the directory cannot be used,
+ * whatever the reason: the binder looks with more rights than the user
+ * the main process runs as, and the reason would tell that process what
+ * exists where it may not look, through a symbolic link anywhere. */
 static int
 binder_bind_unix(int fd, const struct sockaddr_un *sun) {
     const char *slash = strrchr(sun->sun_path, '/');
@@ -965,18 +975,16 @@ binder_bind_unix(int fd, const struct sockaddr_un *sun) {
 
     int dirfd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (dirfd < 0)
-        return -1;
+        return -2;
 
+    result = -2;
     if (fchdir(dirfd) == 0) {
-        if (getcwd(cwd, sizeof(cwd)) != NULL) {
-            if (binder_dir_within(cwd, "/run") ||
-                    binder_dir_within(cwd, "/var/run"))
-                result = bind(fd, (struct sockaddr *)&local,
-                        (socklen_t)(offsetof(struct sockaddr_un, sun_path) +
-                            name_len + 1));
-            else
-                errno = EACCES;
-        }
+        if (getcwd(cwd, sizeof(cwd)) != NULL &&
+                (binder_dir_within(cwd, "/run") ||
+                 binder_dir_within(cwd, "/var/run")))
+            result = bind(fd, (struct sockaddr *)&local,
+                    (socklen_t)(offsetof(struct sockaddr_un, sun_path) +
+                        name_len + 1));
 
         /* Every path the binder is given is absolute, so where it
          * returns to does not matter. */
