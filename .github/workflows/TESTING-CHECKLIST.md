@@ -22,7 +22,7 @@ This checklist verifies that the sanitizer CI/CD workflow is ready to run.
 - [x] Proper ASAN_OPTIONS set for leak detection
 - [x] Proper UBSAN_OPTIONS set for stack traces
 - [x] Test logs uploaded on failure
-- [x] bad_request_test runs too (only the macOS and FreeBSD jobs skip it)
+- [x] bad_request_test runs too
 
 ### Jobs Defined
 - [x] address-sanitizer - Tests with ASAN

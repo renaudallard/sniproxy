@@ -169,8 +169,6 @@ jobs:
         run: make -j$(sysctl -n hw.ncpu)
 
       - name: Run tests
-        env:
-          SKIP_BAD_REQUEST_TEST: 1
         run: |
           if ! make check; then
             cat tests/test-suite.log 2>/dev/null || true
@@ -220,8 +218,6 @@ jobs:
 
             status=0
             [ "$code" = 301 ] || status=1
-            # Skipped in the macOS job too
-            export SKIP_BAD_REQUEST_TEST=1
             if ! make check; then
               cat tests/test-suite.log || true
               status=1
