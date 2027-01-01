@@ -1,0 +1,123 @@
+#!/usr/bin/env perl
+
+# Started as root, sniproxy makes its log files and hands them to the user
+# it serves as. So among the directories of a log file it only follows a
+# symbolic link that root owns. One in a directory that others than root may
+# write to it only follows on Linux, and not when it has a second name.
+
+use strict;
+use warnings;
+use File::Basename;
+use lib dirname (__FILE__);
+use TestUtils;
+use File::Temp;
+use POSIX ();
+
+if ($> != 0) {
+    print "SKIP: needs root\n";
+    exit 77;
+}
+
+my ($uid, $gid) = test_ids();
+my $dir = File::Temp::tempdir('sniproxy-test-XXXXXX', CLEANUP => 1,
+        TMPDIR => 1);
+my $port = find_free_port();
+my $log = "$dir/real/error.log";
+my $users_dir = qr/in a directory that a user other than root may write to/;
+
+# Load a configuration with its error log in a directory and return how
+# that ended, with what was said
+sub load($) {
+    my $log_dir = shift;
+    my $config = "$dir/config";
+
+    open(my $fh, '>', $config) or die "$config: $!\n";
+    print $fh <<END;
+user @{[test_user()]}
+group @{[test_group()]}
+error_log {
+    filename "$log_dir/error.log"
+}
+
+listen 127.0.0.1 $port {
+    proto http
+}
+
+table {
+    localhost 127.0.0.1 1
+}
+END
+    close($fh);
+    chmod(0600, $config) or die "chmod: $!\n";
+
+    # Not the handler of TestUtils, which would take the status away
+    local $SIG{CHLD} = 'DEFAULT';
+    my $said = `../src/sniproxy -t -c $config 2>&1`;
+    # For check_output.sh, which looks for what a sanitizer reports
+    print $said;
+    return ($?, $said);
+}
+
+sub followed($$) {
+    my ($what, $log_dir) = @_;
+    my ($status, $said) = load($log_dir);
+
+    $status == 0 or die "$what is not followed:\n$said";
+    my @st = stat($log) or die "$what: no log file where it leads\n";
+    $st[4] == $uid or die "$what: the log file belongs to $st[4]\n";
+    unlink($log) or die "unlink: $!\n";
+    print "$what is followed\n";
+}
+
+sub refused($$$) {
+    my ($what, $log_dir, $why) = @_;
+    my ($status, $said) = load($log_dir);
+
+    $status != 0 or die "$what is followed\n";
+    ($status & 127) == 0
+        or die "$what: sniproxy died of signal @{[$status & 127]}\n";
+    $said =~ $why or die "$what is refused for another reason:\n$said";
+    !-e $log or die "$what: a log file was made all the same\n";
+    print "$what is refused\n";
+}
+
+mkdir("$dir/$_", 0755) or die "mkdir: $!\n" for qw(real roots users);
+chown($uid, $gid, "$dir/users") or die "chown: $!\n";
+symlink("$dir/real", "$dir/$_") or die "symlink: $!\n"
+    for qw(roots/link roots/own users/link users/own);
+POSIX::lchown($uid, $gid, "$dir/$_") or die "lchown: $!\n"
+    for qw(roots/own users/own);
+
+followed('a link of root', "$dir/roots/link");
+refused('a link of the user', "$dir/roots/own",
+        qr/is a symbolic link not owned by root/);
+refused('a link of the user in a directory of the user', "$dir/users/own",
+        $^O eq 'linux' ? qr/is a symbolic link not owned by root/ : $users_dir);
+if ($^O eq 'linux') {
+    followed('a link of root in a directory of the user', "$dir/users/link");
+} else {
+    refused('a link of root in a directory of the user', "$dir/users/link",
+            $users_dir);
+}
+
+# A second name counts where others than root may write to the directory.
+# Not every link() takes the link itself and not what it leads to.
+for my $where (qw(roots users)) {
+    if (link("$dir/$where/link", "$dir/$where/second") &&
+            -l "$dir/$where/second") {
+        if ($where eq 'roots') {
+            followed('a link of root with a second name', "$dir/roots/$_")
+                for qw(link second);
+        } else {
+            refused('a link of root with a second name in a directory of ' .
+                    'the user', "$dir/users/$_", $^O eq 'linux' ?
+                    qr/is a symbolic link with another name/ : $users_dir)
+                for qw(link second);
+        }
+        unlink("$dir/$where/second") or die "unlink: $!\n";
+    } elsif ($^O eq 'linux') {
+        die "no second name for a link: $!\n";
+    } else {
+        print "no second name for a link here\n";
+    }
+}

@@ -446,11 +446,81 @@ new_file_logger(const char *filepath) {
 #define DIR_MAX_LINKS 16
 
 /*
+ * Read the symbolic link name in the directory dirfd, for root, who only
+ * follows one that belongs to root. In a directory that root alone may
+ * write to that is all there is to it. In any other, a user could exchange
+ * the link between the test of its owner and the reading of it, or have
+ * made it as a hard link to a link of root's in another place. So on Linux
+ * the link is opened, both are done on that descriptor, and one with a
+ * second name is refused. Elsewhere a link in such a directory is not
+ * followed. path is what is being opened, for the warnings. Returns the
+ * length of the target, -1 with errno set, or -2 when name is no symbolic
+ * link.
+ */
+static ssize_t
+read_link_as_root(int dirfd, const char *name, const char *path,
+        char *target, size_t size) {
+    struct stat st, dir_st;
+    int dir_of_root = fstat(dirfd, &dir_st) == 0 && dir_st.st_uid == 0 &&
+            (dir_st.st_mode & (S_IWGRP | S_IWOTH)) == 0;
+#if defined(__linux__) && defined(O_PATH)
+    int link_fd = openat(dirfd, name, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+
+    if (link_fd < 0)
+        return -1;
+    if (fstat(link_fd, &st) < 0 || !S_ISLNK(st.st_mode)) {
+        close(link_fd);
+        return -2;
+    }
+#else
+    int link_fd = -1;
+
+    if (fstatat(dirfd, name, &st, AT_SYMLINK_NOFOLLOW) < 0 ||
+            !S_ISLNK(st.st_mode))
+        return -2;
+    if (!dir_of_root) {
+        warn("Refusing %s: %s is a symbolic link in a directory that a "
+                "user other than root may write to", path, name);
+        errno = EPERM;
+        return -1;
+    }
+#endif
+
+    ssize_t n = -1;
+    if (st.st_uid != 0) {
+        warn("Refusing %s: %s is a symbolic link not owned by root", path,
+                name);
+        errno = EPERM;
+    } else if (st.st_nlink > 1 && !dir_of_root) {
+        warn("Refusing %s: %s is a symbolic link with another name", path,
+                name);
+        errno = EPERM;
+    } else {
+        n = link_fd >= 0 ? readlinkat(link_fd, "", target, size - 1) :
+                readlinkat(dirfd, name, target, size - 1);
+        if (n == 0) {
+            errno = ENOENT;
+            n = -1;
+        }
+    }
+
+    if (link_fd >= 0) {
+        int saved_errno = errno;
+        close(link_fd);
+        errno = saved_errno;
+    }
+    if (n > 0)
+        target[n] = '\0';
+    return n;
+}
+
+/*
  * Open the directory of an absolute path for root, who hands a file in it
  * over to the unprivileged user or creates one there: a symbolic link on
- * the way is only followed when root owns it, as a user who can write to
- * one of the directories could otherwise replace the next one with a link
- * to a directory of root's and have a file created there. Each directory
+ * the way is only followed when root owns it, see read_link_as_root(), as
+ * a user who can write to one of the directories could otherwise replace
+ * the next one with a link to a directory of root's and have a file
+ * created there. Each directory
  * is opened from the one before with O_NOFOLLOW, so none can be swapped
  * between a check and the open. With trusted_parents, every directory
  * above the last one must also belong to root and be writable by root
@@ -516,35 +586,23 @@ dir_open_as_root(const char *path, const char **file_basename,
             continue;
         }
 
+        /* Not a directory, or a symbolic link to follow */
         int saved_errno = errno;
-        if (fstatat(fd, p, &st, AT_SYMLINK_NOFOLLOW) < 0 ||
-                !S_ISLNK(st.st_mode)) {
-            close(fd);
-            errno = saved_errno;
-            return -1;
-        }
-        if (st.st_uid != 0) {
-            warn("Refusing %s: %s is a symbolic link not owned by root",
-                    path, p);
-            close(fd);
-            errno = EPERM;
-            return -1;
-        }
-        if (++links > DIR_MAX_LINKS) {
-            close(fd);
-            errno = ELOOP;
-            return -1;
-        }
-
         char target[PATH_MAX];
-        ssize_t n = readlinkat(fd, p, target, sizeof(target) - 1);
-        if (n <= 0) {
-            saved_errno = n < 0 ? errno : ENOENT;
+        ssize_t n = read_link_as_root(fd, p, path, target, sizeof(target));
+        if (n > 0 && ++links > DIR_MAX_LINKS) {
+            errno = ELOOP;
+            n = -1;
+        }
+        if (n < 0) {
+            /* What kept it from being opened says more of what is no
+             * link */
+            if (n != -2)
+                saved_errno = errno;
             close(fd);
             errno = saved_errno;
             return -1;
         }
-        target[n] = '\0';
 
         /* Carry on with the link's target and what followed the link */
         int len = snprintf(next, sizeof(next), "%s/%s", target,

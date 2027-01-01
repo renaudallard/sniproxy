@@ -59,7 +59,7 @@ jobs:
       # They skip without root: the binder's privileged binds as the
       # configured user, and source client in network namespaces
       - name: Run the tests that need root
-        run: sudo make -C tests check TESTS="binder_test transparent_proxy_test"
+        run: sudo make -C tests check TESTS="binder_test log_path_test transparent_proxy_test"
 
       - name: Run fuzzers
         env:

@@ -919,7 +919,9 @@ afterthought.
   Pidfiles refuse to be written over stale sockets, FIFOs or symlinks,
   and log files must be regular files with a single link: a symlink,
   FIFO or hard link at a log path is refused rather than opened as root,
-  and so is a symlink among its directories that root does not own. On
+  and so is a symlink among its directories that root does not own. One
+  in a directory that others than root may write to is followed on Linux
+  only, and not when it has a second name. On
   a root start an existing log file in a directory that others than root
   may write to must already belong to the user sniproxy runs as, so that
   a link to a file of root's, put there and removed again around the
@@ -1238,8 +1240,9 @@ an address.
   the log directory must be writable by that user so SIGHUP can create the
   new file. A log path that is a symlink, a FIFO or a file with more than
   one hard link is refused ("Too many links" for the latter), and on a
-  root start so is one with a symlink not owned by root among its
-  directories, or an existing file that user does not own in a directory
+  root start so is one with a symlink among its directories that root
+  does not own, or does not follow for the directory it is in, or an
+  existing file that user does not own in a directory
   others than root may write to. The files go to that user as soon as that
   is checked, so a start that fails later leaves none of root's behind,
   and `-t` run as root hands them over too. Where any user may hard link

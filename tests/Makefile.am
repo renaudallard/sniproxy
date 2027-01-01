@@ -41,6 +41,7 @@ TESTS += functional_test \
          http_servers_test \
          idle_timeout_test \
          ipv6_v6only_test \
+         log_path_test \
          proxy_accept_test \
          proxy_header_test \
          rate_limit_test \
@@ -84,6 +85,7 @@ EXTRA_DIST = check_output.sh \
              http_servers_test \
              idle_timeout_test \
              ipv6_v6only_test \
+             log_path_test \
              proxy_accept_test \
              proxy_header_test \
              rate_limit_test \

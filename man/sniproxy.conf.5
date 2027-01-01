@@ -342,7 +342,9 @@ exclusive. The file must be a regular file with a single link: a
 symlink, a FIFO or a file with more than one hard link is refused,
 because log files are opened as root and then handed to the configured
 user. For the same reason, when sniproxy is started as root, a symlink
-among the directories of the path is only followed when root owns it,
+among the directories of the path is only followed when root owns it.
+One in a directory that others than root may write to is followed on
+Linux only, and not when it has a second name,
 and a log file that already exists must be owned by that user, as one
 created by an earlier start is, unless only root may write to its
 directory: any other is refused, so that a user who can write to the
