@@ -540,12 +540,12 @@ ipv4_only: query for A records only.
 ipv6_only: query for AAAA records only.
 .PP
 ipv4_first: query for both A and AAAA records, answer as soon as A
-records arrive, and use AAAA records only when there is no A record or
-no route to its address.
+records arrive, and use AAAA records only when the lookup of A records
+gives none, as when it fails, or there is no route to its address.
 .PP
 ipv6_first: query for both A and AAAA records, answer as soon as AAAA
-records arrive, and use A records only when there is no AAAA record or
-no route to its address.
+records arrive, and use A records only when the lookup of AAAA records
+gives none, as when it fails, or there is no route to its address.
 .PP
 A name that was answered while its records of the other family are still
 looked up, as when its name server says nothing about them, is meanwhile
