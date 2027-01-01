@@ -945,7 +945,8 @@ afterthought.
   i386, s390x, ppc64le and other systems where socket() and setsockopt()
   can go through socketcall(2). It can still make a socket transparent,
   which is what `source client` needs it for, and a compromised main
-  process could still give its sockets IPv6 hop-by-hop and destination
+  process could still give its sockets the IPv4 options that need the
+  capability, IPv6 hop-by-hop and destination
   options, and the datagrams it sends a firewall mark or any priority in
   the control messages of sendmsg(), which a filter cannot read. The
   binder keeps CAP_NET_BIND_SERVICE, and CAP_DAC_OVERRIDE with a Unix
