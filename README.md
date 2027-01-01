@@ -1013,7 +1013,13 @@ afterthought.
   it may neither close nor replace, and read nothing, so that a socket
   it binds to a `reuseport` dtls listener's address does not simply
   give it that listener's datagrams, except where recvmsg() can go
-  through socketcall(2).
+  through socketcall(2). The listener loses what goes to such a socket
+  all the same: a compromised binder can keep most clients of a
+  `reuseport` dtls listener, or of one it bound itself for a reload,
+  from being served. The filter cannot prevent that, as the binder has
+  to set SO_REUSEPORT and to bind. A dtls listener the main process
+  bound without `reuseport` is out of its reach, and so are TCP
+  listeners, as the binder may not listen.
   `SNIPROXY_DISABLE_SECCOMP=1` turns it off for debugging. A helper
   killed by its filter, or on OpenBSD by a pledge violation, is logged
   by the main process as "process N was killed by signal S" before it
