@@ -12,7 +12,7 @@ use strict;
 use warnings;
 use File::Basename;
 use lib dirname (__FILE__);
-use TestUtils qw(:DEFAULT proxy);
+use TestUtils qw(:DEFAULT proxy show_deaths);
 use File::Temp;
 
 sub make_loop_config($$$$) {
@@ -114,6 +114,7 @@ sub main {
         die "open $logfile: $!\n";
     }
 
+    show_deaths($logfile);
     unlink($config);
     unlink($logfile);
     reap_children();

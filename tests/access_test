@@ -4,7 +4,7 @@ use strict;
 use warnings;
 use File::Basename;
 use lib dirname (__FILE__);
-use TestUtils qw(:DEFAULT name_server lines);
+use TestUtils qw(:DEFAULT name_server lines show_deaths);
 use File::Temp;
 use IO::Socket::INET;
 use IO::Socket::IP;
@@ -399,6 +399,7 @@ sub main {
     check('unix socket of another instance after the end',
             -e "$socket.2" ? 'there' : 'gone', 'there') if $socket;
 
+    show_deaths($error_log);
     rmdir($dropped_log);
     unlink($config, "$access_log.1", "$dropped_log.1", "$socket.2",
             $client_socket);

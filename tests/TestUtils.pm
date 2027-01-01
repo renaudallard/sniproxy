@@ -10,7 +10,7 @@ our @ISA = qw(Exporter);
 our @EXPORT = qw(start_child reap_children wait_for_type wait_for_port make_config find_free_port test_user test_group test_ids log_tempfile config_tempfile);
 # Not by default, as some tests have ones of their own
 our @EXPORT_OK = qw(proxy worker cpu_seconds name_server lines own_dump_dir
-        connection_dump_files);
+        connection_dump_files show_deaths);
 our $VERSION = '0.01';
 
 $SIG{CHLD} = \&REAPER;
@@ -203,6 +203,16 @@ sub lines($$) {
 
     open(my $fh, '<', $file) or return 0;
     return scalar(grep(/$pattern/, <$fh>));
+}
+
+# Print what a log says of helper processes that died. check_output.sh
+# looks for that in what a test prints, and a test whose sniproxy logs to a
+# file would keep it from it.
+sub show_deaths($) {
+    my $file = shift;
+
+    open(my $fh, '<', $file) or return;
+    print grep(/crashed with signal|was killed by signal/, <$fh>);
 }
 
 # Have the dumps of the connections in a directory of the test's own, which
