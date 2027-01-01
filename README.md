@@ -872,7 +872,10 @@ afterthought.
   catastrophic backtracking while large alternations still match, also
   those behind a `.*`, which cost the most. A hostname that runs into
   the limit is refused rather than tried against the next entries or
-  sent to the fallback. PCRE2 counts anew for each place in the hostname
+  sent to the fallback. The JIT of PCRE2 does not count the alternatives
+  it tries, so with it a pattern that can match the same text in many
+  ways and also holds a group of hundreds of alternatives can still take
+  seconds to refuse a hostname. PCRE2 counts anew for each place in the hostname
   it tries: begin a pattern that starts with a repeated or optional group
   with `^`, as in `^(.*\\.)?example\\.com$`. Without it a long hostname
   takes a hundred times longer, and a few clients can keep the processor

@@ -1078,7 +1078,11 @@ The steps a pattern may take on a hostname are limited. A request that
 reaches the limit is refused, also when a later entry would match, and the
 pattern is logged. It is reached where the pattern can match the same text in
 many ways, as \fB^([a-z0-9-]+\e.)*example\e.com$\fR does, whose dots match any
-character since the backslashes are not doubled.
+character since the backslashes are not doubled. The limit is made for
+the interpreter of PCRE2, which counts a step for each alternative it
+tries. Its JIT does not, so with it such a pattern that also holds a
+group of hundreds of alternatives can keep sniproxy busy for seconds
+before one hostname is refused.
 .PP
 Since { and } end a word, a pattern using them must be quoted or have
 its braces escaped, with its other backslashes still doubled:
