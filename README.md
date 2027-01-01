@@ -212,7 +212,9 @@ All IPC channels are encrypted with ChaCha20-Poly1305. The master key is
 generated once in the parent and inherited across
 `fork()`, and each channel's keys are derived from it with a fresh salt
 when its child starts, so children never have to read key material from
-disk. The logger drops root once the
+disk. A child keeps the keys of its own channel only: it wipes the master
+key and those of the channels to the other children. The logger drops
+root once the
 listeners are bound and the resolver is started after that, so both run
 unprivileged; the binder keeps the privilege to bind, which is its
 purpose, as root or, on Linux, as capabilities. On a platform

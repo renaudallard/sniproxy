@@ -45,5 +45,6 @@ int bind_socket(const struct sockaddr *, size_t, int sock_type, int ipv6_v6only,
 void stop_binder(void);
 void binder_child_ended(pid_t, int);
 void binder_parent_capsicum_limit_rights(void);
+void binder_forget_channel(void);
 
 #endif

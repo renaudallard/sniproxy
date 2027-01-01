@@ -210,6 +210,7 @@ static int resolver_send_flags = 0;
 static int resolver_rights_limited = 0;
 #endif
 static struct ipc_crypto_state resolver_ipc_crypto;
+static int resolver_is_child;   /* which goes on with the keys above */
 #define RESOLVER_QUERY_BUCKETS 1024u
 #define RESOLVER_HOST_BUCKETS 2048u
 static struct ResolverPending *resolver_queries[RESOLVER_QUERY_BUCKETS];
@@ -659,6 +660,7 @@ resolv_init(struct ev_loop *loop, char **nameservers, char **search, int mode,
         goto fail_crypto;
     } else if (pid == 0) {
         close(sockets[0]);
+        resolver_is_child = 1;
         /* Close the inherited descriptors first and only then detach the
          * parent's logging state: the detach opens this child's own
          * syslog connection, which has to survive the cleanup, and it
@@ -1176,6 +1178,14 @@ resolver_handle_log(uint32_t priority, const uint8_t *payload, size_t len) {
     return log_helper_message("resolver",
             priority > LOG_DEBUG ? LOG_ERR : (int)priority, payload, len) ||
             get_resolver_debug();
+}
+
+/* For the other helper processes, which are forked from the main process
+ * and have no use for the keys of its channel to the resolver */
+void
+resolv_forget_channel(void) {
+    if (!resolver_is_child)
+        ipc_crypto_state_clear(&resolver_ipc_crypto);
 }
 
 /* Why a lookup whose callback got no address failed, for that callback */
@@ -1784,6 +1794,7 @@ resolver_child_main(int sockfd, char **nameservers, char **search_domains,
         fprintf(stderr, "resolver child: failed to set crypto role\n");
         resolver_child_exit(EXIT_FAILURE);
     }
+    ipc_crypto_forget_master();
     logger_forward_to_parent(resolver_child_forward_log);
 
     notice("resolver child starting (pid=%d)", getpid());

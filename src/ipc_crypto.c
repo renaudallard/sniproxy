@@ -287,8 +287,9 @@ ipc_crypto_cipher_available(void) {
 
 int
 ipc_crypto_system_init(void) {
+    /* Forgotten in a helper, which is not to make a key of its own */
     if (ipc_crypto_master_initialized)
-        return 0;
+        return ipc_crypto_master_initialized > 0 ? 0 : -1;
 
     if (!ipc_crypto_cipher_available() ||
             RAND_bytes(ipc_crypto_master_key,
@@ -313,6 +314,17 @@ static struct {
     uint8_t salt[IPC_CRYPTO_SALT_LEN];
     int valid;
 } ipc_crypto_channel_salts[IPC_CRYPTO_MAX_CHANNELS];
+
+/* For a helper process, once the keys of its own channel are derived: it has
+ * no use for the key every channel is derived from, nor for the salts, with
+ * which it could work out the keys of the other helpers' channels. No
+ * channel can be set up in this process afterwards. */
+void
+ipc_crypto_forget_master(void) {
+    secure_memzero(ipc_crypto_master_key, sizeof(ipc_crypto_master_key));
+    secure_memzero(ipc_crypto_channel_salts, sizeof(ipc_crypto_channel_salts));
+    ipc_crypto_master_initialized = -1;
+}
 
 static const uint8_t *
 ipc_crypto_channel_salt(uint32_t channel_id) {

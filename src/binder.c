@@ -193,6 +193,13 @@ binder_child_exit(int status) {
 
 /* The user a binder started as root switches to, and whether it keeps
  * the capability to create unix sockets in directories of other users */
+/* For the other helper processes, which are forked from the main process
+ * and have no use for the keys of its channel to the binder */
+void
+binder_forget_channel(void) {
+    ipc_crypto_state_clear(&binder_crypto_parent);
+}
+
 static uid_t binder_run_uid;
 static gid_t binder_run_gid;
 static int binder_unix_listeners;
@@ -714,6 +721,7 @@ binder_main(int sockfd) {
         err("binder child: failed to initialize crypto context");
         binder_child_exit(EXIT_FAILURE);
     }
+    ipc_crypto_forget_master();
     binder_child_sock = sockfd;
     logger_forward_to_parent(binder_forward_log);
 

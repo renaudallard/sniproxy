@@ -85,6 +85,7 @@ static int config_uses_transparent_proxy(const struct Config *);
 static void perror_exit(const char *);
 static void signal_cb(struct ev_loop *, struct ev_signal *, int revents);
 static void async_cb(struct ev_loop *, struct ev_async *, int);
+static void forget_in_helper(void);
 static void signal_pipe_cb(struct ev_loop *, struct ev_timer *, int);
 static void loop_failed(const char *);
 static void *loop_realloc(void *, long);
@@ -597,6 +598,9 @@ main(int argc, char **argv) {
      * once there is an error log. */
     fit_fd_limit(max_nofiles);
 
+    /* Ahead of the first helper, the logger, which is started with the
+     * configuration */
+    logger_set_fork_child_hook(forget_in_helper);
     config = init_config(config_file, loop, 1);
     if (config == NULL) {
         err("Unable to load %s", config_file);
@@ -844,7 +848,6 @@ main(int argc, char **argv) {
         fatal("Failed to initialize resolver");
 
     init_connections();
-    logger_set_fork_child_hook(connections_wipe_buffers);
     udp_init_sessions();
 
     /* Install seccomp filter after all initialization is complete */
@@ -1398,6 +1401,16 @@ signal_cb(struct ev_loop *loop, struct ev_signal *w, int revents) {
                 ev_unloop(loop, EVUNLOOP_ALL);
         }
     }
+}
+
+/* What a helper process, forked from this one, is not to keep of it: the
+ * buffers of the connections and the keys of the channels to the other
+ * helpers */
+static void
+forget_in_helper(void) {
+    connections_wipe_buffers();
+    binder_forget_channel();
+    resolv_forget_channel();
 }
 
 /* Never called, as nothing is sent */

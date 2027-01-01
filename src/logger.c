@@ -2784,6 +2784,7 @@ logger_child_main(int sockfd) {
         fprintf(stderr, "logger child: failed to initialize crypto context\n");
         logger_child_exit(EXIT_FAILURE);
     }
+    ipc_crypto_forget_master();
 
     /* Install seccomp filter after initialization. A logger started as
      * root hands the files over at the privilege drop; one forked after

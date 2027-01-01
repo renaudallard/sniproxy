@@ -363,6 +363,24 @@ test_poll_error(void) {
     close_channel();
 }
 
+/* A helper process forgets the key all channels are derived from: the
+ * channel it has goes on, and no other can be set up in it */
+static void
+test_forget_master(void) {
+    struct ipc_crypto_state other;
+
+    open_channel();
+    ipc_crypto_forget_master();
+    assert(put("after", -1) == 0);
+    expect("after", 0);
+    assert(ipc_crypto_channel_init(&other, 0x4f544852,
+                IPC_CRYPTO_ROLE_PARENT) == -1);
+    assert(ipc_crypto_system_init() == -1);
+    assert(put("still", -1) == 0);
+    expect("still", 0);
+    close_channel();
+}
+
 int
 main(void) {
     assert(ipc_crypto_system_init() == 0);
@@ -378,6 +396,8 @@ main(void) {
     test_deadline();
     test_out_of_band();
     test_poll_error();
+    /* The last one: no channel can be opened after it */
+    test_forget_master();
 
     return 0;
 }

@@ -43,6 +43,7 @@ void resolv_cancel(struct ResolvQuery *);
 void resolv_shutdown(struct ev_loop *);
 void resolv_reload(char **, char **, int, int, unsigned int, int);
 void resolv_parent_capsicum_limit_rights(void);
+void resolv_forget_channel(void);
 
 enum resolv_mode {
     RESOLV_MODE_DEFAULT = 0,

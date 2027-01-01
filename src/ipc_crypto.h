@@ -62,6 +62,7 @@ struct ipc_crypto_state {
 };
 
 int ipc_crypto_system_init(void);
+void ipc_crypto_forget_master(void);
 /* Generate a fresh per-instance salt for a channel. The parent must call this
  * before forking the child (so both inherit the salt and derive matching
  * keys); calling it again on restart yields new keys, preventing (key, nonce)
