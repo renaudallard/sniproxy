@@ -194,7 +194,8 @@ static int append_hostname_if_needed(struct host_accumulator *hosts,
         const char *name, size_t name_len,
         const char *value, size_t value_len);
 
-static int parse_frames(const unsigned char *data, size_t data_len, char **hostname);
+static int parse_frames(const unsigned char *data, size_t data_len,
+        char **hostname, int look_only);
 
 /* Parse a request that starts with HTTP2_PREFACE, or with the part of it
  * received so far. Returns what parse_http_header() does. */
@@ -205,16 +206,31 @@ parse_http2_header(const unsigned char *data, size_t data_len, char **hostname) 
     if (data_len < preface_len)
         return -1;
 
-    return parse_frames(data + preface_len, data_len - preface_len, hostname);
+    /* Every read has the request parsed again from its start. While its
+     * header block has not ended, the frames are only looked through, so
+     * that a client sending it in small pieces does not have up to 64 KiB
+     * copied for each of them. */
+    data += preface_len;
+    data_len -= preface_len;
+    if (parse_frames(data, data_len, NULL, 1) == -1)
+        return -1;
+
+    return parse_frames(data, data_len, hostname, 0);
 }
 
+/* Find the host in the first header block of the frames. With look_only
+ * nothing is copied or decoded: the result is -1 where it is without,
+ * when the block does not end in what has come, and otherwise tells
+ * nothing but that. */
 static int
-parse_frames(const unsigned char *data, size_t data_len, char **hostname) {
+parse_frames(const unsigned char *data, size_t data_len, char **hostname,
+        int look_only) {
     struct hpack_decoder decoder = {
         .max_dynamic_size = HTTP2_DEFAULT_DYNAMIC_TABLE_SIZE,
     };
     struct header_block block = { NULL, 0, 0, 0, 0 };
     struct host_accumulator hosts = { 0, NULL, 0 };
+    size_t block_len = 0;   /* of the fragments passed with look_only */
 
     size_t pos = 0;
     int result = -1;
@@ -326,6 +342,17 @@ parse_frames(const unsigned char *data, size_t data_len, char **hostname) {
                 continue;
         }
 
+        if (look_only) {
+            /* The block ends here or passes its limit: to be decoded */
+            if ((flags & 0x04) ||
+                    fragment_len > HTTP2_MAX_HEADER_BLOCK_SIZE - block_len) {
+                result = 0;
+                goto done;
+            }
+            block_len += fragment_len;
+            continue;
+        }
+
         if (!header_block_append(&block, fragment, fragment_len))
             result = decode_oversized_header_block(&decoder, &block,
                     fragment, fragment_len, &hosts);
@@ -345,7 +372,9 @@ parse_frames(const unsigned char *data, size_t data_len, char **hostname) {
     }
 
  done:
-    if (result >= 0)
+    if (look_only)
+        ;
+    else if (result >= 0)
         *hostname = hosts.primary;
     else
         free(hosts.primary);

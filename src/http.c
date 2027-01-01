@@ -255,10 +255,10 @@ absolute_form_authority(const char *data, const char *end, size_t *len) {
 /* An HTTP/1 header block only ends with a new line, so data holding none
  * cannot have completed an incomplete request, but shows it to be none while
  * the method has not ended. HTTP/2 frames need not hold
- * one, so they are parsed again after every read, which copies a header
- * block of up to 64 KiB each time. The last parse took the HTTP/2 path when
- * what it read began as the preface did, and new data that departs from
- * the preface then ends it as well. */
+ * one, so they are parsed again after every read, which only looks
+ * through them while the header block has not ended. The last parse took
+ * the HTTP/2 path when what it read began as the preface did, and new data
+ * that departs from the preface then ends it as well. */
 static int
 http_request_may_complete(const char *data, size_t data_len, size_t parsed) {
     size_t preface_len = sizeof(http2_preface) - 1;
