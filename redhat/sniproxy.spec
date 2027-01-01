@@ -1,5 +1,5 @@
 Name: sniproxy
-Version: 0.27.0
+Version: 0.28.0
 Release: 1%{?dist}
 Summary: Proxy routing TLS, DTLS, HTTP, XMPP and Minecraft by hostname
 
@@ -79,6 +79,11 @@ fi
 
 
 %changelog
+* Fri Jan 01 2027 Renaud Allard <renaud@allard.it> 0.28.0-1
+- Fixes from three checks of the whole code of 0.27.0. Some mistakes in a
+  configuration are now refused, and the upgrade restarts sniproxy: check
+  yours first. See NEWS.
+
 * Fri Dec 25 2026 Renaud Allard <renaud@allard.it> 0.27.0-1
 - Fixes from a check of the whole code of 0.26.0. An upgrade now
   restarts a running sniproxy, and the unit works with systemd before

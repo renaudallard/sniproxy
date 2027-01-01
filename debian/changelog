@@ -1,3 +1,15 @@
+sniproxy (0.28.0) unstable; urgency=medium
+
+  * Fixes from three checks of the whole code of 0.27.0.
+  * The package can replace the one of Debian: a configuration file left at
+    mode 0644 and root:root is given mode 0640 and the group sniproxy runs
+    as, which also gets a log directory changed on upgrade.
+  * The init script removes the pid file when it stops sniproxy.
+  * Some mistakes in a configuration are now refused. See NEWS and
+    ChangeLog.
+
+ -- Renaud Allard <renaud@allard.it>  Fri, 01 Jan 2027 11:00:00 +0100
+
 sniproxy (0.27.0) unstable; urgency=medium
 
   * Fixes from a check of the whole code of 0.26.0.

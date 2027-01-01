@@ -1,3 +1,83 @@
+2027-01-01  Renaud Allard  <renaud@allard.it>
+
+	* Release 0.28.0
+	- http: invalid, and so for the fallback or a 503, are a continued Host
+	  header, white space before the colon of one, a line without a colon,
+	  a bare CR, and an empty host beside another one in HTTP/2; "host:"
+	  without a port is taken.
+	- http: what is no HTTP request is noticed as early in pieces as in
+	  one.
+	- xmpp: a '>' within quotes does not end the stream header, and an
+	  XML declaration ends at its first "?>".
+	- listener: refuse the PROXY headers its specification rules out.
+	- listener: try again to open what a reload could not open; pause
+	  whatever keeps accept() or a dtls listener from working; the system
+	  limits the queue of new connections; sessions of a dtls listener end
+	  with it.
+	- listener: a unix socket is not taken from a busy process, nor
+	  removed at exit when it is another instance's.
+	- connection: reset the client when an answer cannot be sent, and on
+	  OpenBSD when idle_timeout cuts it short; read and send what waits
+	  before a timeout; slow readers of unix sockets are kept on Linux.
+	- connection: pick only addresses the host has a route to; notice a
+	  loop through 127.0.0.1 in a FreeBSD jail; refuse a connection that
+	  cannot be counted or that the loop guard cannot know.
+	- connection: the dump tells a backend that has not answered yet
+	  apart.
+	- connection: the whole name of a unix socket client is logged, with
+	  its spaces escaped.
+	- udp_connection: datagrams of any size on the BSDs and macOS; reply
+	  from the address asked over IPv6 on macOS too, and from another one
+	  on Linux once that is gone; a ClientHello repeated in fragments is
+	  routed; fewer messages.
+	- resolv: one dead address family no longer uses up the DNS limits;
+	  silent TCP connections are given up; names over 253 characters are
+	  refused; no search domains for '*' names with c-ares 1.21 and 1.22
+	  either.
+	- resolv: authorities are read again when a dot:// server fails; its
+	  name must be an alternative name; SSL_CERT_FILE and SSL_CERT_DIR
+	  count after a change of user too.
+	- resolv: messages are sent again when there is no memory for them;
+	  the next process is asked what a dead one was asked; changes of
+	  resolv.conf within a second are seen; failures say why.
+	- resolv: name servers are given to c-ares with their port, as it does
+	  not take all forms the configuration allows.
+	- logger: nothing waits for a reader of standard error, except a
+	  terminal of another user, nor on Linux for a syslog daemon; lost
+	  lines are counted and told of, those a full disk has no room for
+	  too; the group of a log file is kept.
+	- binder: answers stay in step with requests; the wait for one is
+	  limited as a whole; only the address asked for and the options
+	  needed are taken.
+	- ipc_crypto: a replayed or refused message says why; no memory for a
+	  rekey does not end a helper.
+	- seccomp: no signals through the kernel, and no event loop, pipe or
+	  fsync calls for the binder and the logger.
+	- sniproxy: one of two instances started at once ends; SIGTERM during
+	  the start is not lost; the loop's errors are logged and fail the
+	  start; LIBEV_FLAGS is ignored; the limit of open files is set before
+	  the logger starts; -T takes 1.0, 1.1, 1.2 and 1.3 only.
+	- table: found by the hash of its name; patterns get the steps they
+	  need without the JIT of PCRE2.
+	- rate_limit: cleaned up a part at a time.
+	- config: refuses more that was taken for something else, and warns of
+	  name servers, sources and backends that cannot be used, of more
+	  connections than descriptors, and of unix sockets behind dtls.
+	- configure: --enable-world-readable-config; the headers of libev and
+	  PCRE2 are looked for.
+	- packaging: the Debian package takes over from Debian's own one and
+	  gives the configuration to the group sniproxy runs as; the Debian
+	  and FreeBSD scripts remove the pidfile; the example configuration
+	  and all documents are packed; builds on Alpine 3.25.
+	- ci: third party actions are pinned to a commit; three sets of
+	  configure options are built; MemorySanitizer follows TLS; a rerun of
+	  Autorelease finishes an earlier one.
+	- tests: new daemon_test, dot_test, http_servers_test,
+	  resolv_fault_test and silent_dns_test; more cases in nearly all
+	  others.
+	- docs: README, ARCHITECTURE, SANITIZERS, sniproxy(8) and
+	  sniproxy.conf(5) corrected; what changes for users of 0.7.0.
+
 2026-12-25  Renaud Allard  <renaud@allard.it>
 
 	* Release 0.27.0

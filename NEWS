@@ -1,3 +1,138 @@
+sniproxy 0.28.0 (2027-01-01)
+===============================
+
+Fixes from three checks of the whole code of 0.27.0 and from the review
+for the Debian package.
+
+Upgrade note: some mistakes in a configuration that went unnoticed are now
+refused. Check yours with the new program first, with -t added to the usual
+options. The Debian and rpm packages restart a running sniproxy during the
+upgrade, so unpack them somewhere else for that. Refused are:
+
+* a nameserver port of 0 or of more than five digits, and a search domain
+  that is no hostname, such as two names with a comma between them
+
+* a listener on an IPv6 link-local address, which could not work
+
+* a number with a sign or a blank in front of it, as in 10.0.0.0/-0, and a
+  per_ip_connection_rate too small for a number
+
+* the same policy twice in one acl, two policies in one backend_acl, and an
+  error_log or access_log without a block ahead of another directive
+
+* a name of more than 253 characters
+
+HTTP requests that a server may read in another way than sniproxy now
+count as invalid, so that they go to the fallback or get a 503: a Host
+header continued on the next line or beside one with white space before
+its colon, a header line without a colon, a bare CR, white space ahead of
+the first header, and in HTTP/2 an empty host beside another one. PROXY
+headers are refused with leading zeros in a port, tcp4 or unknown in lower
+case, or an address family without a transport.
+
+A DNS over TLS server needs its name among the alternative names of its
+certificate, as the common name no longer counts. Of two instances started
+at the same moment with one pidfile, the second one ends with an error.
+LIBEV_FLAGS in the environment is ignored.
+
+If a program reads your logs: the messages about a name that cannot be
+resolved, a source address that cannot be bound and some about a backend
+that cannot be connected to now name the client and have another text. The
+access log counts 0 bytes sent to the backend for a refused request, and
+writes a space in the name of a unix socket client as \x20. In the dump of
+the connections a backend that has not answered yet is CONNECTING.
+
+Highlights:
+
+* A terminal, pipe or socket on standard error that nobody reads could
+  still hold up the whole proxy, depending on the system, and so could a
+  syslog daemon on Linux that stopped reading. Such messages are now
+  dropped and counted, except on a terminal of another user, as after su.
+
+* When a name server answered for only one of IPv4 and IPv6, each lookup
+  counted against the DNS limits for up to 12 seconds. Most connections
+  from one address, such as a NAT, were refused at some ten a second.
+
+* A certificate authority that could not be read at the first DNS over TLS
+  connection kept dot:// servers from working until a restart.
+
+* SSL_CERT_FILE and SSL_CERT_DIR were ignored without a word on FreeBSD
+  after a start as root, and on Linux when the program has capabilities
+  from its file. They now count there too; both have to be set to leave
+  out the authorities of the system.
+
+* A silent TCP connection to a plain name server is given up after 5
+  seconds, as one over TLS was. All lookups with answers too long for UDP
+  failed for as long as new ones came.
+
+* Names longer than DNS allows, which made lookups of other clients fail
+  over dot://, are no longer asked for.
+
+* A lack of kernel or process memory lost DNS answers, log files or
+  listeners on a reload, let a client get past per_ip_max_connections, or
+  ended an answer as if it were complete. What can be is now tried again,
+  and the rest is refused or reset.
+
+* A listener that a reload could not open, mostly on OpenBSD, stayed
+  closed until the next reload. It is now tried again.
+
+* After a suspend, or when the machine stood still for a while, clients
+  lost data and answers that had come in time.
+
+* Cleaning up the table of client addresses for per_ip_connection_rate
+  stopped the proxy once a minute, for a tenth of a second or more with
+  hundreds of thousands of addresses. This is now done in parts.
+
+* The queue of new connections is as long as the system allows. It was 128
+  on the BSDs and with musl.
+
+* A start as root leaves the group of an existing log file as it is. It
+  took the log from the group that reads it.
+
+* An IPv4-mapped address such as ::ffff:192.0.2.1 is taken as the IPv4 one
+  for a source, fallback, backend or name server too. With "source client"
+  the backend saw the address of the proxy.
+
+* On OpenBSD an answer cut short by idle_timeout ended like a complete
+  one. The client is now reset. On Linux a local client that read slowly
+  from a unix socket was cut off as idle.
+
+* A dtls listener that a reload removes ends its sessions, as the manual
+  said. On the BSDs and macOS, datagrams larger than 9216 bytes were lost.
+
+* An instance that starts or ends no longer takes the pidfile or the unix
+  socket of another one away.
+
+* In a container, a SIGTERM during the start is no longer lost, a missing
+  /dev/null does no harm, and the log says why privileges cannot be
+  dropped or seccomp is refused.
+
+* A start that fails after the configuration was read says so on standard
+  error, and why in the error log. More messages name the reason: why a
+  name could not be resolved, a backend not be reached, a helper process
+  was replaced.
+
+* The helper processes may do less. On Linux, with the exceptions in the
+  README, one that an attacker has taken over can no longer stop the main
+  process for good or have it listen on another address.
+
+* Without the JIT of PCRE2, a pattern with many alternatives behind ".*"
+  could fail to match a name, and the client was refused.
+
+* A host followed by a colon without a port is accepted.
+
+* --enable-world-readable-config builds a sniproxy that takes a
+  configuration file others can read, for systems such as NixOS.
+
+* The Debian package can replace the one of Debian itself. The upgrade
+  left it stopped, because of the mode of the configuration file.
+
+* For users of 0.7.0 and older, the README lists what is refused now and
+  what works in another way without a message, such as example.com no
+  longer matching www.example.com.
+
+See ChangeLog for the other changes.
+
 sniproxy 0.27.0 (2026-12-25)
 ===============================
 
