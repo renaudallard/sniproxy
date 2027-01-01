@@ -1686,9 +1686,8 @@ end_backend(struct Table *table, struct Backend *backend) {
     /* A pattern which does not compile is a configuration error, which
      * "sniproxy -t" reports */
     if (!init_backend(backend)) {
-        err("Invalid backend pattern \"%s\" in table \"%s\"",
-                backend->pattern != NULL ? backend->pattern : "(null)",
-                table_name);
+        err("Invalid backend pattern in table \"%s\": \"%s\"", table_name,
+                backend->pattern != NULL ? backend->pattern : "(null)");
         return -1;
     }
 

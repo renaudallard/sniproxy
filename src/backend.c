@@ -243,9 +243,10 @@ compile_pattern(struct Backend *backend) {
     if (backend->pattern_re == NULL) {
         PCRE2_UCHAR msg[128];
 
-        err("Regex compilation of \"%s\" failed at offset %zu: %s",
-                backend->pattern, reerroffset,
-                pattern_error(reerr, msg, sizeof(msg)));
+        /* The pattern last: a long one is cut at the end of the line */
+        err("Regex compilation failed at offset %zu: %s, in \"%s\"",
+                reerroffset, pattern_error(reerr, msg, sizeof(msg)),
+                backend->pattern);
         return 0;
     }
 
@@ -269,13 +270,12 @@ int
 init_backend(struct Backend *backend) {
     if (!pattern_has_regex_metachar(backend->pattern)) {
         if (!set_literal(backend)) {
-            err("Failed to copy hostname \"%s\": malloc failure",
-                    backend->pattern);
+            err("No memory to copy the hostname \"%s\"", backend->pattern);
             return 0;
         }
         if (!literal_can_match(backend))
-            warn("\"%s\" is not a hostname a request can name: this table "
-                    "entry never matches", backend->pattern);
+            warn("This table entry never matches, as it is not a hostname "
+                    "a request can name: \"%s\"", backend->pattern);
     } else if (!compile_pattern(backend)) {
         return 0;
     }
@@ -297,7 +297,8 @@ valid_backend(const struct Backend *backend) {
     }
 
     if (backend->address == NULL) {
-        err("Backend \"%s\" is missing a destination address", backend->pattern);
+        err("No destination address for the backend \"%s\"",
+                backend->pattern);
         return 0;
     }
 
@@ -333,9 +334,9 @@ lookup_backend(const struct Backend_head *head, const char *name,
             static double last_logged;
 
             if (log_due(&last_logged, monotonic_now()))
-                warn("Matching %.*s against pattern %s failed: %s, refusing",
-                        (int)name_len, name, iter->pattern,
-                        pattern_error(ret, msg, sizeof(msg)));
+                warn("Refusing %.*s: %s when matching pattern %s",
+                        (int)name_len, name,
+                        pattern_error(ret, msg, sizeof(msg)), iter->pattern);
             *match_error = 1;
             return NULL;
         }
