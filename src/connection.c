@@ -2925,6 +2925,7 @@ parse_client_request(struct Connection *con, struct ev_loop *loop) {
     /* Parse incoming PROXY protocol header if expected */
     if (con->accept_proxy_protocol && con->incoming_proxy_len == 0) {
         int rc = parse_incoming_proxy_header(con);
+        int no_room = 0;
         if (rc == -1) {
             /* Incomplete: a v2 header may be up to 64 KiB long, so make
              * room for the rest when the buffer is full. No more comes
@@ -2934,6 +2935,7 @@ parse_client_request(struct Connection *con, struct ev_loop *loop) {
                     buffer_reserve(con->client.buffer,
                         buffer_size(con->client.buffer)) == 0)))
                 return;
+            no_room = !con->client_eof;
             rc = -2;
         }
         /* Closed without a byte, as the health check of a load balancer
@@ -2944,10 +2946,14 @@ parse_client_request(struct Connection *con, struct ev_loop *loop) {
         }
         if (rc == -2) {
             char client[ADDRESS_BUFFER_SIZE];
-            warn("Invalid PROXY protocol header from %s",
-                    display_sockaddr(&con->client.addr,
-                        con->client.addr_len,
-                        client, sizeof(client)));
+            const char *from = display_sockaddr(&con->client.addr,
+                    con->client.addr_len, client, sizeof(client));
+
+            if (no_room)
+                warn("No room in the client buffer for the PROXY protocol "
+                        "header from %s", from);
+            else
+                warn("Invalid PROXY protocol header from %s", from);
             abort_connection(con, loop);
             return;
         }

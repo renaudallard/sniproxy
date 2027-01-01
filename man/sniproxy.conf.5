@@ -878,7 +878,9 @@ protocol, such as a v1 line other than UNKNOWN without the five fields
 of TCP4 or TCP6 separated by single spaces, or a v2 header with an
 unassigned address family or an address block too short for its family,
 ends
-the connection with the protocol's abort message.
+the connection with the protocol's abort message. So does a header the
+client buffer has no room for, as a v2 header may be up to 64 KiB long
+(see \fBclient_buffer_limit\fR).
 Without the directive, an http or xmpp request that starts with a PROXY
 header, in either form, an http request line that does not start with a
 method and a space, or an xmpp stream with anything but white space
