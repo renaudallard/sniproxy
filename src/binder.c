@@ -799,7 +799,9 @@ binder_handle_request(const struct binder_request *req, size_t len,
         return -1;
     }
 
-    if (req->address_len == 0 || req->address_len > len - sizeof(*req)) {
+    /* Too short to tell its family, which is looked at below */
+    if (req->address_len < offsetof(struct sockaddr, sa_data) ||
+            req->address_len > len - sizeof(*req)) {
         snprintf(error, error_size, "Invalid address length: %zu",
                 req->address_len);
         return -1;
@@ -1004,7 +1006,7 @@ binder_bind_unix(int fd, const struct sockaddr_un *sun) {
 static int
 binder_validate_sockaddr(const struct sockaddr *addr, size_t addr_len,
         int bind_check) {
-    if (addr == NULL || addr_len < sizeof(sa_family_t) ||
+    if (addr == NULL || addr_len < offsetof(struct sockaddr, sa_data) ||
             addr_len > sizeof(struct sockaddr_storage))
         return 0;
 
