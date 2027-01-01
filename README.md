@@ -316,7 +316,8 @@ same reason. Nor can that user create a log file there, so a reload is
 refused when the configuration names a new one: run `sniproxy -t -g -c
 /etc/sniproxy.conf` as root first, which creates it. An upgrade of the
 `.apk` leaves an existing directory as it is; packages up to 0.25.0 made it
-`daemon:adm`, which `chown root:daemon /var/log/sniproxy` puts right, with
+`daemon:adm` and that of 0.26.0 `root:adm`, which
+`chown root:daemon /var/log/sniproxy` puts right, with
 the group sniproxy runs as if it is another. An upgrade of the `.rpm` sets
 the directory to `root:daemon` each time: with another user give it its
 group again, or a reload cannot reopen the logs.
