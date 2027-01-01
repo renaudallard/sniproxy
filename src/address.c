@@ -516,7 +516,9 @@ display_address(const struct Address *addr, char *buffer, size_t buffer_len) {
 /*
  * A dual-stack listener reports an IPv4 client with an IPv4-mapped IPv6
  * address. Copy addr to out, turning such an address into plain IPv4,
- * and return the length of the copy.
+ * and return the length of the copy. What the copy does not fill is
+ * zeroed: the callers look at out whatever its length, and macOS accepts
+ * a connection that was reset meanwhile with an address of length 0.
  */
 socklen_t
 sockaddr_unmap_ipv4(const struct sockaddr_storage *addr, socklen_t len,
@@ -529,6 +531,7 @@ sockaddr_unmap_ipv4(const struct sockaddr_storage *addr, socklen_t len,
         if (len > sizeof(*out))
             len = sizeof(*out);
         memcpy(out, addr, len);
+        memset((char *)out + len, 0, sizeof(*out) - len);
         return len;
     }
 

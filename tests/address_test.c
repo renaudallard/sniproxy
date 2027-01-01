@@ -290,6 +290,17 @@ int main(void) {
         assert(sockaddr_unmap_ipv4(&in, sizeof(*in6) - 1, &out) ==
                 sizeof(*in6) - 1);
         assert(memcmp(&in, &out, sizeof(*in6) - 1) == 0);
+
+        /* What a short address does not fill is zeroed, not left as it
+         * was: macOS accepts a connection with an address of length 0 */
+        static const struct sockaddr_storage zeros;
+        memset(&out, 0x5a, sizeof(out));
+        assert(sockaddr_unmap_ipv4(&in, 0, &out) == 0);
+        assert(memcmp(&out, &zeros, sizeof(out)) == 0);
+        memset(&out, 0x5a, sizeof(out));
+        assert(sockaddr_unmap_ipv4(&in, 2, &out) == 2);
+        assert(memcmp(&out, &in, 2) == 0);
+        assert(memcmp((const char *)&out + 2, &zeros, sizeof(out) - 2) == 0);
     } while (0);
 
     static const struct {
