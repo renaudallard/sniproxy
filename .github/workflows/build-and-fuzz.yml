@@ -57,9 +57,10 @@ jobs:
         run: make check
 
       # They skip without root: the binder's privileged binds as the
-      # configured user, and source client in network namespaces
+      # configured user, the links on the way to a log file, and source
+      # client in network namespaces. A skip here fails the step.
       - name: Run the tests that need root
-        run: sudo make -C tests check TESTS="binder_test log_path_test transparent_proxy_test"
+        run: sudo make -C tests root-check
 
       - name: Run fuzzers
         env:

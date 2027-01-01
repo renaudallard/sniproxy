@@ -62,6 +62,19 @@ TESTS += dot_test \
 unit-check:
 	$(MAKE) $(AM_MAKEFLAGS) check TESTS="$(UNIT_TESTS)"
 
+# The tests that skip without root, for a run as root. One that skips there
+# all the same, for lack of something else it needs, has tested nothing,
+# which fails the run.
+ROOT_TESTS = binder_test log_path_test transparent_proxy_test
+.PHONY: root-check
+root-check:
+	$(MAKE) $(AM_MAKEFLAGS) check TESTS="$(ROOT_TESTS)"
+	@for t in $(ROOT_TESTS); do \
+		if grep '^:test-result: SKIP' $$t.trs > /dev/null; then \
+			echo "$$t was skipped" >&2; exit 1; \
+		fi; \
+	done
+
 # Every test goes through check_output.sh, which also fails it when a
 # helper process crashed or a sanitizer reported something.
 LOG_COMPILER = $(SHELL) $(srcdir)/check_output.sh
