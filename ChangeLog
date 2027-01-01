@@ -1,5 +1,32 @@
 2027-01-01  Renaud Allard  <renaud@allard.it>
 
+	* Release 0.28.1
+	- sniproxy: the new pidfile is opened again without following a link,
+	  and a start that no longer finds it at its path ends; a helper
+	  process keeps the keys of its own channel only.
+	- logger: a symbolic link on the way to a log file is tested and read
+	  through one descriptor on Linux, where one with a second name is
+	  refused in a directory that others than root may write to;
+	  elsewhere none is followed in such a directory.
+	- binder: one answer, except on OpenBSD, whatever keeps the directory
+	  of a unix socket from being used; the family of an address too
+	  short to hold it is not read.
+	- http2: an unfinished header block is not copied at every read.
+	- resolv: no memory for the address of an answer is logged as that.
+	- connection: a PROXY header that the client buffer has no room for
+	  is not called invalid.
+	- table: the reason comes ahead of the pattern in the messages on it.
+	- address: what a short socket address leaves of its copy is zeroed.
+	- autogen.sh: fails when autoreconf does.
+	- ci: the root step fails when one of its tests skips;
+	  bad_request_test runs on macOS and FreeBSD too.
+	- tests: new log_path_test; a helper that died shows in the tests
+	  that log to a file; a ThreadSanitizer report fails a test.
+	- docs: README, sniproxy(8), sniproxy.conf(5) and the example
+	  configuration corrected.
+
+2027-01-01  Renaud Allard  <renaud@allard.it>
+
 	* Release 0.28.0
 	- http: invalid, and so for the fallback or a 503, are a continued Host
 	  header, white space before the colon of one, a line without a colon,

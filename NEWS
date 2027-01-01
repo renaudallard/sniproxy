@@ -1,3 +1,66 @@
+sniproxy 0.28.1 (2027-01-01)
+===============================
+
+Fixes from a check of the whole code of 0.28.0.
+
+Upgrade note: started as root, sniproxy refuses more symbolic links on the
+way to a log file. One in a directory that a user other than root may
+write to is refused on Linux when it has a second name, and is no longer
+followed on the other systems. Links of root in directories that root
+alone may write to are followed as before.
+
+If a program reads your logs: the messages about a pattern of a table give
+the reason ahead of the pattern, and a PROXY header that the client buffer
+has no room for has a message of its own. Except on OpenBSD, "binder
+returned: bind():" is followed by one text for every unix socket whose
+directory cannot be used, where the error of the system was.
+
+Highlights:
+
+* At a start as root with the pidfile in a directory of the user that
+  sniproxy runs as, a process of that user could put a link in its place
+  at the right moment, and the main process kept what the link led to
+  open, opened for reading as root. A link is no longer followed, and a
+  start that no longer finds its pidfile at the path ends.
+
+* Started as root, the owner of a symbolic link on the way to a log file
+  was tested with one lookup and the link read with another. A user who
+  may write to the directory of the link could exchange it in between and
+  have the log file made in another directory, or take over a file of its
+  name there.
+
+* A client that sent a cleartext HTTP/2 request in single bytes cost four
+  times the CPU of one doing so with HTTP/1 or TLS.
+
+* A helper process kept the key that those of all channels are derived
+  from, and so could work out the keys of the other helpers' channels. It
+  has no descriptor of those channels, so that gave it nothing by itself.
+  It now keeps the keys of its own channel only.
+
+* Except on OpenBSD, where unveil(2) confines it already, the binder
+  gives one answer whatever keeps the directory of a unix socket from
+  being used. A main process that was taken over no longer learns from it
+  what exists outside of /run, nor why a directory below /run cannot be
+  used. That a directory is there, and that a name in it is taken, still
+  shows.
+
+* A connection that macOS hands out without an address, as one that was
+  reset before it was accepted, had what the stack held taken for the
+  address of its client.
+
+* A long pattern no longer cuts off the message that says why it was
+  refused, and no memory for a DNS answer is no longer logged as an
+  invalid answer of the resolver.
+
+* The manuals say which limits of open files many log files need, that
+  ipv4_first and ipv6_first take the other family when the lookup of the
+  first one fails, that an IPv6 address with a port needs brackets, and
+  that with the JIT of PCRE2 a pattern that can match the same text in
+  many ways and holds hundreds of alternatives can take seconds to refuse
+  a hostname.
+
+See ChangeLog for the other changes.
+
 sniproxy 0.28.0 (2027-01-01)
 ===============================
 
