@@ -1278,14 +1278,16 @@ parse_min_tls_version(const char *value, uint8_t *major, uint8_t *minor) {
     return 1;
 }
 
-/* Remove a pidfile just created, open as fd */
+/* Remove a pidfile just created, open as fd, unless the path names
+ * another file by now */
 static void
 discard_pidfile(const char *path, int fd) {
+    if (path_names_file(path, fd))
+        (void)unlink(path);
     close(fd);
     if (pidfile_fd >= 0)
         close(pidfile_fd);
     pidfile_fd = -1;
-    (void)unlink(path);
 }
 
 /* Create the pidfile with O_EXCL and write our pid into it. Returns 0 when
@@ -1310,12 +1312,29 @@ write_pidfile(const char *path, pid_t pid, int was_free) {
         return -1;
     }
 
-    /* Without pidfile_fd the file would stay behind at exit */
-    struct stat st;
-    pidfile_fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-    if (pidfile_fd < 0 || fstat(fd, &st) != 0) {
+    /* Without pidfile_fd the file would stay behind at exit. The path is
+     * opened a second time for it, and in a directory of the unprivileged
+     * user a process of that user can put another file or a link there
+     * in between, which root must not open and keep. */
+    struct stat st, again;
+    pidfile_fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    int open_errno = errno;
+    int replaced;
+    if (pidfile_fd >= 0)
+        replaced = fstat(fd, &st) != 0 || fstat(pidfile_fd, &again) != 0 ||
+                again.st_dev != st.st_dev || again.st_ino != st.st_ino;
+    else
+        /* A link there is not followed, which fails in its own way on
+         * each system. Any other failure of an open of the file just
+         * made costs the pidfile only, as long as the path is seen to
+         * name that file. */
+        replaced = open_errno == ELOOP || open_errno == EMLINK ||
+                !path_names_file(path, fd);
+    if (replaced)
+        fatal("PID file %s was replaced: another instance is starting", path);
+    if (pidfile_fd < 0) {
         err("No PID file is written: cannot open %s again: %s", path,
-                strerror(errno));
+                strerror(open_errno));
         discard_pidfile(path, fd);
         return -1;
     }
