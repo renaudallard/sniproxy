@@ -594,6 +594,12 @@ jobs:
             echo "No supported package manager (dnf/microdnf) found" >&2
             exit 1
           fi
+          # Without the mirror service of Rocky, take the packages from
+          # their own server
+          if ! timeout 180 $pkgmgr -q makecache; then
+            sed -i -e 's/^mirrorlist=/#&/' -e 's/^metalink=/#&/' \
+              -e 's/^#baseurl=https*:/baseurl=https:/' /etc/yum.repos.d/rocky*.repo
+          fi
           $pkgmgr install -y dnf-plugins-core epel-release
           dnf config-manager --set-enabled crb || true
           $pkgmgr install -y \
@@ -698,6 +704,12 @@ jobs:
           if [ -z "$pkgmgr" ]; then
             echo "No supported package manager (dnf/microdnf) found" >&2
             exit 1
+          fi
+          # Without the mirror service of Rocky, take the packages from
+          # their own server
+          if ! timeout 180 $pkgmgr -q makecache; then
+            sed -i -e 's/^mirrorlist=/#&/' -e 's/^metalink=/#&/' \
+              -e 's/^#baseurl=https*:/baseurl=https:/' /etc/yum.repos.d/rocky*.repo
           fi
           $pkgmgr install -y dnf-plugins-core epel-release
           dnf config-manager --set-enabled crb || true
