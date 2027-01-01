@@ -85,9 +85,10 @@ connection limit (see
 .B max_connections
 in
 .BR sniproxy.conf (5))
-is then derived from the limit in force\&. The log files are opened before
-this limit is set, so a configuration with very many of them also needs a
-high enough soft limit at the start\&.
+is then derived from the limit in force\&. The log files are opened when
+only the soft limit has been set, to this value or to the hard limit of the
+start where that is lower, so a configuration with very many of them needs
+both above their number\&.
 .TP
 -V
 Print the version of SNIProxy and exit\&.
