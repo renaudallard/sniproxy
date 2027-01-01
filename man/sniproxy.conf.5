@@ -195,7 +195,8 @@ version could not be checked against the \fB\-T\fR minimum. So is one of
 more than 64 KiB, or in more than 128 records, whatever the buffer; with
 the records it comes in, one can need up to about 129 KiB of it. The
 opening stream tag of an xmpp client must end within its first 4096 bytes,
-whatever the buffer.
+whatever the buffer. For the PROXY header sent to a backend, the buffer of
+a request that filled it grows once more, to twice its size at most.
 .SS SERVER_BUFFER_LIMIT
 .nf
 server_buffer_limit 8M
