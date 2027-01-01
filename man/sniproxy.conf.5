@@ -656,7 +656,10 @@ number, which listens on [::] (IPv4 included only where ipv6_v6only
 allows it), or an absolute unix socket path prefixed with
 \&'unix:'. An IPv6 link-local address is refused, as it needs an
 interface, which cannot be given; only OpenBSD takes its number as the
-second group, as in fe80:3::1. The port may be left out when the
+second group, as in fe80:3::1. An IPv6 address whose port follows a colon
+goes in brackets, as [2001:db8::1]:443, also for a backend, a fallback or
+a name server: without them a last group of digits is part of the address
+wherever that still is one, as in ::1:53. The port may be left out when the
 listener has a protocol
 line, which then supplies its default port, as it does for port 0. An address may only be
 given to one listener, except that a TCP and a dtls listener may share
