@@ -104,7 +104,7 @@ sub main {
     # Hold the port of the listener the reload adds: it is to be opened
     # later, without another reload
     my $holder = IO::Socket::INET->new(LocalAddr => '127.0.0.1',
-                                       LocalPort => $ENV{SNI_PROXY_PORT3} || 0,
+                                       LocalPort => $ENV{SNI_PROXY_PORT3} || find_free_port(),
                                        Listen => 5,
                                        Proto => 'tcp')
         or die "listen: $!\n";

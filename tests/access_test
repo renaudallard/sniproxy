@@ -12,10 +12,11 @@ use IO::Socket::UNIX;
 use IO::Select;
 use POSIX qw(:sys_wait_h);
 
-my %port = map { $_ => find_free_port() } qw(acl header first dtls dtls_acl backend);
-my $dns = IO::Socket::INET->new(LocalAddr => '127.0.0.1', Proto => 'udp')
+my %port = map { $_ => find_free_port() } qw(acl header first dtls dtls_acl backend dns);
+my $dns = IO::Socket::INET->new(LocalAddr => '127.0.0.1',
+                                LocalPort => $port{'dns'},
+                                Proto => 'udp')
     or die "udp socket: $!";
-$port{'dns'} = $dns->sockport();
 my $ipv6 = IO::Socket::IP->new(LocalHost => '::1', Listen => 1) ? 1 : 0;
 print "No ::1 here, its limits are not tested\n" unless $ipv6;
 

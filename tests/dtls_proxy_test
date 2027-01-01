@@ -132,7 +132,9 @@ sub main {
     my $other_port = find_free_port();
     my ($named_port, $any_port) = (find_free_port(), find_free_port());
     my ($all_port, $all6_port) = (find_free_port(), find_free_port());
-    my $dns = IO::Socket::INET->new(LocalAddr => '127.0.0.1', Proto => 'udp')
+    my $dns = IO::Socket::INET->new(LocalAddr => '127.0.0.1',
+                                    LocalPort => find_free_port(),
+                                    Proto => 'udp')
         or die "udp socket: $!";
     my $ipv6 = IO::Socket::IP->new(LocalHost => '::1', Listen => 1);
     my $source = second_loopback() || '127.0.0.1';

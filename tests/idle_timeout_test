@@ -40,6 +40,7 @@ sub refuse_lookups() {
 # system does not behave that way.
 sub stuck_backend() {
     my $server = IO::Socket::INET->new(LocalAddr => '127.0.0.1',
+                                       LocalPort => find_free_port(),
                                        Proto => 'tcp',
                                        Listen => 1)
         or die "stuck listen: $!";

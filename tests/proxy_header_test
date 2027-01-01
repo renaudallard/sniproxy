@@ -88,7 +88,7 @@ sub main {
     my $local_httpd = $ENV{LOCAL_HTTPD_PORT};
 
     my $v2_backend = IO::Socket::INET->new(LocalAddr => '127.0.0.1',
-            Listen => 5) or die "listen: $!\n";
+            LocalPort => find_free_port(), Listen => 5) or die "listen: $!\n";
     my $ipv6_port = IO::Socket::IP->new(LocalHost => '::1', Listen => 1) ?
             find_free_port() : 0;
     print "No ::1 here, IPv6 is not tested\n" unless $ipv6_port;
