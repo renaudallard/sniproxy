@@ -1190,6 +1190,7 @@ resolv_error(void) {
 static struct Address *
 resolver_parse_result(const uint8_t *payload, size_t payload_len) {
     int32_t status = -1;
+    int no_memory = 0;
     struct Address *address = NULL;
 
     if (payload_len >= sizeof(uint32_t) * 2) {
@@ -1221,7 +1222,7 @@ resolver_parse_result(const uint8_t *payload, size_t payload_len) {
                 else if ((address = new_address_sa(
                                 (struct sockaddr *)&storage,
                                 (socklen_t)addr_len)) == NULL)
-                    status = -1;
+                    no_memory = 1;
             }
         }
     }
@@ -1231,6 +1232,7 @@ resolver_parse_result(const uint8_t *payload, size_t payload_len) {
         address = NULL;
     }
     resolver_error = status > 0 ? ares_strerror(status) :
+            no_memory ? "no memory for the answer" :
             "invalid answer from the resolver process";
 
     return address;
