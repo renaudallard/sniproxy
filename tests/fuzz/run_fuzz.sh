@@ -149,6 +149,7 @@ build_fuzzer listener_acl_fuzz \
     "$ROOT_DIR/tests/fuzz/listener_acl_fuzz.c" \
     "$ROOT_DIR/tests/fuzz/stub_logger.c" \
     "$ROOT_DIR/src/listener.c" \
+    "$ROOT_DIR/src/loop.c" \
     "$ROOT_DIR/src/address.c" \
     "$ROOT_DIR/src/backend.c" \
     "$ROOT_DIR/src/table.c" \
@@ -158,8 +159,7 @@ build_fuzzer listener_acl_fuzz \
     "$ROOT_DIR/src/http2.c" \
     "$ROOT_DIR/src/http2_huffman.c" \
     "$ROOT_DIR/src/xmpp.c" \
-    "$ROOT_DIR/src/minecraft.c" \
-    -I"$ROOT_DIR/tests/include"
+    "$ROOT_DIR/src/minecraft.c"
 
 build_fuzzer resolver_response_fuzz \
     "$ROOT_DIR/tests/fuzz/resolver_response_fuzz.c" \
@@ -167,9 +167,9 @@ build_fuzzer resolver_response_fuzz \
     "$ROOT_DIR/src/address.c" \
     "$ROOT_DIR/src/ipc_crypto.c" \
     "$ROOT_DIR/src/resolv.c" \
+    "$ROOT_DIR/src/loop.c" \
     "$ROOT_DIR/src/seccomp.c" \
-    -I"$ROOT_DIR/tests/include" \
-    -lev -lssl -lcrypto -lcares -lseccomp
+    -lssl -lcrypto -lcares -lseccomp
 
 build_fuzzer config_fuzz \
     "$ROOT_DIR/tests/fuzz/config_fuzz.c" \
@@ -185,6 +185,7 @@ build_fuzzer config_fuzz \
     "$ROOT_DIR/src/connection.c" \
     "$ROOT_DIR/src/buffer.c" \
     "$ROOT_DIR/src/logger.c" \
+    "$ROOT_DIR/src/loop.c" \
     "$ROOT_DIR/src/ipc_crypto.c" \
     "$ROOT_DIR/src/resolv.c" \
     "$ROOT_DIR/src/tls.c" \
@@ -195,7 +196,7 @@ build_fuzzer config_fuzz \
     "$ROOT_DIR/src/xmpp.c" \
     "$ROOT_DIR/src/minecraft.c" \
     "$ROOT_DIR/src/seccomp.c" \
-    -lev -lssl -lcrypto -lcares -lseccomp
+    -lssl -lcrypto -lcares -lseccomp
 
 build_fuzzer http2_fuzz \
     "$ROOT_DIR/tests/fuzz/http2_fuzz.c" \

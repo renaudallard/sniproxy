@@ -39,18 +39,18 @@ bind_socket(const struct sockaddr *addr __attribute__((unused)),
 
 int
 accept_connection(struct Listener *listener __attribute__((unused)),
-        struct ev_loop *loop __attribute__((unused))) {
+        struct loop *loop __attribute__((unused))) {
     return 0;
 }
 
-void udp_recv_cb(struct ev_loop *loop __attribute__((unused)),
-        struct ev_io *w __attribute__((unused)),
+void udp_recv_cb(struct loop *loop __attribute__((unused)),
+        struct loop_io *w __attribute__((unused)),
         int revents __attribute__((unused))) {}
 
 void udp_print_sessions(FILE *f __attribute__((unused))) {}
 
 void udp_free_sessions(const struct Listener *listener __attribute__((unused)),
-        struct ev_loop *loop __attribute__((unused))) {}
+        struct loop *loop __attribute__((unused))) {}
 
 int
 LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {

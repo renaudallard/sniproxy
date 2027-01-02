@@ -196,14 +196,6 @@ AC_SUBST([SANITIZER_CFLAGS])
 AC_SUBST([SANITIZER_LDFLAGS])
 
 # Checks for libraries.
-AC_CHECK_HEADER([ev.h], [], [
-  # Fedora has it in a directory of its own
-  CPPFLAGS="$CPPFLAGS -I/usr/include/libev"
-  AS_UNSET([ac_cv_header_ev_h])
-  AC_CHECK_HEADER([ev.h], [], [AC_MSG_ERROR([libev headers are required])])
-])
-AC_CHECK_LIB([ev], [ev_run], [],
-	     [AC_MSG_ERROR([libev is required])])
 # The event loop waits with epoll on Linux and with kqueue elsewhere, and
 # tells the two apart as here
 AC_CHECK_DECL([__linux__],

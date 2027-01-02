@@ -30,7 +30,7 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <stdint.h>
-#include <ev.h>
+#include "loop.h"
 #include "table.h"
 
 SLIST_HEAD(Listener_head, Listener);
@@ -70,8 +70,8 @@ struct Listener {
 
     /* Runtime fields */
     int reference_count;
-    struct ev_io watcher;
-    struct ev_timer backoff_timer;
+    struct loop_io watcher;
+    struct loop_timer backoff_timer;
     int backoff_seconds;  /* While it cannot accept, or be opened */
     int tcp_fastopen;     /* The socket was opened with it */
     dev_t unix_dev;       /* The file its unix socket was bound to */
@@ -94,9 +94,10 @@ int accept_listener_accept_proxy_protocol(struct Listener *, const char *);
 
 int listener_compare(const struct Listener *, const struct Listener *);
 void add_listener(struct Listener_head *, struct Listener *);
-void init_listeners(struct Listener_head *, const struct Table_head *, struct ev_loop *);
-void listeners_reload(struct Listener_head *, struct Listener_head *, const struct Table_head *, struct ev_loop *);
-void free_listeners(struct Listener_head *, struct ev_loop *);
+void listener_pause(struct Listener *, struct loop *);
+void init_listeners(struct Listener_head *, const struct Table_head *, struct loop *);
+void listeners_reload(struct Listener_head *, struct Listener_head *, const struct Table_head *, struct loop *);
+void free_listeners(struct Listener_head *, struct loop *);
 void listeners_set_tcp_fastopen(int enabled);
 void listeners_set_socket_owner(uid_t);
 int listeners_unix_paths_trusted(const struct Listener_head *);
@@ -107,7 +108,6 @@ struct LookupResult listener_lookup_server_address(const struct Listener *,
 void listener_ref_put(struct Listener *);
 struct Listener *listener_ref_get(struct Listener *);
 void cleanup_listener(void *);
-void listener_watch_failed(struct Listener *, struct ev_loop *);
 int listener_acl_allows(const struct Listener *, const struct sockaddr_storage *);
 int acl_rules_allow(enum ListenerACLMode, const struct ListenerACLRule_head *,
         const struct sockaddr_storage *);

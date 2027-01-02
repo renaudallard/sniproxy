@@ -44,7 +44,7 @@
 #include <sys/uio.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
-#include <ev.h>
+#include "loop.h"
 #ifdef HAVE_BSD_STDLIB_H
 #include <bsd/stdlib.h>
 #endif
@@ -57,7 +57,6 @@
 #include "tls.h"
 #include "dtls.h"
 #include "logger.h"
-#include "ev_util.h"
 #include "fd_util.h"
 #include "util.h"
 
@@ -77,8 +76,8 @@ struct UDPSession {
     int per_ip_counted;         /* counted in the per-IP UDP session counts */
     struct sockaddr_storage local_addr; /* where the client sent to */
     socklen_t local_addr_len;   /* 0 when sent from the listener's own */
-    struct ev_io server_watcher;
-    struct ev_timer idle_timer;
+    struct loop_io server_watcher;
+    struct loop_timer idle_timer;
     struct Listener *listener;
     char *hostname;
     size_t hostname_len;
@@ -105,7 +104,7 @@ struct UDPSession {
 struct udp_resolv_cb_data {
     struct UDPSession *session;
     struct Address *address;
-    struct ev_loop *loop;
+    struct loop *loop;
     /* The query's slot under the DNS limits, released with the query by
      * udp_free_resolv_cb_data() once the lookup ends, as it may outlive
      * the session. */
@@ -131,9 +130,9 @@ static struct UDPSession *udp_session_lookup(const struct sockaddr_storage *addr
         const struct sockaddr_storage *local_addr, socklen_t local_addr_len);
 static struct UDPSession *udp_session_create(struct Listener *listener,
         const struct sockaddr_storage *addr, socklen_t addr_len,
-        uint32_t hash, struct ev_loop *loop);
-static void udp_session_destroy(struct UDPSession *, struct ev_loop *);
-static void udp_log_no_memory(struct ev_loop *);
+        uint32_t hash, struct loop *loop);
+static void udp_session_destroy(struct UDPSession *, struct loop *);
+static void udp_log_no_memory(struct loop *);
 static int udp_session_charge_per_ip(struct UDPSession *);
 static socklen_t udp_datagram_dst(struct msghdr *, struct sockaddr_storage *);
 static int udp_send_from(int, const void *, size_t, const struct UDPSession *);
@@ -145,14 +144,14 @@ union udp_control {
     unsigned char buf[256];
 };
 static void udp_parse_and_resolve(struct UDPSession *, const char *, size_t,
-        struct ev_loop *);
-static void udp_connect_server(struct UDPSession *, struct ev_loop *);
+        struct loop *);
+static void udp_connect_server(struct UDPSession *, struct loop *);
 static void udp_resolv_cb(struct Address *, void *);
 static void udp_free_resolv_cb_data(void *);
-static void udp_server_cb(struct ev_loop *, struct ev_io *, int);
+static void udp_server_cb(struct loop *, struct loop_io *, int);
 static int udp_server_recv_one(struct UDPSession *);
-static int udp_recv_one(struct ev_loop *, struct Listener *, int);
-static void udp_session_idle_cb(struct ev_loop *, struct ev_timer *, int);
+static int udp_recv_one(struct loop *, struct Listener *, int);
+static void udp_session_idle_cb(struct loop *, struct loop_timer *);
 static int udp_backend_find(const struct sockaddr_storage *, socklen_t);
 
 
@@ -163,7 +162,7 @@ udp_init_sessions(void) {
 
 /* End the sessions of a listener, or all of them for NULL */
 void
-udp_free_sessions(const struct Listener *listener, struct ev_loop *loop) {
+udp_free_sessions(const struct Listener *listener, struct loop *loop) {
     for (size_t i = 0; i < UDP_SESSION_BUCKETS; i++) {
         struct UDPSession *s = session_table[i];
         while (s != NULL) {
@@ -188,14 +187,10 @@ udp_sessions_recount_per_ip(void) {
 }
 
 void
-udp_recv_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
+udp_recv_cb(struct loop *loop, struct loop_io *w, int revents) {
     struct Listener *listener = (struct Listener *)w->data;
 
-    if (revents & EV_ERROR) {
-        listener_watch_failed(listener, loop);
-        return;
-    }
-    if (!(revents & EV_READ))
+    if (!(revents & LOOP_READ))
         return;
 
     int errors = 0;
@@ -210,7 +205,7 @@ udp_recv_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
      * spin on it */
     if (errors == UDP_READ_BATCH) {
         err("UDP: cannot read datagrams: %s", strerror(errno));
-        listener_watch_failed(listener, loop);
+        listener_pause(listener, loop);
     } else {
         listener->backoff_seconds = 0;
     }
@@ -222,7 +217,7 @@ udp_recv_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
  * without memory for the name, with nothing changed. */
 static int
 udp_session_hold_hello(struct UDPSession *session, const char *buf,
-        size_t len, struct ev_loop *loop) {
+        size_t len, struct loop *loop) {
     uint8_t random[DTLS_RANDOM_LEN];
     char *hostname = NULL;
 
@@ -260,7 +255,7 @@ udp_session_same_hello(const struct UDPSession *session, const char *buf,
 /* Read and handle one datagram from a listener socket. Returns 0 when
  * there was none to read, and -1 with errno set on error. */
 static int
-udp_recv_one(struct ev_loop *loop, struct Listener *listener, int fd) {
+udp_recv_one(struct loop *loop, struct Listener *listener, int fd) {
     char buf[UDP_MAX_DGRAM];
     struct sockaddr_storage client_addr;
     struct iovec iov = { buf, sizeof(buf) };
@@ -308,13 +303,13 @@ udp_recv_one(struct ev_loop *loop, struct Listener *listener, int fd) {
             return 1;
         }
 
-        ev_timer_again(loop, &session->idle_timer);
+        loop_timer_again(loop, &session->idle_timer);
 
         switch (session->state) {
         case UDP_CONNECTED:
             if (udp_session_came_back(session, &msg)) {
-                static ev_tstamp last_logged;
-                if (log_due(&last_logged, ev_now(loop))) {
+                static double last_logged;
+                if (log_due(&last_logged, loop_now(loop))) {
                     char client[INET6_ADDRSTRLEN + 8];
                     warn("UDP: dropping a datagram that came back to the "
                             "session of %s for %s, as if its backend "
@@ -352,8 +347,8 @@ udp_recv_one(struct ev_loop *loop, struct Listener *listener, int fd) {
     }
 
     if (udp_backend_find(&client_addr, addr_len)) {
-        static ev_tstamp last_logged;
-        if (log_due(&last_logged, ev_now(loop))) {
+        static double last_logged;
+        if (log_due(&last_logged, loop_now(loop))) {
             char client[INET6_ADDRSTRLEN + 8];
             warn("UDP: refusing a session from %s, the address of a "
                     "backend socket of sniproxy: a '*' entry leads back to a dtls "
@@ -390,7 +385,7 @@ udp_recv_one(struct ev_loop *loop, struct Listener *listener, int fd) {
      * TCP connections: a forged datagram must not use up the allowance of
      * the address it names. It keeps one source from filling the session
      * table. */
-    if (!connections_udp_session_rate_limit_allow(&client_addr, ev_now(loop))) {
+    if (!connections_udp_session_rate_limit_allow(&client_addr, loop_now(loop))) {
         debug("UDP session rate limited");
         return 1;
     }
@@ -429,11 +424,11 @@ udp_recv_one(struct ev_loop *loop, struct Listener *listener, int fd) {
 }
 
 static void
-udp_server_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
+udp_server_cb(struct loop *loop __attribute__((unused)), struct loop_io *w,
+        int revents) {
     struct UDPSession *session = (struct UDPSession *)w->data;
 
-    (void)watch_failed(loop, w, revents);
-    if (!(revents & EV_READ))
+    if (!(revents & LOOP_READ))
         return;
 
     for (int i = 0; i < UDP_READ_BATCH; i++)
@@ -676,17 +671,17 @@ udp_session_lookup(const struct sockaddr_storage *addr, uint32_t hash,
 }
 
 static void
-udp_log_no_memory(struct ev_loop *loop) {
-    static ev_tstamp last_logged;
+udp_log_no_memory(struct loop *loop) {
+    static double last_logged;
 
-    if (log_due(&last_logged, ev_now(loop)))
+    if (log_due(&last_logged, loop_now(loop)))
         err("UDP: out of memory for a session");
 }
 
 static struct UDPSession *
 udp_session_create(struct Listener *listener,
         const struct sockaddr_storage *addr, socklen_t addr_len,
-        uint32_t hash, struct ev_loop *loop) {
+        uint32_t hash, struct loop *loop) {
     struct UDPSession *s = calloc(1, sizeof(*s));
     if (s == NULL) {
         udp_log_no_memory(loop);
@@ -702,15 +697,13 @@ udp_session_create(struct Listener *listener,
     s->state = UDP_VALIDATING;
     TAILQ_INSERT_TAIL(&validating_sessions, s, validating_entries);
 
-    ev_init(&s->server_watcher, udp_server_cb);
+    loop_io_init(&s->server_watcher, udp_server_cb, -1, 0);
     s->server_watcher.data = s;
 
-    ev_init(&s->idle_timer, udp_session_idle_cb);
-    /* After the datagrams that wait to be read */
-    ev_set_priority(&s->idle_timer, EV_MINPRI);
-    s->idle_timer.repeat = UDP_DEFAULT_IDLE_TIMEOUT;
+    loop_timer_init(&s->idle_timer, udp_session_idle_cb, 0.0,
+            UDP_DEFAULT_IDLE_TIMEOUT);
     s->idle_timer.data = s;
-    ev_timer_again(loop, &s->idle_timer);
+    loop_timer_again(loop, &s->idle_timer);
 
     uint32_t bucket = hash & (UDP_SESSION_BUCKETS - 1);
     s->next = session_table[bucket];
@@ -740,7 +733,7 @@ udp_session_charge_per_ip(struct UDPSession *session) {
 }
 
 static void
-udp_session_destroy(struct UDPSession *session, struct ev_loop *loop) {
+udp_session_destroy(struct UDPSession *session, struct loop *loop) {
     /* Remove from hash table */
     uint32_t bucket = session->addr_hash & (UDP_SESSION_BUCKETS - 1);
     struct UDPSession **pp = &session_table[bucket];
@@ -772,9 +765,9 @@ udp_session_destroy(struct UDPSession *session, struct ev_loop *loop) {
         resolv_cancel(session->query_handle);
 
     /* Stop watchers */
-    ev_timer_stop(loop, &session->idle_timer);
+    loop_timer_stop(loop, &session->idle_timer);
     if (session->server_fd >= 0) {
-        ev_io_stop(loop, &session->server_watcher);
+        loop_io_stop(loop, &session->server_watcher);
         close(session->server_fd);
     }
     if (session->holds_socket_budget)
@@ -802,7 +795,7 @@ udp_session_destroy(struct UDPSession *session, struct ev_loop *loop) {
 
 static void
 udp_parse_and_resolve(struct UDPSession *session, const char *data,
-        size_t data_len, struct ev_loop *loop) {
+        size_t data_len, struct loop *loop) {
     char *hostname = NULL;
     const struct Protocol *proto = session->listener->protocol;
 
@@ -817,8 +810,8 @@ udp_parse_and_resolve(struct UDPSession *session, const char *data,
         /* As on TCP: a renegotiation hello cannot start a session, so
          * the fallback would only get a handshake it cannot finish. */
         char client[INET6_ADDRSTRLEN + 8];
-        static ev_tstamp last_logged;
-        if (log_due(&last_logged, ev_now(loop)))
+        static double last_logged;
+        if (log_due(&last_logged, loop_now(loop)))
             notice("UDP: client %s attempted DTLS renegotiation, dropping",
                     display_sockaddr(&session->client_addr,
                             session->client_addr_len,
@@ -864,8 +857,8 @@ udp_parse_and_resolve(struct UDPSession *session, const char *data,
 
     if (lookup.address == NULL) {
         char client[INET6_ADDRSTRLEN + 8];
-        static ev_tstamp last_logged;
-        if (log_due(&last_logged, ev_now(loop)))
+        static double last_logged;
+        if (log_due(&last_logged, loop_now(loop)))
             notice("UDP: no backend for %s from %s",
                     session->hostname ? session->hostname : "(no SNI)",
                     display_sockaddr(&session->client_addr,
@@ -947,8 +940,8 @@ udp_parse_and_resolve(struct UDPSession *session, const char *data,
                 connections_dns_query_acquire_addr(&session->client_addr, 1,
                         &cb_data->dns_client_usage);
         if (dns_status != DNS_ACQUIRE_OK) {
-            static ev_tstamp last_logged;
-            if (log_due(&last_logged, ev_now(loop)))
+            static double last_logged;
+            if (log_due(&last_logged, loop_now(loop)))
                 notice("UDP: DNS query for %s rejected: %s limit reached", hn,
                         dns_status == DNS_ACQUIRE_GLOBAL_LIMIT ?
                                 "global or UDP" : "per-client");
@@ -994,7 +987,7 @@ static void
 udp_resolv_cb(struct Address *result, void *data) {
     struct udp_resolv_cb_data *cb_data = (struct udp_resolv_cb_data *)data;
     struct UDPSession *session = cb_data->session;
-    struct ev_loop *loop = cb_data->loop;
+    struct loop *loop = cb_data->loop;
 
     session->query_handle = NULL;
 
@@ -1005,8 +998,8 @@ udp_resolv_cb(struct Address *result, void *data) {
     if (result == NULL) {
         const char *hn = address_hostname(cb_data->address);
         char client[INET6_ADDRSTRLEN + 8];
-        static ev_tstamp last_logged;
-        if (log_due(&last_logged, ev_now(loop)))
+        static double last_logged;
+        if (log_due(&last_logged, loop_now(loop)))
             notice("UDP: unable to resolve %s for %s: %s",
                     hn ? hn : "(unknown)",
                     display_sockaddr(&session->client_addr,
@@ -1082,13 +1075,13 @@ udp_backend_find(const struct sockaddr_storage *addr, socklen_t addr_len) {
 /* Each caller has a last_logged of its own, so that one kind of failure does
  * not hide another */
 static void
-udp_log_failure(const struct UDPSession *session, struct ev_loop *loop,
-        ev_tstamp *last_logged, const char *what) {
+udp_log_failure(const struct UDPSession *session, struct loop *loop,
+        double *last_logged, const char *what) {
     int error = errno;
     char server[INET6_ADDRSTRLEN + 8];
     char client[INET6_ADDRSTRLEN + 8];
 
-    if (log_due(last_logged, ev_now(loop)))
+    if (log_due(last_logged, loop_now(loop)))
         err("UDP: %s %s for %s: %s", what,
                 display_sockaddr(&session->server_addr,
                     session->server_addr_len, server, sizeof(server)),
@@ -1098,12 +1091,12 @@ udp_log_failure(const struct UDPSession *session, struct ev_loop *loop,
 }
 
 static void
-udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
+udp_connect_server(struct UDPSession *session, struct loop *loop) {
     if (sockaddr_is_multicast(&session->server_addr)) {
         char server[INET6_ADDRSTRLEN + 8];
         char client[INET6_ADDRSTRLEN + 8];
-        static ev_tstamp last_logged;
-        if (log_due(&last_logged, ev_now(loop)))
+        static double last_logged;
+        if (log_due(&last_logged, loop_now(loop)))
             warn("UDP: refusing multicast backend address %s for %s from %s",
                     display_sockaddr(&session->server_addr,
                         session->server_addr_len,
@@ -1121,8 +1114,8 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
      * listeners, so such an entry is only refused here. */
     if (session->server_addr.ss_family == AF_UNIX) {
         char client[INET6_ADDRSTRLEN + 8];
-        static ev_tstamp last_logged;
-        if (log_due(&last_logged, ev_now(loop)))
+        static double last_logged;
+        if (log_due(&last_logged, loop_now(loop)))
             warn("UDP: dtls sessions cannot use the unix socket backend of %s, "
                     "refusing %s",
                     session->hostname ? session->hostname : "-",
@@ -1136,8 +1129,8 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
     if (!backend_acl_allows(&session->server_addr)) {
         char server[INET6_ADDRSTRLEN + 8];
         char client[INET6_ADDRSTRLEN + 8];
-        static ev_tstamp last_logged;
-        if (log_due(&last_logged, ev_now(loop)))
+        static double last_logged;
+        if (log_due(&last_logged, loop_now(loop)))
             warn("UDP: backend ACL denied connection to %s for %s from %s",
                     display_sockaddr(&session->server_addr,
                         session->server_addr_len,
@@ -1153,8 +1146,8 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
     /* The backend socket counts against max_connections, as TCP ones do,
      * so that sessions cannot use up the descriptors it leaves. */
     if (!connections_udp_socket_acquire()) {
-        static ev_tstamp last_logged;
-        if (log_due(&last_logged, ev_now(loop))) {
+        static double last_logged;
+        if (log_due(&last_logged, loop_now(loop))) {
             char client[INET6_ADDRSTRLEN + 8];
             notice("UDP: connection limit reached, dropping session from %s",
                     display_sockaddr(&session->client_addr,
@@ -1174,7 +1167,7 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
 
     fd = socket(session->server_addr.ss_family, socket_type, 0);
     if (fd < 0) {
-        static ev_tstamp last_logged;
+        static double last_logged;
         udp_log_failure(session, loop, &last_logged, "no socket to reach");
         udp_session_destroy(session, loop);
         return;
@@ -1182,7 +1175,7 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
 
 #ifndef SOCK_CLOEXEC
     if (set_cloexec(fd) < 0) {
-        static ev_tstamp last_logged;
+        static double last_logged;
         udp_log_failure(session, loop, &last_logged,
                 "cannot set close-on-exec on the socket to");
         close(fd);
@@ -1194,7 +1187,7 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
     /* Set nonblocking */
     int flags = fcntl(fd, F_GETFL, 0);
     if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
-        static ev_tstamp last_logged;
+        static double last_logged;
         udp_log_failure(session, loop, &last_logged,
                 "cannot set O_NONBLOCK on the socket to");
         close(fd);
@@ -1215,7 +1208,7 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
                 session->client_addr_len, &source);
         int on = 1;
         if (setsockopt(fd, SOL_IP, IP_TRANSPARENT, &on, sizeof(on)) < 0) {
-            static ev_tstamp last_logged;
+            static double last_logged;
             udp_log_failure(session, loop, &last_logged,
                     "cannot set IP_TRANSPARENT to reach");
             close(fd);
@@ -1223,7 +1216,7 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
             return;
         }
         if (bind(fd, (struct sockaddr *)&source, source_len) < 0) {
-            static ev_tstamp last_logged;
+            static double last_logged;
             udp_log_failure(session, loop, &last_logged,
                     "cannot bind to the client's address to reach");
             close(fd);
@@ -1234,7 +1227,7 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
     } else if (session->listener->source_address != NULL) {
         if (bind(fd, address_sa(session->listener->source_address),
                 address_sa_len(session->listener->source_address)) < 0) {
-            static ev_tstamp last_logged;
+            static double last_logged;
             udp_log_failure(session, loop, &last_logged,
                     "cannot bind to the source address to reach");
             close(fd);
@@ -1246,7 +1239,7 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
     /* Connect to server (for UDP this sets the default destination) */
     if (connect(fd, (struct sockaddr *)&session->server_addr,
             session->server_addr_len) < 0) {
-        static ev_tstamp last_logged;
+        static double last_logged;
         udp_log_failure(session, loop, &last_logged, "cannot connect to");
         close(fd);
         udp_session_destroy(session, loop);
@@ -1262,7 +1255,7 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
 
         if (getpeername(fd, (struct sockaddr *)&peer, &peer_len) < 0 ||
                 peer_len > sizeof(session->server_addr)) {
-            static ev_tstamp last_logged;
+            static double last_logged;
             udp_log_failure(session, loop, &last_logged,
                     "cannot tell the address of");
             close(fd);
@@ -1277,7 +1270,7 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
      * could make a loop through a dtls listener of this sniproxy */
     if (session->wildcard && !session->transparent &&
             udp_backend_add(session, fd) < 0) {
-        static ev_tstamp last_logged;
+        static double last_logged;
         udp_log_failure(session, loop, &last_logged,
                 "cannot tell the local address used to reach");
         close(fd);
@@ -1288,9 +1281,9 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
     session->server_fd = fd;
     session->state = UDP_CONNECTED;
 
-    ev_io_init(&session->server_watcher, udp_server_cb, fd, EV_READ);
+    loop_io_init(&session->server_watcher, udp_server_cb, fd, LOOP_READ);
     session->server_watcher.data = session;
-    ev_io_start(loop, &session->server_watcher);
+    loop_io_start(loop, &session->server_watcher);
 
     /* Forward the pending datagram */
     if (session->pending_dgram != NULL) {
@@ -1314,13 +1307,13 @@ udp_connect_server(struct UDPSession *session, struct ev_loop *loop) {
 }
 
 static void
-udp_session_idle_cb(struct ev_loop *loop,
-        struct ev_timer *w, int revents __attribute__((unused))) {
+udp_session_idle_cb(struct loop *loop,
+        struct loop_timer *w) {
     struct UDPSession *session = (struct UDPSession *)w->data;
 
     /* Late, as the process stood still: read first what came meanwhile */
-    if (ev_timer_remaining(loop, w) < UDP_DEFAULT_IDLE_TIMEOUT - 1.0) {
-        ev_timer_again(loop, w);
+    if (loop_timer_remaining(loop, w) < UDP_DEFAULT_IDLE_TIMEOUT - 1.0) {
+        loop_timer_again(loop, w);
         return;
     }
 

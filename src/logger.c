@@ -47,7 +47,7 @@
 #include <sys/wait.h>
 #include <poll.h>
 #include <grp.h>
-#include <ev.h>
+#include "loop.h"
 #ifdef __linux__
 #include <sys/prctl.h>
 #endif
@@ -264,11 +264,11 @@ static int logger_priv_recorded = 0;
  * last of them stopped waiting */
 static double logger_control_waited = 0.0;
 static double logger_control_last = 0.0;
-static struct ev_timer logger_health_timer;
-static struct ev_loop *logger_health_loop = NULL;
+static struct loop_timer logger_health_timer;
+static struct loop *logger_health_loop = NULL;
 static uint32_t logger_ping_id = 0;
 static int logger_ping_pending = 0;
-static ev_tstamp logger_ping_sent_at = 0.0;
+static double logger_ping_sent_at = 0.0;
 /* Set when a check found the logger socket full, with the number of
  * messages sent to the logger by then */
 static int logger_ping_blocked = 0;
@@ -285,7 +285,7 @@ static int (*log_forward)(int, const char *, size_t) = NULL;
  * in its place are lost too, and is back to its first value once one
  * answers a ping. */
 #define LOGGER_LOST_CHECK_DELAY 1.0
-static ev_tstamp logger_lost_delay = LOGGER_LOST_CHECK_DELAY;
+static double logger_lost_delay = LOGGER_LOST_CHECK_DELAY;
 
 struct logger_ipc_header;
 
@@ -335,7 +335,7 @@ static void logger_child_unveil(void);
 static int logger_child_open_file(const char *filepath, int dirfd,
         const char *file_basename);
 static void logger_resend_sinks(void);
-static void logger_health_check_cb(struct ev_loop *, struct ev_timer *, int);
+static void logger_health_check_cb(struct loop *, struct loop_timer *);
 static void logger_check_soon(void);
 static void logger_check_in(double);
 static int logger_send_ping(void);
@@ -1714,7 +1714,7 @@ format_log_payload(char *buffer, size_t buffer_len, const char *format,
 
 static size_t
 timestamp(char *dst, size_t dst_len) {
-    /* Uses time() because the ev_loop is not available in the
+    /* Uses time() because the event loop is not available in the
      * logger formatting path without a significant refactor. */
     time_t now = time(NULL);
     static struct {
@@ -1882,10 +1882,10 @@ disable_logger_process(void) {
             helper_report_status(logger_pid, status);
         /* Not a child: a daemon forks its first logger before
          * daemonize(). While it holds its end of the socket the pid is
-         * still its own; init reaps it, and libev a child. */
+         * still its own; init reaps it, and the main process a child. */
         if (wr == 0 || (wr < 0 && errno == ECHILD && peer_alive))
             kill(logger_pid, SIGKILL);
-        /* Otherwise libev already reaped the child, or it is gone;
+        /* Otherwise the child was reaped already, or it is gone;
          * sending SIGKILL to logger_pid would target whatever process
          * the kernel later allocated that PID to. */
         logger_pid = -1;
@@ -2095,7 +2095,7 @@ logger_process_shutdown(void) {
          * and exits. Give it up to a second, so that the last messages,
          * such as the reason for a fatal exit, reach the log, and kill it
          * if it is stuck, on filesystem I/O for instance. ECHILD means
-         * libev already reaped the child, and its PID must not be
+         * the child was reaped already, and its PID must not be
          * signalled, as the kernel may have given it to another process. */
         helper_wait_exit(logger_pid);
     }
@@ -3081,9 +3081,8 @@ logger_health_restart(const char *reason) {
 }
 
 static void
-logger_health_check_cb(struct ev_loop *loop, struct ev_timer *w, int revents) {
+logger_health_check_cb(struct loop *loop, struct loop_timer *w) {
     (void)w;
-    (void)revents;
 
     /* A send failed since the last check, so the logger died or stopped
      * taking messages, which could not be logged then, or its channel broke,
@@ -3094,10 +3093,10 @@ logger_health_check_cb(struct ev_loop *loop, struct ev_timer *w, int revents) {
         return;
     }
 
-    /* After a stall libev runs an overdue repeating timer twice in a row:
+    /* After a stall an overdue repeating timer runs twice in a row:
      * a ping sent a moment ago has had no time to be answered. A send
      * time later than now means the wall clock went back. */
-    ev_tstamp now = ev_now(loop);
+    double now = loop_now(loop);
     if (logger_ping_pending && logger_ping_sent_at > now)
         logger_ping_sent_at = now;
     if (logger_ping_pending &&
@@ -3143,15 +3142,15 @@ logger_check_in(double delay) {
     if (logger_health_loop == NULL)
         return;
 
-    ev_timer_stop(logger_health_loop, &logger_health_timer);
-    ev_timer_set(&logger_health_timer, delay, LOGGER_HEALTH_CHECK_INTERVAL);
-    ev_timer_start(logger_health_loop, &logger_health_timer);
+    loop_timer_stop(logger_health_loop, &logger_health_timer);
+    loop_timer_set(&logger_health_timer, delay, LOGGER_HEALTH_CHECK_INTERVAL);
+    loop_timer_start(logger_health_loop, &logger_health_timer);
 }
 
 static void
 logger_check_soon(void) {
     if (logger_health_loop == NULL ||
-            ev_timer_remaining(logger_health_loop, &logger_health_timer) <=
+            loop_timer_remaining(logger_health_loop, &logger_health_timer) <=
             logger_lost_delay)
         return;
 
@@ -3163,7 +3162,7 @@ logger_check_soon(void) {
 }
 
 void
-logger_start_health_check(struct ev_loop *loop) {
+logger_start_health_check(struct loop *loop) {
     if (logger_health_loop != NULL)
         return;
 
@@ -3172,9 +3171,9 @@ logger_start_health_check(struct ev_loop *loop) {
     logger_ping_blocked = 0;
     logger_ping_id = 0;
 
-    ev_timer_init(&logger_health_timer, logger_health_check_cb,
+    loop_timer_init(&logger_health_timer, logger_health_check_cb,
             LOGGER_HEALTH_CHECK_INTERVAL, LOGGER_HEALTH_CHECK_INTERVAL);
-    ev_timer_start(loop, &logger_health_timer);
+    loop_timer_start(loop, &logger_health_timer);
 }
 
 void
@@ -3182,7 +3181,7 @@ logger_stop_health_check(void) {
     if (logger_health_loop == NULL)
         return;
 
-    ev_timer_stop(logger_health_loop, &logger_health_timer);
+    loop_timer_stop(logger_health_loop, &logger_health_timer);
     logger_health_loop = NULL;
     logger_ping_pending = 0;
 }

@@ -150,7 +150,8 @@ tls_test_SOURCES = tls_test.c \
                    ../src/logger.c \
                    ../src/ipc_crypto.c \
                    ../src/seccomp.c \
-                   ../src/capsicum.c
+                   ../src/capsicum.c \
+                   ../src/loop.c
 
 tls_test_LDADD = $(LIBSSL_LIBS) $(LIBCRYPTO_LIBS) $(LIBSECCOMP_LIBS)
 
@@ -159,7 +160,8 @@ dtls_test_SOURCES = dtls_test.c \
                     ../src/logger.c \
                     ../src/ipc_crypto.c \
                     ../src/seccomp.c \
-                    ../src/capsicum.c
+                    ../src/capsicum.c \
+                    ../src/loop.c
 
 dtls_test_LDADD = $(LIBSSL_LIBS) $(LIBCRYPTO_LIBS) $(LIBSECCOMP_LIBS)
 
@@ -175,7 +177,8 @@ binder_test_SOURCES = binder_test.c \
                       ../src/binder.c \
                       ../src/logger.c \
                       ../src/seccomp.c \
-                      ../src/capsicum.c
+                      ../src/capsicum.c \
+                      ../src/loop.c
 
 binder_test_LDADD = $(LIBSECCOMP_LIBS)
 
@@ -183,7 +186,8 @@ loop_test_SOURCES = loop_test.c \
                     ../src/loop.c
 
 buffer_test_SOURCES = buffer_test.c \
-                      ../src/buffer.c
+                      ../src/buffer.c \
+                      ../src/loop.c
 
 address_test_SOURCES = address_test.c \
                       ../src/address.c
@@ -214,7 +218,8 @@ config_test_SOURCES = config_test.c \
                       ../src/xmpp.c \
                       ../src/minecraft.c \
                       ../src/seccomp.c \
-                      ../src/capsicum.c
+                      ../src/capsicum.c \
+                      ../src/loop.c
 
 config_test_LDADD = $(PCRE2_LIBS) $(LIBSSL_LIBS) $(LIBCRYPTO_LIBS) $(LIBSECCOMP_LIBS)
 
@@ -224,7 +229,8 @@ dot_test_SOURCES = dot_test.c \
                    ../src/logger.c \
                    ../src/ipc_crypto.c \
                    ../src/seccomp.c \
-                   ../src/capsicum.c
+                   ../src/capsicum.c \
+                   ../src/loop.c
 
 dot_test_LDADD = $(LIBSSL_LIBS) $(LIBCRYPTO_LIBS) $(LIBSECCOMP_LIBS)
 
@@ -234,7 +240,8 @@ silent_dns_test_SOURCES = silent_dns_test.c \
                           ../src/logger.c \
                           ../src/ipc_crypto.c \
                           ../src/seccomp.c \
-                          ../src/capsicum.c
+                          ../src/capsicum.c \
+                          ../src/loop.c
 
 silent_dns_test_LDADD = $(LIBSSL_LIBS) $(LIBCRYPTO_LIBS) $(LIBSECCOMP_LIBS)
 
@@ -244,7 +251,8 @@ resolv_test_SOURCES = resolv_test.c \
                       ../src/logger.c \
                       ../src/ipc_crypto.c \
                       ../src/seccomp.c \
-                      ../src/capsicum.c
+                      ../src/capsicum.c \
+                      ../src/loop.c
 
 resolv_test_LDADD = $(LIBSSL_LIBS) $(LIBCRYPTO_LIBS) $(LIBSECCOMP_LIBS)
 
@@ -254,7 +262,8 @@ resolv_fault_test_SOURCES = resolv_fault_test.c \
                             ../src/logger.c \
                             ../src/ipc_crypto.c \
                             ../src/seccomp.c \
-                            ../src/capsicum.c
+                            ../src/capsicum.c \
+                            ../src/loop.c
 
 resolv_fault_test_LDADD = $(LIBSSL_LIBS) $(LIBCRYPTO_LIBS) $(LIBSECCOMP_LIBS)
 
@@ -265,7 +274,8 @@ table_test_SOURCES = table_test.c \
                       ../src/logger.c \
                       ../src/ipc_crypto.c \
                       ../src/seccomp.c \
-                      ../src/capsicum.c
+                      ../src/capsicum.c \
+                      ../src/loop.c
 
 table_test_LDADD = $(PCRE2_LIBS) $(LIBSECCOMP_LIBS)
 
@@ -294,7 +304,8 @@ logger_send_test_SOURCES = logger_send_test.c \
                            failing_ipc_crypto.h \
                            ../src/logger.c \
                            ../src/seccomp.c \
-                           ../src/capsicum.c
+                           ../src/capsicum.c \
+                           ../src/loop.c
 
 logger_send_test_LDADD = $(LIBCRYPTO_LIBS) $(LIBSECCOMP_LIBS)
 

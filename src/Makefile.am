@@ -36,7 +36,6 @@ sniproxy_common_sources = address.c \
                           hostname_sanitize.h \
                           ipc_crypto.c \
                           ipc_crypto.h \
-                          ev_util.h \
                           fd_util.h \
                           listener.c \
                           listener.h \

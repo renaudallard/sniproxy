@@ -382,7 +382,7 @@ What it does not tell:
 ### Prerequisites
 
 - autoconf 2.71 or later and automake
-- libev, libpcre2-8, c-ares, OpenSSL (or LibreSSL) development headers.
+- libpcre2-8, c-ares, OpenSSL (or LibreSSL) development headers.
   sniproxy does not start with OpenSSL in FIPS mode, which has no
   ChaCha20-Poly1305
 - On Linux, libseccomp: optional, but without it the build has no
@@ -416,8 +416,7 @@ refused.
 
 ```sh
 sudo apt-get install build-essential debhelper dpkg-dev fakeroot pkgconf \
-    libev-dev libpcre2-dev libc-ares-dev libssl-dev libbsd-dev \
-    libseccomp-dev
+    libpcre2-dev libc-ares-dev libssl-dev libbsd-dev libseccomp-dev
 dpkg-buildpackage -us -uc -b
 sudo dpkg -i ../sniproxy_<version>_<arch>.deb
 ```
@@ -428,7 +427,7 @@ The build runs autoreconf itself, so there is no need for `autogen.sh`.
 
 ```sh
 doas apk add build-base abuild autoconf automake libtool pkgconf \
-    libev-dev pcre2-dev c-ares-dev openssl-dev libbsd-dev libseccomp-dev
+    pcre2-dev c-ares-dev openssl-dev libbsd-dev libseccomp-dev
 doas addgroup "$USER" abuild # then log in again
 abuild-keygen -a -i -n
 ./autogen.sh && ./configure && make dist
@@ -449,8 +448,8 @@ does.
 
 ```sh
 sudo dnf install gcc make rpm-build autoconf automake curl gettext-devel \
-    libev-devel pcre2-devel c-ares-devel openssl-devel libbsd-devel \
-    libseccomp-devel systemd-rpm-macros
+    pcre2-devel c-ares-devel openssl-devel libbsd-devel libseccomp-devel \
+    systemd-rpm-macros
 ./autogen.sh && ./configure && make dist
 rpmbuild --define "_sourcedir $(pwd)" -ba redhat/sniproxy.spec
 sudo dnf install ~/rpmbuild/RPMS/<arch>/sniproxy-<version>-1.<dist>.<arch>.rpm
@@ -463,7 +462,7 @@ that `configure.ac` requires.
 ### FreeBSD
 
 ```sh
-pkg install autoconf automake libtool pkgconf libev pcre2 c-ares
+pkg install autoconf automake libtool pkgconf pcre2 c-ares
 ./autogen.sh && ./configure LDFLAGS="-L/usr/local/lib" CPPFLAGS="-I/usr/local/include" && make
 sudo make install
 sudo cp scripts/sniproxy.rc /usr/local/etc/rc.d/sniproxy
@@ -492,10 +491,10 @@ their IPC descriptors; the binder is not confined.
 ### macOS (best effort)
 
 ```sh
-brew install libev pcre2 c-ares openssl autoconf automake
+brew install pcre2 c-ares openssl autoconf automake
 ./autogen.sh
 inc= lib=
-for dep in libev pcre2 c-ares openssl; do
+for dep in pcre2 c-ares openssl; do
     inc="$inc -I$(brew --prefix $dep)/include"
     lib="$lib -L$(brew --prefix $dep)/lib"
 done
@@ -543,7 +542,7 @@ user daemon
 group daemon
 pidfile /var/run/sniproxy.pid
 
-# Let libev batch I/O readiness and timer wakeups (seconds). A
+# Let the event loop batch I/O readiness and timer wakeups (seconds). A
 # non-zero io_collect_interval delays every read by at least one
 # clock tick, 10 ms on OpenBSD; its default is 0.
 io_collect_interval      0
@@ -1130,8 +1129,8 @@ allows, when that is 4096 or more.
 
 ## Performance
 
-- **Event-driven I/O** via libev; thousands of concurrent connections per
-  process.
+- **Event-driven I/O** over epoll on Linux and kqueue elsewhere;
+  thousands of concurrent connections per process.
 - **Per-connection buffers**: each connection starts with a 16 KiB
   client buffer and a 32 KiB server buffer, which grow on demand up to
   the configured caps. Idle buffers shrink back, the client one down to
@@ -1437,7 +1436,6 @@ imlonghao, Christopher Galtenberg, Bram Gotink, Arni Birgisson.
 
 Built on:
 
-- [libev](http://software.schmorp.de/pkg/libev.html): event loop
 - [PCRE2](https://www.pcre.org/): regular expressions
 - [c-ares](https://c-ares.org): asynchronous DNS
 - [OpenSSL](https://www.openssl.org/) or [LibreSSL](https://www.libressl.org/):

@@ -564,7 +564,7 @@ print_parse_position(FILE *file, const char *filename) {
 }
 
 struct Config *
-init_config(const char *filename, struct ev_loop *loop, int fatal_on_perm_error) {
+init_config(const char *filename, struct loop *loop, int fatal_on_perm_error) {
     struct Config *config = calloc(1, sizeof(struct Config));
     if (config == NULL) {
         err("%s: malloc", __func__);
@@ -835,7 +835,7 @@ table_serves_port_listener(const struct Config *config,
 }
 
 void
-free_config(struct Config *config, struct ev_loop *loop) {
+free_config(struct Config *config, struct loop *loop) {
     free(config->filename);
     free(config->user);
     free(config->group);
@@ -875,7 +875,7 @@ config_apply_settings(struct Config *config) {
 }
 
 void
-reload_config(struct Config *config, struct ev_loop *loop) {
+reload_config(struct Config *config, struct loop *loop) {
     notice("reloading configuration from %s", config->filename);
 
     struct Config *new_config = init_config(config->filename, loop, 0);

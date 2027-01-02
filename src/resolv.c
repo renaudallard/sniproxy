@@ -36,7 +36,7 @@
 #include <stdint.h>
 #include <limits.h>
 #include <sys/wait.h>
-#include <ev.h>
+#include "loop.h"
 #include <time.h>
 #include <sys/time.h>
 #include <strings.h>
@@ -74,7 +74,6 @@
 #include "resolv.h"
 #include "address.h"
 #include "logger.h"
-#include "ev_util.h"
 #include "fd_util.h"
 #include "ipc_crypto.h"
 #include "seccomp_filter.h"
@@ -142,8 +141,8 @@ struct ResolverPending {
     struct ResolverPending *next_unsent;
     int unsent;             /* waiting for room on the IPC socket */
     /* Times on monotonic_now() */
-    ev_tstamp asked;        /* when the first client asked */
-    ev_tstamp answered;     /* when answered early, see resolver_answered */
+    double asked;        /* when the first client asked */
+    double answered;     /* when answered early, see resolver_answered */
     int ask_mode;           /* resolv_mode, or for the only family needed */
 };
 
@@ -180,7 +179,7 @@ struct ResolverChildDotSocket {
     int base_events;
     int handshake_events;
     int failed;
-    ev_tstamp waiting;      /* since when nothing came back, or 0 */
+    double waiting;      /* since when nothing came back, or 0 */
 #ifdef RESOLVER_DOT_CHECK_ANSWERS
     uint8_t *in;            /* read, and not yet passed to c-ares */
     size_t in_len;
@@ -264,17 +263,17 @@ resolver_find_pending_host(const char *hostname, size_t len, int mode, uint32_t 
     return NULL;
 }
 
-static struct ev_io resolver_ipc_watcher;
+/* Waits for answers, and for room while there are queries to send */
+static struct loop_io resolver_ipc_watcher;
 /* Queries not sent yet because the IPC socket was full, oldest first */
 static struct ResolverPending *resolver_unsent_head = NULL;
 static struct ResolverPending **resolver_unsent_tail = &resolver_unsent_head;
-static struct ev_io resolver_write_watcher;
 /* Some systems, macOS 15 among them, report a full AF_UNIX datagram
- * socket as writable, so a write watcher that sends nothing gives way
- * to a timer rather than spin. */
+ * socket as writable, so a socket found writable that takes nothing gives
+ * way to a timer rather than spin. */
 #define RESOLVER_SEND_RETRY_DELAY 0.01
-static struct ev_timer resolver_send_retry_timer;
-static struct ev_loop *resolver_loop_ref = NULL;
+static struct loop_timer resolver_send_retry_timer;
+static struct loop *resolver_loop_ref = NULL;
 static char **resolver_saved_nameservers = NULL;
 static char **resolver_saved_search = NULL;
 static int resolver_saved_dnssec_mode = DEFAULT_DNSSEC_VALIDATION_MODE;
@@ -285,7 +284,7 @@ static int resolver_saved_mode = RESOLV_MODE_IPV4_ONLY;
 static struct stat resolver_saved_conf;
 
 /* Frames of the resolver that did nothing, and the second they came in */
-static ev_tstamp useless_second;
+static double useless_second;
 static unsigned int useless_frames;
 
 static int resolver_restart_in_progress = 0;
@@ -296,7 +295,7 @@ static int resolver_restart_in_progress = 0;
  * keep dying, and is back to the first one after a child lived. */
 #define RESOLVER_RESTART_RETRY_DELAY 1.0
 #define RESOLVER_RESTART_MAX_DELAY 30.0
-static ev_tstamp resolver_restart_delay = RESOLVER_RESTART_RETRY_DELAY;
+static double resolver_restart_delay = RESOLVER_RESTART_RETRY_DELAY;
 static struct timespec resolver_last_restart;
 /* How long the child waits for room on the IPC socket before giving up on
  * a result frame: at most TIMEOUT without progress and TOTAL in all. It
@@ -304,7 +303,7 @@ static struct timespec resolver_last_restart;
 #define RESOLVER_CHILD_SEND_TIMEOUT_MS 1000
 #define RESOLVER_CHILD_SEND_TOTAL_MS 5000
 #define RESOLVER_CHILD_SEND_PAUSE_MS 10
-static struct ev_timer resolver_restart_timer;
+static struct loop_timer resolver_restart_timer;
 static int resolver_restart_timer_active = 0;
 /* A query no client waits for any more is kept until the child answers
  * it, so that it still counts against the DNS limits. One whose answer
@@ -319,10 +318,10 @@ static int resolver_restart_timer_active = 0;
 /* A query answered on its first address family only, whose lookup is never
  * reported done, is dropped this long after that answer */
 #define RESOLVER_ANSWERED_TIMEOUT 60.0
-static struct ev_timer resolver_overdue_timer;
+static struct loop_timer resolver_overdue_timer;
 static int resolver_overdue_timer_active = 0;
 /* When the child last sent something, or was started */
-static ev_tstamp resolver_heard = 0.0;
+static double resolver_heard = 0.0;
 /* Queries answered while the child still looks up their other address
  * family, linked by next_host: kept until it reports the lookup done, so
  * that they still count against the DNS limits */
@@ -333,7 +332,7 @@ static struct ResolverPending *resolver_pending_restart_list = NULL;
 static struct ResolverDotServer *child_dot_servers = NULL;
 static size_t child_dot_server_count = 0;
 static SSL_CTX *child_dot_ssl_ctx = NULL;
-static ev_tstamp child_dot_ssl_ctx_made;
+static double child_dot_ssl_ctx_made;
 /* The certificate authorities are read again after a certificate did not
  * verify, but no sooner than this after the last time */
 #define RESOLVER_DOT_CA_INTERVAL 5.0
@@ -359,13 +358,13 @@ static const char *resolver_cadir_fallbacks[] = {
 /* Parent-side helpers */
 static int resolver_send_message(uint32_t type, uint32_t id,
         const void *payload, size_t payload_len);
-static void resolver_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents);
+static void resolver_ipc_cb(struct loop *loop, struct loop_io *w, int revents);
 static int resolver_process_datagram(const uint8_t *buffer, ssize_t len);
 static int resolver_handle_result(uint32_t id, const uint8_t *payload, size_t payload_len);
 static int resolver_handle_early_result(uint32_t, const uint8_t *, size_t);
 static int resolver_handle_done(uint32_t);
 static int resolver_handle_log(uint32_t, const uint8_t *, size_t);
-static int resolver_frame_useless(struct ev_loop *);
+static int resolver_frame_useless(struct loop *);
 static int resolver_child_forward_log(int, const char *, size_t);
 static int resolver_emit_query(struct ResolverPending *pending);
 static int resolver_submit_query(struct ResolverPending *pending);
@@ -391,10 +390,10 @@ struct ResolverChildQuery;
 static void resolver_child_main(int sockfd, char **nameservers,
         char **search_domains, int default_mode, int dnssec_mode,
         unsigned int cache_ttl) __attribute__((noreturn));
-static void resolver_child_setup_dns(struct ev_loop *loop, char **nameservers,
+static void resolver_child_setup_dns(struct loop *loop, char **nameservers,
         char **search_domains, int dnssec_mode, unsigned int cache_ttl);
-static void resolver_child_shutdown_dns(struct ev_loop *loop);
-static void resolver_child_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents);
+static void resolver_child_shutdown_dns(struct loop *loop);
+static void resolver_child_ipc_cb(struct loop *loop, struct loop_io *w, int revents);
 static void resolver_child_submit_query(uint32_t id, int mode,
         uint32_t affinity_seed, const char *hostname, size_t hostname_len);
 static void resolver_child_send_result(uint32_t id, const struct Address *address, int status);
@@ -402,17 +401,16 @@ static void resolver_child_send_answer(uint32_t, uint32_t,
         const struct Address *, int);
 static int resolver_child_send(uint32_t, uint32_t, const uint8_t *, size_t);
 static void resolver_child_free_query(struct ResolverChildQuery *query);
-static void resolver_child_dns_timeout_cb(struct ev_loop *loop, struct ev_timer *w, int revents);
-static void resolver_child_dot_apply_cb(struct ev_loop *loop, struct ev_timer *w, int revents);
+static void resolver_child_dns_timeout_cb(struct loop *loop, struct loop_timer *w);
+static void resolver_child_dot_apply_cb(struct loop *loop, struct loop_timer *w);
 static void resolver_child_use_dot_socket_functions(void);
-static void resolver_child_schedule_timeout(struct ev_loop *loop);
+static void resolver_child_schedule_timeout(struct loop *loop);
 static void resolver_child_dot_drop_silent(void);
-static void resolver_child_tcp_silent_cb(struct ev_loop *, struct ev_timer *,
-        int);
-static void resolver_child_cares_io_cb(struct ev_loop *loop, struct ev_io *w, int revents);
+static void resolver_child_tcp_silent_cb(struct loop *, struct loop_timer *);
+static void resolver_child_cares_io_cb(struct loop *loop, struct loop_io *w, int revents);
 static void resolver_child_process_fd(ares_socket_t read_fd, ares_socket_t write_fd);
 static void resolver_child_sock_state_cb(void *data, ares_socket_t socket_fd, int readable, int writable);
-static void resolver_child_watch_fd(struct ev_loop *loop, ares_socket_t fd, int events);
+static void resolver_child_watch_fd(struct loop *loop, ares_socket_t fd, int events);
 static void resolver_child_process_callback(struct ResolverChildQuery *query,
         int family);
 static void resolver_child_maybe_process_callback(struct ResolverChildQuery *query);
@@ -427,7 +425,7 @@ static int resolver_child_process_nameservers(char **nameservers, char ***proces
 static void resolver_child_exit(int status) __attribute__((noreturn));
 static void resolver_child_free_processed_nameservers(char **list);
 static int resolver_child_apply_nameservers(char **processed);
-static size_t resolver_child_start_dot_bootstrap(struct ev_loop *loop);
+static size_t resolver_child_start_dot_bootstrap(struct loop *loop);
 static void resolver_child_dot_lookup_cb(void *arg, int status, int timeouts,
         struct ares_addrinfo *result);
 static void resolver_child_free_dot_servers(void);
@@ -451,22 +449,22 @@ static const struct ares_socket_functions resolver_child_dot_socket_functions;
 
 static int child_default_resolv_mode = RESOLV_MODE_IPV4_ONLY;
 static int child_sock = -1;
-static struct ev_loop *child_loop = NULL;
+static struct loop *child_loop = NULL;
 static ares_channel child_channel = NULL;
 /* For a name sent with a final dot, such as one a client asked a '*'
  * entry for: looked up as it is, never with the search domains */
 static ares_channel child_channel_as_is = NULL;
 static int child_shutting_down = 0;
 static int child_stopping = 0;
-static struct ev_io child_ipc_watcher;
-static struct ev_timer child_dns_timeout_watcher;
-static struct ev_timer child_dot_apply_timer;
+static struct loop_io child_ipc_watcher;
+static struct loop_timer child_dns_timeout_watcher;
+static struct loop_timer child_dot_apply_timer;
 /* One per socket c-ares asked to watch, with no fixed limit: c-ares 1.34.6
  * opens a new UDP socket for each query sent to a server that has failed.
  * They are in lists by descriptor, as there may be thousands. */
 struct resolver_child_cares_io {
-    struct ev_io watcher;
-    struct ev_timer silent; /* since when an answer over TCP is waited for */
+    struct loop_io watcher;
+    struct loop_timer silent; /* since when an answer over TCP is waited for */
     int tcp;                /* without TLS, which has a check of its own */
     ares_socket_t fd;
     int events;
@@ -548,7 +546,7 @@ resolver_stat_conf(struct stat *st) {
 }
 
 int
-resolv_init(struct ev_loop *loop, char **nameservers, char **search, int mode,
+resolv_init(struct loop *loop, char **nameservers, char **search, int mode,
         int dnssec_mode, unsigned int cache_ttl) {
     int sockets[2];
     /* Use SOCK_SEQPACKET for message boundaries with reliable delivery.
@@ -689,8 +687,8 @@ resolv_init(struct ev_loop *loop, char **nameservers, char **search, int mode,
         resolv_parent_capsicum_limit_rights();
 #endif
 
-    ev_io_init(&resolver_ipc_watcher, resolver_ipc_cb, resolver_sock, EV_READ);
-    ev_io_start(loop, &resolver_ipc_watcher);
+    loop_io_init(&resolver_ipc_watcher, resolver_ipc_cb, resolver_sock, LOOP_READ);
+    loop_io_start(loop, &resolver_ipc_watcher);
 
     return resolver_sock;
 
@@ -711,20 +709,18 @@ resolv_parent_capsicum_limit_rights(void) {
 }
 
 void
-resolv_shutdown(struct ev_loop *loop) {
+resolv_shutdown(struct loop *loop) {
     resolver_cancel_scheduled_restart();
     if (resolver_overdue_timer_active) {
-        ev_timer_stop(loop, &resolver_overdue_timer);
+        loop_timer_stop(loop, &resolver_overdue_timer);
         resolver_overdue_timer_active = 0;
     }
-    /* Unconditionally: the socket may already be closed */
-    ev_io_stop(loop, &resolver_write_watcher);
-    ev_timer_stop(loop, &resolver_send_retry_timer);
+    loop_timer_stop(loop, &resolver_send_retry_timer);
 
     int restarting = resolver_restart_in_progress;
 
     if (resolver_sock >= 0) {
-        ev_io_stop(loop, &resolver_ipc_watcher);
+        loop_io_stop(loop, &resolver_ipc_watcher);
         /* A datagram socket, used where there is no SOCK_SEQPACKET as on
          * macOS, does not tell the child that this end is closed. A socket
          * being replaced may be dead. */
@@ -748,8 +744,8 @@ resolv_shutdown(struct ev_loop *loop) {
              * one still looking up the hostname of a dot:// nameserver,
              * does not see the closed socket yet. Signal it so shutdown
              * does not wait for that lookup to end. One being
-             * replaced is killed outright and reaped by the child
-             * watcher: a child that closed its socket and ignores SIGTERM
+             * replaced is killed outright and reaped when SIGCHLD
+             * comes: a child that closed its socket and ignores SIGTERM
              * must not keep the main loop waiting for it. */
             if (restarting) {
                 kill(resolver_pid, SIGKILL);
@@ -904,13 +900,12 @@ resolv_cancel(struct ResolvQuery *handle) {
 /* Give up the queries left unanswered, or never reported done, for too
  * long, and stop checking once none is left */
 static void
-resolver_overdue_cb(struct ev_loop *loop, struct ev_timer *w,
-        int revents __attribute__((unused))) {
+resolver_overdue_cb(struct loop *loop, struct loop_timer *w) {
     /* The next check comes after the answers that wait are read */
-    if (io_waits(loop, &resolver_ipc_watcher, EV_READ))
+    if (loop_io_ready(loop, &resolver_ipc_watcher, LOOP_READ))
         return;
 
-    ev_tstamp now = monotonic_now();
+    double now = monotonic_now();
     struct ResolverPending *expired = NULL;
     struct ResolverPending *unanswered = NULL;
     int remaining = 0;
@@ -974,7 +969,7 @@ resolver_overdue_cb(struct ev_loop *loop, struct ev_timer *w,
     resolver_free_pending_list(unanswered, 1);
 
     if (!remaining) {
-        ev_timer_stop(loop, w);
+        loop_timer_stop(loop, w);
         resolver_overdue_timer_active = 0;
     }
     if (silent) {
@@ -989,9 +984,9 @@ resolver_watch_overdue(void) {
     if (resolver_overdue_timer_active)
         return;
 
-    ev_timer_init(&resolver_overdue_timer, resolver_overdue_cb,
+    loop_timer_init(&resolver_overdue_timer, resolver_overdue_cb,
             RESOLVER_OVERDUE_CHECK, RESOLVER_OVERDUE_CHECK);
-    ev_timer_start(resolver_loop_ref, &resolver_overdue_timer);
+    loop_timer_start(resolver_loop_ref, &resolver_overdue_timer);
     resolver_overdue_timer_active = 1;
 }
 
@@ -1057,13 +1052,11 @@ resolver_send_message(uint32_t type, uint32_t id, const void *payload, size_t pa
     return -1;
 }
 
-static void
-resolver_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
+/* Read what the resolver process sent. Returns 0 when it was replaced
+ * meanwhile. */
+static int
+resolver_ipc_read(struct loop *loop, struct loop_io *w) {
     int reset = 0;
-
-    (void)watch_failed(loop, w, revents);
-    if (!(revents & EV_READ))
-        return;
 
     /* A bounded batch: the watcher is level triggered, so the rest is read
      * on the next loop pass, after the other events. A child flooding the
@@ -1087,19 +1080,19 @@ resolver_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
             int saved_errno = reset ? ECONNRESET : errno;
             err("resolver recv failed: %s", strerror(saved_errno));
             resolver_restart(0);
-            break;
+            return 0;
         }
 
         if (len == 0) {
             warn("resolver socket closed by child");
-            ev_io_stop(loop, w);
+            loop_io_stop(loop, w);
             if (resolver_sock >= 0) {
                 close(resolver_sock);
                 resolver_sock = -1;
             }
             /* Child exited unexpectedly */
             resolver_restart(0);
-            break;
+            return 0;
         }
 
         resolver_heard = monotonic_now();
@@ -1109,7 +1102,7 @@ resolver_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
         if (ipc_crypto_open(&resolver_ipc_crypto, buffer, (size_t)len, plain,
                     sizeof(plain), &plain_len) < 0) {
             resolver_restart(0);
-            return;
+            return 0;
         }
         int useful = resolver_process_datagram(plain, (ssize_t)plain_len);
 
@@ -1118,16 +1111,33 @@ resolver_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
                     "answer nothing; replacing it",
                     RESOLVER_USELESS_FRAMES_PER_SECOND);
             resolver_restart(0);
-            return;
+            return 0;
         }
     }
+
+    return 1;
+}
+
+/* What waits to be read comes first: a resolver process that is gone has
+ * left its answers and its last messages there, and a send that fails has
+ * it replaced and them thrown away. */
+static void
+resolver_ipc_cb(struct loop *loop, struct loop_io *w, int revents) {
+    pid_t pid = resolver_pid;
+
+    if (revents & LOOP_READ)
+        (void)resolver_ipc_read(loop, w);
+    /* Not to the process that took its place: its socket has just been
+     * made, and may have the number of the old one */
+    if ((revents & LOOP_WRITE) && resolver_pid == pid && resolver_sock >= 0)
+        resolver_send_unsent();
 }
 
 /* Counts a frame of the child that did nothing, and says whether there
  * were too many of them in the last second */
 static int
-resolver_frame_useless(struct ev_loop *loop) {
-    ev_tstamp now = ev_now(loop);
+resolver_frame_useless(struct loop *loop) {
+    double now = loop_now(loop);
 
     if (now < useless_second || now - useless_second >= 1.0) {
         useless_second = now;
@@ -1350,39 +1360,37 @@ resolver_emit_query(struct ResolverPending *pending) {
 }
 
 static void
-resolver_send_unsent_io_cb(struct ev_loop *loop __attribute__((unused)),
-        struct ev_io *w __attribute__((unused)),
-        int revents __attribute__((unused))) {
+resolver_send_unsent_timer_cb(struct loop *loop __attribute__((unused)),
+        struct loop_timer *w __attribute__((unused))) {
     resolver_send_unsent();
 }
 
+/* Whether the IPC socket is also waited on for room to send */
 static void
-resolver_send_unsent_timer_cb(struct ev_loop *loop __attribute__((unused)),
-        struct ev_timer *w __attribute__((unused)),
-        int revents __attribute__((unused))) {
-    resolver_send_unsent();
+resolver_wait_room(int wait) {
+    if (loop_io_active(&resolver_ipc_watcher))
+        loop_io_events(resolver_loop_ref, &resolver_ipc_watcher,
+                wait ? LOOP_READ | LOOP_WRITE : LOOP_READ);
 }
 
-/* Wait for room on the IPC socket: through the write watcher, or through
- * the retry timer once the watcher fired without anything getting out. */
+/* Wait for room on the IPC socket: through its watcher, or through the
+ * retry timer once the socket was found writable without anything getting
+ * out. */
 static void
 resolver_wait_unsent(int use_timer) {
     if (resolver_sock < 0)
         return;
 
     if (use_timer) {
-        ev_io_stop(resolver_loop_ref, &resolver_write_watcher);
-        if (!ev_is_active(&resolver_send_retry_timer)) {
-            ev_timer_init(&resolver_send_retry_timer,
+        resolver_wait_room(0);
+        if (!loop_timer_active(&resolver_send_retry_timer)) {
+            loop_timer_init(&resolver_send_retry_timer,
                     resolver_send_unsent_timer_cb,
                     RESOLVER_SEND_RETRY_DELAY, 0.0);
-            ev_timer_start(resolver_loop_ref, &resolver_send_retry_timer);
+            loop_timer_start(resolver_loop_ref, &resolver_send_retry_timer);
         }
-    } else if (!ev_is_active(&resolver_write_watcher) &&
-            !ev_is_active(&resolver_send_retry_timer)) {
-        ev_io_init(&resolver_write_watcher, resolver_send_unsent_io_cb,
-                resolver_sock, EV_WRITE);
-        ev_io_start(resolver_loop_ref, &resolver_write_watcher);
+    } else if (!loop_timer_active(&resolver_send_retry_timer)) {
+        resolver_wait_room(1);
     }
 }
 
@@ -1448,8 +1456,8 @@ resolver_send_unsent(void) {
 
     if (resolver_unsent_head == NULL) {
         resolver_unsent_tail = &resolver_unsent_head;
-        ev_io_stop(resolver_loop_ref, &resolver_write_watcher);
-        ev_timer_stop(resolver_loop_ref, &resolver_send_retry_timer);
+        resolver_wait_room(0);
+        loop_timer_stop(resolver_loop_ref, &resolver_send_retry_timer);
     } else if (rc > 0) {
         resolver_wait_unsent(sent == 0);
     }
@@ -1635,9 +1643,8 @@ resolver_fail_pending_restart_list(void) {
 
 
 static void
-resolver_restart_timer_cb(struct ev_loop *loop, struct ev_timer *w,
-        int revents __attribute__((unused))) {
-    ev_timer_stop(loop, w);
+resolver_restart_timer_cb(struct loop *loop, struct loop_timer *w) {
+    loop_timer_stop(loop, w);
     resolver_restart_timer_active = 0;
 
     /* resolver_restart() reports the reason and schedules the next attempt
@@ -1650,9 +1657,9 @@ resolver_schedule_restart(void) {
     if (resolver_restart_timer_active)
         return;
 
-    ev_timer_init(&resolver_restart_timer, resolver_restart_timer_cb,
+    loop_timer_init(&resolver_restart_timer, resolver_restart_timer_cb,
             resolver_restart_delay, 0.0);
-    ev_timer_start(resolver_loop_ref, &resolver_restart_timer);
+    loop_timer_start(resolver_loop_ref, &resolver_restart_timer);
     resolver_restart_timer_active = 1;
 
     resolver_restart_delay *= 2;
@@ -1665,7 +1672,7 @@ resolver_cancel_scheduled_restart(void) {
     if (!resolver_restart_timer_active)
         return;
 
-    ev_timer_stop(resolver_loop_ref, &resolver_restart_timer);
+    loop_timer_stop(resolver_loop_ref, &resolver_restart_timer);
     resolver_restart_timer_active = 0;
 }
 
@@ -1831,9 +1838,9 @@ resolver_child_main(int sockfd, char **nameservers, char **search_domains,
                 strerror(errno));
 #endif
 
-    child_loop = ev_loop_new(EVFLAG_AUTO | EVFLAG_NOENV);
+    child_loop = loop_new();
     if (child_loop == NULL) {
-        err("resolver child: ev_loop_new failed");
+        err("resolver child: no memory for the event loop");
         resolver_child_exit(EXIT_FAILURE);
     }
 
@@ -1854,7 +1861,7 @@ resolver_child_main(int sockfd, char **nameservers, char **search_domains,
     }
 #endif
 
-    ev_io_init(&child_ipc_watcher, resolver_child_ipc_cb, child_sock, EV_READ);
+    loop_io_init(&child_ipc_watcher, resolver_child_ipc_cb, child_sock, LOOP_READ);
 
     /* Install seccomp filter after all initialization is complete */
     if (seccomp_available()) {
@@ -1879,35 +1886,37 @@ resolver_child_main(int sockfd, char **nameservers, char **search_domains,
     /* Queries from the main process are read once the nameservers are
      * set, which waits for any DoT server names to be looked up. */
     if (resolver_child_start_dot_bootstrap(child_loop) == 0)
-        ev_io_start(child_loop, &child_ipc_watcher);
+        loop_io_start(child_loop, &child_ipc_watcher);
 
-    if (!child_stopping)
-        ev_run(child_loop, 0);
+    int failed = !child_stopping && loop_run(child_loop, 0) < 0;
+
+    if (failed)
+        err("resolver child: the event loop failed: %s", strerror(errno));
 
     child_shutting_down = 1;
     resolver_child_shutdown_dns(child_loop);
     ares_library_cleanup();
 
-    ev_io_stop(child_loop, &child_ipc_watcher);
+    loop_io_stop(child_loop, &child_ipc_watcher);
     logger_forward_to_parent(NULL);
     close(child_sock);
 
-    ev_loop_destroy(child_loop);
+    loop_free(child_loop);
 
-    resolver_child_exit(EXIT_SUCCESS);
+    resolver_child_exit(failed ? EXIT_FAILURE : EXIT_SUCCESS);
 }
 
-/* End the event loop. It may not have started yet, and would forget an
- * ev_break() then. */
+/* End the event loop. It may not have started yet, and would forget that
+ * it was stopped then. */
 static void
 resolver_child_stop(void) {
     child_stopping = 1;
     if (child_loop != NULL)
-        ev_break(child_loop, EVBREAK_ALL);
+        loop_stop(child_loop);
 }
 
 static void
-resolver_child_setup_dns(struct ev_loop *loop, char **nameservers,
+resolver_child_setup_dns(struct loop *loop, char **nameservers,
         char **search_domains, int dnssec_mode, unsigned int cache_ttl) {
     struct ares_options options;
 #if ARES_VERSION >= 0x011500 && ARES_VERSION < 0x011700
@@ -2036,12 +2045,12 @@ resolver_child_setup_dns(struct ev_loop *loop, char **nameservers,
     if (child_dot_server_count > 0 && !lookups_needed)
         resolver_child_use_dot_socket_functions();
 
-    ev_timer_init(&child_dns_timeout_watcher, resolver_child_dns_timeout_cb, 0.0, 0.0);
-    ev_timer_init(&child_dot_apply_timer, resolver_child_dot_apply_cb, 0.0, 0.0);
+    loop_timer_init(&child_dns_timeout_watcher, resolver_child_dns_timeout_cb, 0.0, 0.0);
+    loop_timer_init(&child_dot_apply_timer, resolver_child_dot_apply_cb, 0.0, 0.0);
 }
 
 static void
-resolver_child_shutdown_dns(struct ev_loop *loop) {
+resolver_child_shutdown_dns(struct loop *loop) {
     resolver_child_free_processed_nameservers(child_pending_nameservers);
     child_pending_nameservers = NULL;
 
@@ -2050,17 +2059,17 @@ resolver_child_shutdown_dns(struct ev_loop *loop) {
 
         while ((io = SLIST_FIRST(&child_dns_watchers[i])) != NULL) {
             SLIST_REMOVE_HEAD(&child_dns_watchers[i], entries);
-            ev_io_stop(loop, &io->watcher);
-            ev_timer_stop(loop, &io->silent);
+            loop_io_stop(loop, &io->watcher);
+            loop_timer_stop(loop, &io->silent);
             free(io);
         }
     }
 
-    if (ev_is_active(&child_dns_timeout_watcher))
-        ev_timer_stop(loop, &child_dns_timeout_watcher);
+    if (loop_timer_active(&child_dns_timeout_watcher))
+        loop_timer_stop(loop, &child_dns_timeout_watcher);
 
-    if (ev_is_active(&child_dot_apply_timer))
-        ev_timer_stop(loop, &child_dot_apply_timer);
+    if (loop_timer_active(&child_dot_apply_timer))
+        loop_timer_stop(loop, &child_dot_apply_timer);
 
     if (child_channel != NULL) {
         /* ares_destroy will invoke callbacks for all pending queries,
@@ -2081,9 +2090,9 @@ resolver_child_shutdown_dns(struct ev_loop *loop) {
 }
 
 static void
-resolver_child_ipc_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
-    (void)watch_failed(loop, w, revents);
-    if (!(revents & EV_READ))
+resolver_child_ipc_cb(struct loop *loop __attribute__((unused)),
+        struct loop_io *w, int revents) {
+    if (!(revents & LOOP_READ))
         return;
 
     for (;;) {
@@ -2378,9 +2387,9 @@ resolver_child_send(uint32_t type, uint32_t id, const uint8_t *payload,
 
 static int
 resolver_child_forward_log(int priority, const char *text, size_t len) {
-    static ev_tstamp second;
+    static double second;
     static unsigned int sent;
-    ev_tstamp now = monotonic_now();
+    double now = monotonic_now();
 
     if (child_sock < 0 || len > RESOLVER_IPC_MAX_PAYLOAD)
         return -1;
@@ -2410,31 +2419,39 @@ resolver_child_free_query(struct ResolverChildQuery *query) {
 }
 
 static void
-resolver_child_tcp_wait(struct ev_loop *loop,
+resolver_child_tcp_wait(struct loop *loop,
         struct resolver_child_cares_io *io) {
-    if (!io->tcp || ev_is_active(&io->silent))
+    if (!io->tcp || loop_timer_active(&io->silent))
         return;
 
-    ev_timer_set(&io->silent, RESOLVER_SILENT_TIMEOUT, 0.0);
-    ev_timer_start(loop, &io->silent);
+    loop_timer_set(&io->silent, RESOLVER_SILENT_TIMEOUT, 0.0);
+    loop_timer_start(loop, &io->silent);
+}
+
+static struct resolver_child_cares_io *
+resolver_child_watched(ares_socket_t fd) {
+    struct resolver_child_cares_io *io;
+
+    SLIST_FOREACH(io, &child_dns_watchers[(size_t)fd % DNS_WATCHER_LISTS],
+            entries)
+        if (io->fd == fd)
+            break;
+
+    return io;
 }
 
 static void
-resolver_child_watch_fd(struct ev_loop *loop, ares_socket_t fd, int events) {
+resolver_child_watch_fd(struct loop *loop, ares_socket_t fd, int events) {
     struct dns_watcher_list *list =
             &child_dns_watchers[(size_t)fd % DNS_WATCHER_LISTS];
-    struct resolver_child_cares_io *io;
-
-    SLIST_FOREACH(io, list, entries)
-        if (io->fd == fd)
-            break;
+    struct resolver_child_cares_io *io = resolver_child_watched(fd);
 
     if (events == 0) {
         if (io != NULL) {
             /* May run from this watcher's own callback, which does not
              * touch the watcher after c-ares returns. */
-            ev_io_stop(loop, &io->watcher);
-            ev_timer_stop(loop, &io->silent);
+            loop_io_stop(loop, &io->watcher);
+            loop_timer_stop(loop, &io->silent);
             SLIST_REMOVE(list, io, resolver_child_cares_io, entries);
             free(io);
         }
@@ -2451,14 +2468,14 @@ resolver_child_watch_fd(struct ev_loop *loop, ares_socket_t fd, int events) {
         }
         io->fd = fd;
         io->events = events;
-        ev_io_init(&io->watcher, resolver_child_cares_io_cb, fd, events);
+        loop_io_init(&io->watcher, resolver_child_cares_io_cb, fd, events);
         io->watcher.data = io;
-        ev_io_start(loop, &io->watcher);
+        loop_io_start(loop, &io->watcher);
         SLIST_INSERT_HEAD(list, io, entries);
 
         int type = 0;
         socklen_t len = sizeof(type);
-        ev_timer_init(&io->silent, resolver_child_tcp_silent_cb, 0.0, 0.0);
+        loop_timer_init(&io->silent, resolver_child_tcp_silent_cb, 0.0, 0.0);
         io->silent.data = io;
         io->tcp = resolver_child_dot_socket_get(fd) == NULL &&
                 getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &len) == 0 &&
@@ -2468,22 +2485,20 @@ resolver_child_watch_fd(struct ev_loop *loop, ares_socket_t fd, int events) {
     }
 
     if (io->events != events) {
-        ev_io_stop(loop, &io->watcher);
-        ev_io_set(&io->watcher, fd, events);
         io->events = events;
-        ev_io_start(loop, &io->watcher);
+        loop_io_events(loop, &io->watcher, events);
     }
 }
 
 static void
 resolver_child_sock_state_cb(void *data, ares_socket_t socket_fd, int readable, int writable) {
-    struct ev_loop *loop = (struct ev_loop *)data;
+    struct loop *loop = (struct loop *)data;
     int events = 0;
 
     if (readable)
-        events |= EV_READ;
+        events |= LOOP_READ;
     if (writable)
-        events |= EV_WRITE;
+        events |= LOOP_WRITE;
 
     struct ResolverChildDotSocket *sock = resolver_child_dot_socket_get(socket_fd);
     if (sock != NULL) {
@@ -2504,24 +2519,22 @@ resolver_child_sock_state_cb(void *data, ares_socket_t socket_fd, int readable, 
 }
 
 static void
-resolver_child_cares_io_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
+resolver_child_cares_io_cb(struct loop *loop, struct loop_io *w, int revents) {
     if (child_channel == NULL)
         return;
 
-    (void)watch_failed(loop, w, revents);
-
     struct resolver_child_cares_io *io = w->data;
-    if (revents & EV_READ)
-        ev_timer_stop(loop, &io->silent);
+    if (revents & LOOP_READ)
+        loop_timer_stop(loop, &io->silent);
 #ifndef ARES_OPT_UDP_MAX_QUERIES
     /* Before 1.20 c-ares keeps a connection nothing waits on for as long as
      * any query is under way, and it sends only after this event */
-    if (revents & EV_WRITE)
+    if (revents & LOOP_WRITE)
 #endif
         resolver_child_tcp_wait(loop, io);
 
-    ares_socket_t read_fd = (revents & EV_READ) ? w->fd : ARES_SOCKET_BAD;
-    ares_socket_t write_fd = (revents & EV_WRITE) ? w->fd : ARES_SOCKET_BAD;
+    ares_socket_t read_fd = (revents & LOOP_READ) ? w->fd : ARES_SOCKET_BAD;
+    ares_socket_t write_fd = (revents & LOOP_WRITE) ? w->fd : ARES_SOCKET_BAD;
 
     resolver_child_process_fd(read_fd, write_fd);
 
@@ -2567,15 +2580,15 @@ resolver_child_process_fd(ares_socket_t read_fd, ares_socket_t write_fd) {
 }
 
 static void
-resolver_child_dns_timeout_cb(struct ev_loop *loop, struct ev_timer *w __attribute__((unused)), int revents) {
-    if (!(revents & EV_TIMER) || child_channel == NULL)
+resolver_child_dns_timeout_cb(struct loop *loop, struct loop_timer *w __attribute__((unused))) {
+    if (child_channel == NULL)
         return;
 
     resolver_child_process_fd(ARES_SOCKET_BAD, ARES_SOCKET_BAD);
     resolver_child_dot_drop_silent();
 
-    static ev_tstamp alive_sent = 0.0;
-    ev_tstamp now = monotonic_now();
+    static double alive_sent = 0.0;
+    double now = monotonic_now();
     if (now - alive_sent >= RESOLVER_ALIVE_INTERVAL) {
         alive_sent = now;
         resolver_child_send(RESOLVER_CMD_ALIVE, 0, NULL, 0);
@@ -2585,7 +2598,7 @@ resolver_child_dns_timeout_cb(struct ev_loop *loop, struct ev_timer *w __attribu
 }
 
 static void
-resolver_child_schedule_timeout(struct ev_loop *loop) {
+resolver_child_schedule_timeout(struct loop *loop) {
     if (child_channel == NULL)
         return;
 
@@ -2595,19 +2608,19 @@ resolver_child_schedule_timeout(struct ev_loop *loop) {
     next_timeout = ares_timeout(child_channel_as_is, next_timeout, &tv_as_is);
 
     if (next_timeout == NULL) {
-        if (ev_is_active(&child_dns_timeout_watcher))
-            ev_timer_stop(loop, &child_dns_timeout_watcher);
+        if (loop_timer_active(&child_dns_timeout_watcher))
+            loop_timer_stop(loop, &child_dns_timeout_watcher);
         return;
     }
 
-    ev_tstamp after = next_timeout->tv_sec + next_timeout->tv_usec / 1000000.0;
+    double after = next_timeout->tv_sec + next_timeout->tv_usec / 1000000.0;
     if (after < 0.0)
         after = 0.0;
 
-    if (ev_is_active(&child_dns_timeout_watcher))
-        ev_timer_stop(loop, &child_dns_timeout_watcher);
-    ev_timer_set(&child_dns_timeout_watcher, after, 0.0);
-    ev_timer_start(loop, &child_dns_timeout_watcher);
+    if (loop_timer_active(&child_dns_timeout_watcher))
+        loop_timer_stop(loop, &child_dns_timeout_watcher);
+    loop_timer_set(&child_dns_timeout_watcher, after, 0.0);
+    loop_timer_start(loop, &child_dns_timeout_watcher);
 }
 
 
@@ -2724,7 +2737,7 @@ resolver_child_apply_nameservers(char **processed) {
  * lookups started; queries from the main process are only read once all of
  * them have succeeded. */
 static size_t
-resolver_child_start_dot_bootstrap(struct ev_loop *loop) {
+resolver_child_start_dot_bootstrap(struct loop *loop) {
     size_t count = 0;
 
     for (size_t i = 0; i < child_dot_server_count; i++)
@@ -2809,19 +2822,18 @@ resolver_child_dot_lookup_cb(void *arg, int status,
     /* c-ares is still processing the answer here, and changing its
      * servers would free the connection it is reading from, so set
      * them once it has returned. */
-    ev_timer_start(child_loop, &child_dot_apply_timer);
+    loop_timer_start(child_loop, &child_dot_apply_timer);
 }
 
 static void
-resolver_child_dot_apply_cb(struct ev_loop *loop, struct ev_timer *w __attribute__((unused)),
-        int revents __attribute__((unused))) {
+resolver_child_dot_apply_cb(struct loop *loop, struct loop_timer *w __attribute__((unused))) {
     resolver_child_use_dot_socket_functions();
     int rc = resolver_child_apply_nameservers(child_pending_nameservers);
     resolver_child_free_processed_nameservers(child_pending_nameservers);
     child_pending_nameservers = NULL;
     if (rc < 0)
         resolver_child_exit(EXIT_FAILURE);
-    ev_io_start(loop, &child_ipc_watcher);
+    loop_io_start(loop, &child_ipc_watcher);
 }
 
 static void
@@ -3220,7 +3232,7 @@ resolver_child_dot_socket_attach(ares_socket_t fd, struct ResolverDotServer *ser
     sock->handshake_complete = 0;
     sock->forcing_events = 0;
     sock->base_events = 0;
-    sock->handshake_events = EV_READ | EV_WRITE;
+    sock->handshake_events = LOOP_READ | LOOP_WRITE;
     sock->failed = 0;
     sock->waiting = monotonic_now();
 #ifdef RESOLVER_DOT_CHECK_ANSWERS
@@ -3343,10 +3355,10 @@ resolver_child_dot_ensure_handshake(struct ResolverChildDotSocket *sock) {
     int errcode = SSL_get_error(sock->ssl, ret);
     if (errcode == SSL_ERROR_WANT_READ || errcode == SSL_ERROR_WANT_WRITE) {
         /* Watch only the direction the TLS layer actually needs. A connected
-         * socket is almost always writable, so forcing EV_WRITE while merely
+         * socket is almost always writable, so forcing LOOP_WRITE while merely
          * waiting for the peer's ServerHello (WANT_READ) would spin the event
          * loop at 100% CPU until the handshake timed out. */
-        int want = (errcode == SSL_ERROR_WANT_WRITE) ? EV_WRITE : EV_READ;
+        int want = (errcode == SSL_ERROR_WANT_WRITE) ? LOOP_WRITE : LOOP_READ;
         if (!sock->forcing_events || sock->handshake_events != want) {
             sock->handshake_events = want;
             sock->forcing_events = 1;
@@ -3394,15 +3406,15 @@ resolver_child_unread(int fd) {
 /* Once shut down it reads as ended, and c-ares closes it and sends what
  * waited on it again */
 static void
-resolver_child_tcp_silent_cb(struct ev_loop *loop __attribute__((unused)),
-        struct ev_timer *w, int revents) {
+resolver_child_tcp_silent_cb(struct loop *loop __attribute__((unused)),
+        struct loop_timer *w) {
     const struct resolver_child_cares_io *io = w->data;
     struct sockaddr_storage addr;
     socklen_t len = sizeof(addr);
     char buf[ADDRESS_BUFFER_SIZE];
     const char *server = "a name server";
 
-    if (!(revents & EV_TIMER) || resolver_child_unread(io->fd))
+    if (resolver_child_unread(io->fd))
         return;
 
     if (getpeername(io->fd, (struct sockaddr *)&addr, &len) == 0)
@@ -3417,7 +3429,7 @@ resolver_child_tcp_silent_cb(struct ev_loop *loop __attribute__((unused)),
 static void
 resolver_child_dot_drop_silent(void) {
     struct ResolverChildDotSocket *sock = child_dot_socket_list;
-    ev_tstamp now = monotonic_now();
+    double now = monotonic_now();
 
     while (sock != NULL) {
         if (sock->failed || sock->waiting == 0.0 ||
@@ -3503,7 +3515,7 @@ resolver_child_dot_pass_answers(struct ResolverChildDotSocket *sock,
         if (ares_dns_parse(msg + 2, msg_len - 2, 0, &record) == ARES_SUCCESS) {
             sock->in_checked += msg_len;
         } else {
-            static ev_tstamp last_logged;
+            static double last_logged;
             if (log_due(&last_logged, monotonic_now()))
                 info("resolver child: DoT answer that cannot be parsed "
                         "ignored");
@@ -3522,8 +3534,12 @@ resolver_child_dot_pass_answers(struct ResolverChildDotSocket *sock,
     sock->in_len -= len;
     memmove(sock->in, sock->in + len, sock->in_len);
     /* The socket itself would not tell of what is left here */
-    if (sock->in_checked > 0)
-        ev_feed_fd_event(child_loop, sock->fd, EV_READ);
+    if (sock->in_checked > 0) {
+        struct resolver_child_cares_io *io = resolver_child_watched(sock->fd);
+
+        if (io != NULL)
+            loop_io_feed(child_loop, &io->watcher, LOOP_READ);
+    }
 
     return len;
 }
@@ -3839,7 +3855,7 @@ resolver_child_handle_addrinfo(struct ResolverChildQuery *query, int status, str
              * the addresses of one cannot crowd out those of the other,
              * which ipv4_first and ipv6_first rely on. */
             if (++seen > RESOLVER_MAX_DNS_RESPONSES) {
-                static ev_tstamp last_logged;
+                static double last_logged;
                 if (log_due(&last_logged, monotonic_now()))
                     err("resolver child: more than %zu addresses of a family "
                             "for %s, ignoring the others",

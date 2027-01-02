@@ -25,7 +25,7 @@
  */
 
 #include <errno.h>
-#include <ev.h>
+#include "loop.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,6 +39,9 @@
 #include "listener.h"
 #include "table.h"
 #include "util.h"
+
+/* Never run: the configuration only keeps it for its listeners */
+static struct loop *test_loop;
 
 /* address.c is built in here, with a malloc() that can be made to fail */
 static int malloc_fails;
@@ -147,7 +150,7 @@ load_test_config(const char *text) {
     fputs(text, fp);
     fclose(fp);
 
-    struct Config *config = init_config(template, EV_DEFAULT, 1);
+    struct Config *config = init_config(template, test_loop, 1);
     unlink(template);
     return config;
 }
@@ -174,7 +177,7 @@ test_missing_trailing_newline(void) {
     SLIST_FOREACH(listener, &config->listeners, entries)
         listeners++;
 
-    free_config(config, EV_DEFAULT);
+    free_config(config, test_loop);
 
     if (listeners != 2) {
         fprintf(stderr, "Expected 2 listeners, got %d: final directive "
@@ -199,7 +202,7 @@ test_undefined_table_rejected(void) {
             "}\n");
     if (config != NULL) {
         fprintf(stderr, "Config with undefined table reference was accepted\n");
-        free_config(config, EV_DEFAULT);
+        free_config(config, test_loop);
         return 1;
     }
 
@@ -223,7 +226,7 @@ test_duplicate_table_rejected(void) {
             "}\n");
     if (config != NULL) {
         fprintf(stderr, "Config with duplicate table names was accepted\n");
-        free_config(config, EV_DEFAULT);
+        free_config(config, test_loop);
         return 1;
     }
 
@@ -268,7 +271,7 @@ test_mapped_acl_rule(void) {
             !acl_allows(listener, AF_INET, "192.0.2.7") &&
             acl_allows(listener, AF_INET6, "::ffff:198.51.100.1") &&
             acl_allows(listener, AF_INET6, "2001:db8::1");
-    free_config(config, EV_DEFAULT);
+    free_config(config, test_loop);
 
     if (!ok) {
         fprintf(stderr, "IPv4-mapped ACL rule did not apply to IPv4 clients\n");
@@ -314,7 +317,7 @@ test_nameserver_forms(void) {
         fprintf(stderr, "Name server %s is not taken as such\n", expected[i]);
         return 1;
     }
-    free_config(config, EV_DEFAULT);
+    free_config(config, test_loop);
 
     return 0;
 }
@@ -352,7 +355,7 @@ test_acl_prefix(void) {
             acl_allows(listener, AF_INET, "192.0.2.127") &&
             !acl_allows(listener, AF_INET, "192.0.2.63") &&
             !acl_allows(listener, AF_INET, "192.0.2.128");
-    free_config(config, EV_DEFAULT);
+    free_config(config, test_loop);
 
     if (!ok) {
         fprintf(stderr, "ACL prefixes were not applied to their last bit\n");
@@ -394,7 +397,7 @@ test_fallback_proxy_header(void) {
         }
         enum proxy_protocol_mode mode =
                 SLIST_FIRST(&config->listeners)->fallback_use_proxy_header;
-        free_config(config, EV_DEFAULT);
+        free_config(config, test_loop);
         if (mode != cases[i].mode) {
             fprintf(stderr, "fallback with '%s' has mode %d\n",
                     cases[i].text, (int)mode);
@@ -423,7 +426,7 @@ test_duplicate_listener_rejected(void) {
             "}\n");
     if (config != NULL) {
         fprintf(stderr, "Config with a duplicate listener was accepted\n");
-        free_config(config, EV_DEFAULT);
+        free_config(config, test_loop);
         return 1;
     }
 
@@ -441,7 +444,7 @@ test_duplicate_listener_rejected(void) {
         fprintf(stderr, "TCP and DTLS listeners on one address were refused\n");
         return 1;
     }
-    free_config(config, EV_DEFAULT);
+    free_config(config, test_loop);
 
     return 0;
 }
@@ -498,7 +501,7 @@ test_backend_acl(void) {
             !backend_allowed(AF_INET6, "::ffff:239.1.1.1") &&
             backend_allowed(AF_INET, "10.1.2.3");
 
-    free_config(config, EV_DEFAULT);
+    free_config(config, test_loop);
     if (!ok) {
         fprintf(stderr, "backend_acl or multicast check failed\n");
         return 1;
@@ -517,12 +520,12 @@ loads_with_mode(const char *path, mode_t mode, int group_read,
         return -1;
     config_set_allow_group_read(group_read);
     config_set_allow_immutable(immutable);
-    config = init_config(path, EV_DEFAULT, 0);
+    config = init_config(path, test_loop, 0);
     config_set_allow_group_read(0);
     config_set_allow_immutable(0);
     if (config == NULL)
         return 0;
-    free_config(config, EV_DEFAULT);
+    free_config(config, test_loop);
     return 1;
 }
 
@@ -634,7 +637,7 @@ test_idle_timeout(void) {
             if (config != NULL) {
                 fprintf(stderr, "idle_timeout '%s' was accepted\n",
                         cases[i].value);
-                free_config(config, EV_DEFAULT);
+                free_config(config, test_loop);
                 return 1;
             }
             continue;
@@ -646,7 +649,7 @@ test_idle_timeout(void) {
             return 1;
         }
         double got = config->idle_timeout;
-        free_config(config, EV_DEFAULT);
+        free_config(config, test_loop);
         if (got != cases[i].expected) {
             fprintf(stderr, "idle_timeout '%s' gave %.0f, expected %.0f\n",
                     cases[i].value != NULL ? cases[i].value : "(default)",
@@ -699,7 +702,7 @@ test_resolver_cache_ttl(void) {
             if (config != NULL) {
                 fprintf(stderr, "cache_ttl '%s' was accepted\n",
                         cases[i].value);
-                free_config(config, EV_DEFAULT);
+                free_config(config, test_loop);
                 return 1;
             }
             continue;
@@ -711,7 +714,7 @@ test_resolver_cache_ttl(void) {
             return 1;
         }
         long got = (long)config->resolver.cache_ttl;
-        free_config(config, EV_DEFAULT);
+        free_config(config, test_loop);
         if (got != cases[i].expected) {
             fprintf(stderr, "cache_ttl '%s' gave %ld, expected %ld\n",
                     cases[i].value != NULL ? cases[i].value : "(default)",
@@ -813,7 +816,7 @@ test_directives(void) {
         struct Config *config = load_test_config(text);
         int accepted = config != NULL;
         if (config != NULL)
-            free_config(config, EV_DEFAULT);
+            free_config(config, test_loop);
         if (accepted != cases[i].accepted) {
             fprintf(stderr, "'%s' was %s\n", cases[i].text,
                     accepted ? "accepted" : "refused");
@@ -878,12 +881,16 @@ test_lookup_out_of_memory(void) {
     }
     malloc_fails = 0;
 
-    free_config(config, EV_DEFAULT);
+    free_config(config, test_loop);
 
     return failed;
 }
 
 int main(int argc, char **argv) {
+    test_loop = loop_new();
+    if (test_loop == NULL)
+        return 1;
+
     const char *config_file = NULL;
     char *generated = NULL;
     struct Config *config;
@@ -900,7 +907,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    config = init_config(config_file, EV_DEFAULT, 1);
+    config = init_config(config_file, test_loop, 1);
     if (config == NULL) {
         fprintf(stderr, "Failed to parse config\n");
         if (generated != NULL) {
@@ -910,7 +917,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    free_config(config, EV_DEFAULT);
+    free_config(config, test_loop);
     if (generated != NULL) {
         unlink(generated);
         free(generated);

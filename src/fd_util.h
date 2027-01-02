@@ -93,12 +93,12 @@ close_descriptors_from(int lowfd)
 /*
  * Prepare a freshly forked helper process. Its signal disposition is set
  * first: a helper inherits the parent's handlers, which write to the pipe
- * the parent hears of its signals through, closed below. Reload and the connection
- * dump are the parent's business, so SIGHUP and SIGUSR1 are ignored and
- * a "pkill -HUP sniproxy", which goes by name, kills no helper. So is
- * SIGINT, which Ctrl-C sends to the whole process group: the parent stops
- * its helpers itself. SIGTERM and SIGCHLD get their default action back so
- * that termination works.
+ * the parent hears of its signals through, closed below. Reload and the
+ * connection dump are the parent's business, so SIGHUP and SIGUSR1 are
+ * ignored and a "pkill -HUP sniproxy", which goes by name, kills no
+ * helper. So is SIGINT, which Ctrl-C sends to the whole process group: the
+ * parent stops its helpers itself. SIGTERM and SIGCHLD get their default
+ * action back so that termination works.
  *
  * Then move the IPC socket to fd 0, close every other inherited
  * descriptor except stdout and stderr, and point stdout or stderr at

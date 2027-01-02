@@ -27,14 +27,14 @@
 #define UDP_CONNECTION_H
 
 #include <stdio.h>
-#include <ev.h>
+#include "loop.h"
 
 struct Listener;
 
 void udp_init_sessions(void);
-void udp_free_sessions(const struct Listener *, struct ev_loop *);
+void udp_free_sessions(const struct Listener *, struct loop *);
 void udp_sessions_recount_per_ip(void);
-void udp_recv_cb(struct ev_loop *, struct ev_io *, int);
+void udp_recv_cb(struct loop *, struct loop_io *, int);
 void udp_print_sessions(FILE *);
 
 #define UDP_DEFAULT_IDLE_TIMEOUT 30.0

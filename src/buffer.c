@@ -32,7 +32,7 @@
 #include <sys/uio.h>
 #include <limits.h>
 #include <stdint.h>
-#include <ev.h>
+#include "loop.h"
 #include "buffer.h"
 #include "logger.h"
 #include "util.h"
@@ -64,7 +64,7 @@ buffer_set_memory_observer(void (*observer)(ssize_t delta)) {
 }
 
 struct Buffer *
-new_buffer(size_t size, struct ev_loop *loop) {
+new_buffer(size_t size, struct loop *loop) {
     if (NOT_POWER_OF_2(size))
         return NULL;
 
@@ -83,7 +83,7 @@ new_buffer(size_t size, struct ev_loop *loop) {
     buf->max_size = BUFFER_MAX_SIZE;
     buf->tx_bytes = 0;
     buf->rx_bytes = 0;
-    const ev_tstamp now = ev_now(loop);
+    const double now = loop_now(loop);
     buf->last_recv = now;
     buf->last_send = now;
     char *data = malloc(size);
@@ -200,7 +200,7 @@ buffer_set_max_size(struct Buffer *buf, size_t max_size) {
 /* Bring an empty buffer back to its smallest size once it was idle for
  * idle_age */
 int
-buffer_maybe_shrink_idle(struct Buffer *buf, ev_tstamp now, ev_tstamp idle_age) {
+buffer_maybe_shrink_idle(struct Buffer *buf, double now, double idle_age) {
     if (buf->len != 0)
         return 0;
 
@@ -212,7 +212,7 @@ buffer_maybe_shrink_idle(struct Buffer *buf, ev_tstamp now, ev_tstamp idle_age) 
     if (buf->last_send > now)
         buf->last_send = now;
 
-    ev_tstamp last_activity = buf->last_recv > buf->last_send ?
+    double last_activity = buf->last_recv > buf->last_send ?
             buf->last_recv : buf->last_send;
 
     if (now - last_activity < idle_age)
@@ -240,7 +240,7 @@ free_buffer(struct Buffer *buf) {
 }
 
 ssize_t
-buffer_recv(struct Buffer *buffer, int sockfd, int flags, struct ev_loop *loop) {
+buffer_recv(struct Buffer *buffer, int sockfd, int flags, struct loop *loop) {
     if (buffer == NULL)
         return -1;
 
@@ -256,7 +256,7 @@ buffer_recv(struct Buffer *buffer, int sockfd, int flags, struct ev_loop *loop) 
 
     ssize_t bytes = recvmsg(sockfd, &msg, flags);
 
-    buffer->last_recv = ev_now(loop);
+    buffer->last_recv = loop_now(loop);
 
     if (bytes > 0)
         advance_write_position(buffer, (size_t)bytes);
@@ -265,7 +265,7 @@ buffer_recv(struct Buffer *buffer, int sockfd, int flags, struct ev_loop *loop) 
 }
 
 ssize_t
-buffer_send(struct Buffer *buffer, int sockfd, int flags, struct ev_loop *loop) {
+buffer_send(struct Buffer *buffer, int sockfd, int flags, struct loop *loop) {
     if (buffer == NULL)
         return -1;
 
@@ -277,7 +277,7 @@ buffer_send(struct Buffer *buffer, int sockfd, int flags, struct ev_loop *loop) 
 
     ssize_t bytes = sendmsg(sockfd, &msg, flags);
 
-    buffer->last_send = ev_now(loop);
+    buffer->last_send = loop_now(loop);
 
     if (bytes > 0)
         advance_read_position(buffer, (size_t)bytes);

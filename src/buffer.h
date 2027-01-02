@@ -29,7 +29,7 @@
 
 #include <sys/types.h>
 #include <stdint.h>
-#include <ev.h>
+#include "loop.h"
 
 
 struct Buffer {
@@ -39,23 +39,23 @@ struct Buffer {
     size_t head;            /* index of first byte of content */
     size_t len;             /* size of content */
     size_t max_size;        /* hard cap for buffer_size() */
-    ev_tstamp last_recv;
-    ev_tstamp last_send;
+    double last_recv;
+    double last_send;
     uint64_t tx_bytes;      /* wider than size_t on 32-bit systems */
     uint64_t rx_bytes;
 };
 
-struct Buffer *new_buffer(size_t, struct ev_loop *);
+struct Buffer *new_buffer(size_t, struct loop *);
 void free_buffer(struct Buffer *);
 void buffer_wipe(struct Buffer *);
 void buffer_set_memory_observer(void (*observer)(ssize_t delta));
 
-ssize_t buffer_recv(struct Buffer *, int, int, struct ev_loop *);
-ssize_t buffer_send(struct Buffer *, int, int, struct ev_loop *);
+ssize_t buffer_recv(struct Buffer *, int, int, struct loop *);
+ssize_t buffer_send(struct Buffer *, int, int, struct loop *);
 ssize_t buffer_resize(struct Buffer *, size_t);
 int buffer_reserve(struct Buffer *, size_t);
 void buffer_set_max_size(struct Buffer *, size_t);
-int buffer_maybe_shrink_idle(struct Buffer *, ev_tstamp now, ev_tstamp idle_age);
+int buffer_maybe_shrink_idle(struct Buffer *, double now, double idle_age);
 size_t buffer_peek(const struct Buffer *, void *, size_t);
 size_t buffer_coalesce(struct Buffer *, const void **);
 size_t buffer_pop(struct Buffer *, void *, size_t);

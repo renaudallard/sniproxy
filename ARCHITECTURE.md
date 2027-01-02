@@ -101,7 +101,7 @@ Each listener operates independently with its own event loop watchers.
 
 **Runtime fields:**
 - `reference_count`: For safe removal during reload
-- `watcher`: libev I/O watcher for accept events
+- `watcher`: the event loop's watcher for accept events
 - `backoff_timer`: Pauses accepting when the process runs out of file
   descriptors (EMFILE or ENFILE), for 2 seconds doubling up to 60
 - `table`: Resolved pointer to routing table
@@ -236,7 +236,7 @@ as the kernel does not.
 **Client and Server sub-structures:**
 - `addr`, and `local_addr` of the client: Socket addresses
 - `addr_len`, and `local_addr_len` of the client: Address lengths
-- `watcher`: libev I/O watcher
+- `watcher`: the event loop's watcher of the socket
 - `buffer`: Dynamic ring buffer for data
 
 ### Buffer
@@ -277,6 +277,28 @@ Dynamic ring buffers for efficient data transfer with minimal copying.
   outgoing PROXY header when the request filled it. A full server buffer at its limit stops reads from the
   backend, and a request that outgrows the client buffer is handled as
   unparsable.
+
+### Event loop
+
+**Files**: `src/loop.c`, `src/loop.h`
+
+Waits on descriptors, runs timers and hands signals to the main process,
+over epoll on Linux and kqueue elsewhere.
+
+- A watcher is part of the structure it belongs to, and the timers are
+  kept in a heap linked through them: the loop allocates nothing, so
+  starting a watcher or a timer cannot fail.
+- In a pass the sockets that can be written to come first, then those
+  that can be read, then the timers that are due. A relay so makes room
+  in its buffers before it takes more in.
+- When the kernel refuses to watch a descriptor, for want of memory or at
+  the user's limit of watches, the watcher stays active and the kernel is
+  asked again each second. The main process logs when that begins and
+  when it ends.
+- A signal is noted by its handler, which writes to a pipe the loop
+  watches. What was noted is looked at after every wait, so a signal is
+  acted on even while the kernel does not watch that pipe.
+- Times are seconds on a clock that setting the time does not change.
 
 ### Protocol
 
@@ -358,10 +380,10 @@ Asynchronous DNS resolver for backend addresses specified as hostnames.
 - IPv4/IPv6 preference modes
 - Concurrent query limiting to prevent resource exhaustion
 - Queries that find the socketpair to the resolver process full wait in
-  a FIFO and are sent from a write watcher. Where a full datagram
+  a FIFO and are sent once the socket has room. Where a full datagram
   socket still polls writable (macOS 15), a wakeup that sends nothing
   switches to a 10 ms retry timer instead.
-- Integration with libev event loop
+- Runs on the event loop, with one of its own in the resolver process
 - DNS-over-TLS upstreams via `dot://address/hostname` entries with certificate
   verification against the system trust store
 - **Security enhancements (0.9.0 -> 0.9.6)**: The IDs that match resolver
@@ -484,7 +506,7 @@ Once CONNECTED, the connection enters steady-state proxying:
    - `buffer_send()` from server buffer to client socket
    - Handle EAGAIN/EWOULDBLOCK for non-blocking I/O
 
-3. **Flow control**: libev watchers
+3. **Flow control**: event loop watchers
    - Enable read watcher when buffer has room
    - Enable write watcher when buffer has data
    - Disable watchers when not needed (reduce CPU usage)
@@ -651,7 +673,7 @@ buffer assembly, reducing the number of buffer operations required
 
 ## Performance Considerations
 
-- **Event-driven**: libev for efficient I/O multiplexing
+- **Event-driven**: its own loop over epoll (Linux) or kqueue
 - **Minimal copying**: Ring buffers and vectored I/O; SO_SPLICE zero-copy on OpenBSD
 - **SO_REUSEPORT**: Multiple processes can accept on same port
 - **No buffer pooling**: buffer blocks and connection structures are

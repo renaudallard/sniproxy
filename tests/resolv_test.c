@@ -26,7 +26,7 @@
 
 #include <stdio.h>
 #include <arpa/inet.h>
-#include <ev.h>
+#include "loop.h"
 #undef NDEBUG
 #include <assert.h>
 #include "resolv.h"
@@ -50,31 +50,32 @@ static void query_cb(struct Address *result, void *data) {
 }
 
 static void
-test_init_cb(struct ev_loop *loop __attribute__((unused)), struct ev_timer *w __attribute__((unused)), int revents) {
-    if (revents & EV_TIMER)
-        resolv_query("localhost", RESOLV_MODE_DEFAULT, 0, query_cb, NULL, &query_count);
+test_init_cb(struct loop *loop __attribute__((unused)), struct loop_timer *w __attribute__((unused))) {
+    resolv_query("localhost", RESOLV_MODE_DEFAULT, 0, query_cb, NULL, &query_count);
 }
 
 static void
-timeout_cb(struct ev_loop *loop, struct ev_timer *w __attribute__((unused)), int revents) {
-    if (revents & EV_TIMER)
-        ev_break(loop, EVBREAK_ALL);
+timeout_cb(struct loop *loop, struct loop_timer *w __attribute__((unused))) {
+    loop_stop(loop);
 }
 
 
 int main(void) {
-    struct ev_loop *loop = EV_DEFAULT;
-    struct ev_timer timeout_watcher;
-    struct ev_timer init_watcher;
+    struct loop *loop = loop_new();
+    struct loop_timer timeout_watcher;
+    struct loop_timer init_watcher;
 
+    if (loop == NULL)
+        return 1;
     resolv_init(loop, NULL, NULL, 0, DNSSEC_VALIDATION_OFF, 0);
 
-    ev_timer_init(&init_watcher, &test_init_cb, 0.0, 0.0);
-    ev_timer_start(loop, &init_watcher);
-    ev_timer_init(&timeout_watcher, &timeout_cb, 5.0, 0.0);
-    ev_timer_start(loop, &timeout_watcher);
+    loop_timer_init(&init_watcher, &test_init_cb, 0.0, 0.0);
+    loop_timer_start(loop, &init_watcher);
+    loop_timer_init(&timeout_watcher, &timeout_cb, 5.0, 0.0);
+    loop_timer_start(loop, &timeout_watcher);
 
-    ev_run(loop, 0);
+    if (loop_run(loop, 0) < 0)
+        return 1;
 
     resolv_shutdown(loop);
 

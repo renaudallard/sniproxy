@@ -29,18 +29,18 @@
 
 #include "address.h"
 
-struct ev_loop;
+struct loop;
 
 struct ResolvQuery;
 
-int resolv_init(struct ev_loop *, char **, char **, int, int, unsigned int);
+int resolv_init(struct loop *, char **, char **, int, int, unsigned int);
 struct ResolvQuery *resolv_query(const char *, int, uint32_t,
         void(*)(struct Address *, void *), void (*)(void *), void *);
 struct ResolvQuery *resolv_query_as_is(const char *, int, uint32_t,
         void(*)(struct Address *, void *), void (*)(void *), void *);
 const char *resolv_error(void);
 void resolv_cancel(struct ResolvQuery *);
-void resolv_shutdown(struct ev_loop *);
+void resolv_shutdown(struct loop *);
 void resolv_reload(char **, char **, int, int, unsigned int, int);
 void resolv_parent_capsicum_limit_rights(void);
 void resolv_forget_channel(void);

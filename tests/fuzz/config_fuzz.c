@@ -3,7 +3,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <string.h>
-#include <ev.h>
+#include "loop.h"
 #include "config.h"
 
 #define MAX_CONFIG_SIZE (256 * 1024)
@@ -43,7 +43,7 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     }
     close(fd);
 
-    struct ev_loop *loop = ev_loop_new(EVFLAG_AUTO);
+    struct loop *loop = loop_new();
     if (loop == NULL) {
         unlink(template);
         return 0;
@@ -53,7 +53,7 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (config != NULL)
         free_config(config, loop);
 
-    ev_loop_destroy(loop);
+    loop_free(loop);
     unlink(template);
 
     return 0;

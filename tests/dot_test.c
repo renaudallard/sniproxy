@@ -14,7 +14,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
-#include <ev.h>
+#include "loop.h"
 #include <openssl/ec.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
@@ -169,7 +169,7 @@ answer_cb(struct Address *address, void *data) {
 
     answered = address != NULL && strcmp(display_address(address, text,
                 sizeof(text)), "192.0.2.7") == 0;
-    ev_break(data, EVBREAK_ALL);
+    loop_stop(data);
 }
 
 /* Look a name up in a process of its own, with a variable set */
@@ -181,10 +181,11 @@ check(const char *server, const char *variable, const char *value,
 
     assert(pid >= 0);
     if (pid == 0) {
-        struct ev_loop *loop = EV_DEFAULT;
+        struct loop *loop = loop_new();
         char *name_server = strdup(server);
         char *servers[] = { name_server, NULL };
 
+        assert(loop != NULL);
         alarm(60);
         if (variable != NULL)
             assert(setenv(variable, value, 1) == 0);
@@ -192,7 +193,7 @@ check(const char *server, const char *variable, const char *value,
                     0) > 0);
         assert(resolv_query("name.test", RESOLV_MODE_IPV4_ONLY, 0, answer_cb,
                     NULL, loop) != NULL);
-        ev_run(loop, 0);
+        assert(loop_run(loop, 0) == 0);
         resolv_shutdown(loop);
         exit(answered ? 0 : 1);
     }

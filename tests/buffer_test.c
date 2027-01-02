@@ -32,10 +32,11 @@
 #include <unistd.h>
 #include <sys/types.h>
 #include <sys/socket.h>
-#include <ev.h>
+#include <string.h>
+#include "loop.h"
 #include "buffer.h"
 
-static struct ev_loop *test_loop;
+static struct loop *test_loop;
 
 static void test1(void) {
     struct Buffer *buffer;
@@ -286,7 +287,7 @@ static void test_buffer_maybe_shrink_idle(void) {
     assert(buffer_len(buffer) == 0);
 
     /* Not before it was idle for long enough */
-    ev_tstamp now = buffer->last_recv;
+    double now = buffer->last_recv;
     assert(buffer_maybe_shrink_idle(buffer, now + 1.0, 2.0) == 0);
     assert(buffer_size(buffer) >= sizeof(payload));
 
@@ -471,7 +472,7 @@ static void test_buffer_coalesce_stale(void) {
 }
 
 int main(void) {
-    test_loop = ev_loop_new(0);
+    test_loop = loop_new();
     assert(test_loop != NULL);
 
     test1();
@@ -501,5 +502,5 @@ int main(void) {
     test_buffer_wipe();
     test_buffer_coalesce_stale();
 
-    ev_loop_destroy(test_loop);
+    loop_free(test_loop);
 }

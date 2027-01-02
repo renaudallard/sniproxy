@@ -13,7 +13,7 @@
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
-#include <ev.h>
+#include "loop.h"
 #include "address.h"
 #include "resolv.h"
 
@@ -103,12 +103,11 @@ answer_cb(struct Address *address, void *data) {
         return;
     answered = strcmp(display_address(address, text, sizeof(text)),
             "192.0.2.7") == 0;
-    ev_break(data, EVBREAK_ALL);
+    loop_stop(data);
 }
 
 static void
-ask_cb(struct ev_loop *loop, struct ev_timer *w __attribute__((unused)),
-        int revents __attribute__((unused))) {
+ask_cb(struct loop *loop, struct loop_timer *w __attribute__((unused))) {
     static int asked;
     char name[32];
 
@@ -118,7 +117,7 @@ ask_cb(struct ev_loop *loop, struct ev_timer *w __attribute__((unused)),
 
 int
 main(void) {
-    struct ev_loop *loop = EV_DEFAULT;
+    struct loop *loop = loop_new();
     struct sockaddr_in sin;
     socklen_t len = sizeof(sin);
     int udp, tcp;
@@ -154,12 +153,12 @@ main(void) {
             (unsigned int)ntohs(sin.sin_port));
     assert(resolv_init(loop, servers, NULL, RESOLV_MODE_IPV4_ONLY, 0, 0) > 0);
 
-    struct ev_timer ask;
-    ev_timer_init(&ask, ask_cb, 0.0, 0.3);
-    ev_timer_start(loop, &ask);
+    struct loop_timer ask;
+    loop_timer_init(&ask, ask_cb, 0.0, 0.3);
+    loop_timer_start(loop, &ask);
     alarm(30);
-    ev_run(loop, 0);
-    ev_timer_stop(loop, &ask);
+    assert(loop_run(loop, 0) == 0);
+    loop_timer_stop(loop, &ask);
     resolv_shutdown(loop);
 
     int status;

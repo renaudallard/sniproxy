@@ -43,7 +43,7 @@
 #include <netinet/tcp.h>
 #include <fcntl.h>
 #include <arpa/inet.h>
-#include <ev.h>
+#include "loop.h"
 #include <sys/stat.h>
 #ifdef HAVE_BSD_STDLIB_H
 #include <bsd/stdlib.h>
@@ -56,7 +56,6 @@
 #include "logger.h"
 #include "tls.h"
 #include "http.h"
-#include "ev_util.h"
 #include "fd_util.h"
 #include "util.h"
 #include "udp_connection.h"
@@ -99,7 +98,7 @@ static double connection_idle_timeout = CONNECTION_DEFAULT_IDLE_TIMEOUT;
 struct resolv_cb_data {
     struct Connection *connection;
     const struct Address *address;
-    struct ev_loop *loop;
+    struct loop *loop;
     /* The query's slot under the DNS limits. It belongs to the query, not
      * to the connection, as the lookup outlives a connection that closes
      * while it runs; free_resolv_cb_data() releases it. */
@@ -110,36 +109,36 @@ struct resolv_cb_data {
 static TAILQ_HEAD(ConnectionHead, Connection) connections;
 static TAILQ_HEAD(BufferIdleQueue, Connection) shrink_candidates;
 
-static struct ev_timer buffer_shrink_timer;
-static struct ev_loop *buffer_shrink_loop;
-static ev_tstamp buffer_pressure_last_run;
+static struct loop_timer buffer_shrink_timer;
+static struct loop *buffer_shrink_loop;
+static double buffer_pressure_last_run;
 static size_t client_buffer_max_size = CLIENT_BUFFER_MAX_SIZE;
 static size_t server_buffer_max_size = SERVER_BUFFER_MAX_SIZE;
 
 static inline int client_socket_open(const struct Connection *);
 static inline int server_socket_open(const struct Connection *);
 
-static void reactivate_watcher(struct ev_loop *, struct ev_io *, int, int, int,
+static void reactivate_watcher(struct loop *, struct loop_io *, int, int, int,
         const struct Buffer *, const struct Buffer *);
 static int server_buffer_may_grow(int);
 
-static void connection_cb(struct ev_loop *, struct ev_io *, int);
+static void connection_cb(struct loop *, struct loop_io *, int);
 static void resolv_cb(struct Address *, void *);
-static void reactivate_watchers(struct Connection *, struct ev_loop *);
+static void reactivate_watchers(struct Connection *, struct loop *);
 static int insert_proxy_v1_header(struct Connection *);
 static int ensure_proxy_header(struct Connection *);
 static int parse_incoming_proxy_header(struct Connection *);
-static void parse_client_request(struct Connection *, struct ev_loop *);
+static void parse_client_request(struct Connection *, struct loop *);
 static void cancel_lookup(struct Connection *);
-static int resolve_server_address(struct Connection *, struct ev_loop *);
-static void initiate_server_connect(struct Connection *, struct ev_loop *);
-static void close_connection(struct Connection *, struct ev_loop *);
-static void finish_connection(struct Connection *, struct ev_loop *);
+static int resolve_server_address(struct Connection *, struct loop *);
+static void initiate_server_connect(struct Connection *, struct loop *);
+static void close_connection(struct Connection *, struct loop *);
+static void finish_connection(struct Connection *, struct loop *);
 static void reset_on_close(int);
-static void close_client_socket(struct Connection *, struct ev_loop *);
-static void abort_connection(struct Connection *, struct ev_loop *);
-static void close_server_socket(struct Connection *, struct ev_loop *);
-static struct Connection *new_connection(struct ev_loop *);
+static void close_client_socket(struct Connection *, struct loop *);
+static void abort_connection(struct Connection *, struct loop *);
+static void close_server_socket(struct Connection *, struct loop *);
+static struct Connection *new_connection(struct loop *);
 static void log_connection(struct Connection *);
 static void log_bad_request(size_t, int);
 static void free_connection(struct Connection *);
@@ -147,12 +146,12 @@ static int cache_client_local_addr(struct Connection *, int);
 static int client_reset(int);
 static void print_connection(FILE *, const struct Connection *);
 static void free_resolv_cb_data(void *);
-static void client_failed(struct Connection *, struct ev_loop *, int);
+static void client_failed(struct Connection *, struct loop *, int);
 static void warn_backend_failed(const struct Connection *, const char *);
-static void connection_idle_cb(struct ev_loop *, struct ev_timer *, int);
-static void connection_header_timeout_cb(struct ev_loop *, struct ev_timer *, int);
-static void reset_idle_timer(struct Connection *, struct ev_loop *);
-static void connection_pass_eof(struct Connection *, struct ev_loop *);
+static void connection_idle_cb(struct loop *, struct loop_timer *);
+static void connection_header_timeout_cb(struct loop *, struct loop_timer *);
+static void reset_idle_timer(struct Connection *, struct loop *);
+static void connection_pass_eof(struct Connection *, struct loop *);
 static int server_connecting(const struct Connection *);
 static int backend_connect_pending(const struct Connection *);
 static int server_eof_pending(const struct Connection *);
@@ -160,27 +159,27 @@ static int backend_answered(const struct Connection *);
 #ifdef __linux__
 static double data_moved_ago(int, int *);
 #endif
-static void read_server_rest(struct Connection *, struct ev_loop *);
-static void server_failed(struct Connection *, struct ev_loop *);
-static void push_abort_message(struct Connection *, struct ev_loop *);
-static int client_lingers(struct Connection *, struct ev_loop *);
+static void read_server_rest(struct Connection *, struct loop *);
+static void server_failed(struct Connection *, struct loop *);
+static void push_abort_message(struct Connection *, struct loop *);
+static int client_lingers(struct Connection *, struct loop *);
 
-static void buffer_shrink_timer_cb(struct ev_loop *, struct ev_timer *, int);
-static void start_buffer_shrink_timer(struct ev_loop *);
-static void stop_buffer_shrink_timer(struct ev_loop *);
-static void shrink_idle_buffers(ev_tstamp now, int force);
+static void buffer_shrink_timer_cb(struct loop *, struct loop_timer *);
+static void start_buffer_shrink_timer(struct loop *);
+static void stop_buffer_shrink_timer(struct loop *);
+static void shrink_idle_buffers(double now, int force);
 static void connection_memory_apply_pressure(void);
-static void shrink_candidate_update(struct Connection *, struct ev_loop *);
+static void shrink_candidate_update(struct Connection *, struct loop *);
 static void shrink_candidate_remove(struct Connection *);
 static void shrink_candidate_insert(struct Connection *);
-static ev_tstamp connection_last_activity(const struct Connection *);
+static double connection_last_activity(const struct Connection *);
 #ifdef USE_SO_SPLICE
-static int try_splice(struct Connection *, struct ev_loop *);
-static void splice_cb(struct ev_loop *, struct ev_io *, int);
+static int try_splice(struct Connection *, struct loop *);
+static void splice_cb(struct loop *, struct loop_io *, int);
 static int splice_progressed(struct Connection *);
-static void splice_account(struct Connection *, ev_tstamp);
+static void splice_account(struct Connection *, double);
 static int socket_disconnected(int);
-static void splice_server_failed(struct Connection *, struct ev_loop *, int);
+static void splice_server_failed(struct Connection *, struct loop *, int);
 #endif
 
 /* A bucket lives for RATE_LIMIT_IDLE_TTL after its last connection. A
@@ -215,7 +214,7 @@ enum rate_limit_kind {
 struct RateLimitBucket {
     struct sockaddr_storage addr;
     struct {
-        ev_tstamp last_check;
+        double last_check;
         double allowance;
     } limit[RATE_LIMIT_KINDS];
     struct RateLimitBucket *next;
@@ -236,7 +235,7 @@ static size_t rate_limit_udp_count;
 static struct RateLimitBucket *rate_limit_free_list;
 static size_t rate_limit_free_count;
 #define RATE_LIMIT_MAX_FREE 2048
-static ev_tstamp rate_limit_last_cleanup;
+static double rate_limit_last_cleanup;
 static double per_ip_connection_rate_limit;
 static uint32_t rate_limit_hash_seed;
 /* backend_affinity hashes the client with a seed of its own: the record a
@@ -323,7 +322,7 @@ static void connection_account_remove(void);
 
 static inline double rate_limit_bucket_capacity(void);
 static void rate_limit_reset(void);
-static void rate_limit_cleanup(ev_tstamp);
+static void rate_limit_cleanup(double);
 static uint32_t hash_sockaddr_ip(const struct sockaddr_storage *, uint32_t *, int *);
 static uint32_t hash_sockaddr_ip_seeded(const struct sockaddr_storage *,
         uint32_t, uint32_t *, int *);
@@ -337,7 +336,7 @@ static void conn_count_bucket_release(struct ConnCountBucket *);
 static int sockaddr_equal_ip(const struct sockaddr_storage *,
         const struct sockaddr_storage *);
 static int rate_limit_allow_connection(const struct sockaddr_storage *,
-        ev_tstamp, enum rate_limit_kind);
+        double, enum rate_limit_kind);
 static const char *client_without_port(const struct Connection *, char *, size_t);
 static int backend_socket_add(struct Connection *, int);
 static void backend_socket_remove(struct Connection *);
@@ -393,7 +392,7 @@ init_connections(void) {
 
     buffer_set_memory_observer(connection_memory_adjust);
 
-    ev_timer_init(&buffer_shrink_timer, buffer_shrink_timer_cb,
+    loop_timer_init(&buffer_shrink_timer, buffer_shrink_timer_cb,
             BUFFER_SHRINK_IDLE_SECONDS, BUFFER_SHRINK_IDLE_SECONDS);
 }
 
@@ -404,7 +403,7 @@ init_connections(void) {
  * limit, or 0 on error
  */
 int
-accept_connection(struct Listener *listener, struct ev_loop *loop) {
+accept_connection(struct Listener *listener, struct loop *loop) {
     int sockfd = -1;
     int rc = 0;
     struct Connection *con = new_connection(loop);
@@ -438,7 +437,7 @@ accept_connection(struct Listener *listener, struct ev_loop *loop) {
 #endif
     if (sockfd < 0) {
         int saved_errno = errno;
-        static ev_tstamp last_logged;
+        static double last_logged;
 
         /* ECONNABORTED and EPROTO only say that a client went away
          * before it was accepted, as the BSDs report it */
@@ -446,7 +445,7 @@ accept_connection(struct Listener *listener, struct ev_loop *loop) {
             warn("accept failed (%s); hitting fd limit", strerror(saved_errno));
         else if (!IS_TEMPORARY_SOCKERR(saved_errno) &&
                 saved_errno != ECONNABORTED && saved_errno != EPROTO &&
-                log_due(&last_logged, ev_now(loop)))
+                log_due(&last_logged, loop_now(loop)))
             warn("accept failed: %s", strerror(saved_errno));
 
         errno = saved_errno;
@@ -486,13 +485,13 @@ accept_connection(struct Listener *listener, struct ev_loop *loop) {
         }
     }
 
-    ev_tstamp now = ev_now(loop);
+    double now = loop_now(loop);
     /* A client over its limits may keep trying, so only one refusal a
      * second is a notice */
-    static ev_tstamp last_limit_notice;
+    static double last_limit_notice;
 
     if (backend_socket_find(&con->client.addr, con->client.addr_len, sockfd)) {
-        static ev_tstamp last_logged;
+        static double last_logged;
 
         if (log_due(&last_logged, now)) {
             char addrbuf[ADDRESS_BUFFER_SIZE];
@@ -557,7 +556,7 @@ accept_connection(struct Listener *listener, struct ev_loop *loop) {
 
     if (!descriptor_budget_allows(connection_active_count + 1,
                 udp_socket_count)) {
-        static ev_tstamp last_logged;
+        static double last_logged;
 
         if (log_due(&last_logged, now)) {
             char addrbuf[ADDRESS_BUFFER_SIZE];
@@ -593,8 +592,8 @@ accept_connection(struct Listener *listener, struct ev_loop *loop) {
     }
 
     /* Avoiding type-punned pointer warning */
-    struct ev_io *client_watcher = &con->client.watcher;
-    ev_io_init(client_watcher, connection_cb, sockfd, EV_READ);
+    struct loop_io *client_watcher = &con->client.watcher;
+    loop_io_init(client_watcher, connection_cb, sockfd, LOOP_READ);
     con->client.watcher.data = con;
     con->state = ACCEPTED;
     con->established_timestamp = monotonic_now();
@@ -603,10 +602,10 @@ accept_connection(struct Listener *listener, struct ev_loop *loop) {
     connection_account_add();
     start_buffer_shrink_timer(loop);
 
-    ev_io_start(loop, client_watcher);
+    loop_io_start(loop, client_watcher);
     reset_idle_timer(con, loop);
-    ev_timer_set(&con->header_timer, CONNECTION_DEFAULT_HEADER_TIMEOUT, 0.0);
-    ev_timer_start(loop, &con->header_timer);
+    loop_timer_set(&con->header_timer, CONNECTION_DEFAULT_HEADER_TIMEOUT, 0.0);
+    loop_timer_start(loop, &con->header_timer);
 
     shrink_candidate_update(con, loop);
     return 1;
@@ -626,12 +625,12 @@ cleanup:
  * Close and free all connections
  */
 void
-free_connections(struct ev_loop *loop) {
+free_connections(struct loop *loop) {
     struct Connection *iter;
     while ((iter = TAILQ_FIRST(&connections)) != NULL) {
 #ifdef USE_SO_SPLICE
         if (iter->spliced)
-            splice_account(iter, ev_now(loop));
+            splice_account(iter, loop_now(loop));
 #endif
         finish_connection(iter, loop);
     }
@@ -860,7 +859,7 @@ send_error(int fd, int error) {
  *
  */
 static void
-connection_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
+connection_cb(struct loop *loop, struct loop_io *w, int revents) {
     struct Connection *con = (struct Connection *)w->data;
     int is_client = &con->client.watcher == w;
     struct Buffer *input_buffer =
@@ -872,7 +871,7 @@ connection_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
      * reactivate_watcher() allowed it to double: grow it before reading.
      * If that fails, keep this size, so that the backend simply waits for
      * the client instead of the read being retried. */
-    if (revents & EV_READ && !is_client && buffer_room(input_buffer) == 0 &&
+    if (revents & LOOP_READ && !is_client && buffer_room(input_buffer) == 0 &&
             server_buffer_may_grow(client_socket_open(con)) &&
             buffer_can_double(input_buffer) &&
             buffer_resize(input_buffer, buffer_size(input_buffer) * 2) < 0) {
@@ -885,7 +884,7 @@ connection_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
         buffer_set_max_size(input_buffer, buffer_size(input_buffer));
     }
 
-    if (revents & EV_READ && buffer_room(input_buffer)) {
+    if (revents & LOOP_READ && buffer_room(input_buffer)) {
         ssize_t bytes_received = 0;
         int read_activity = 0;
 
@@ -932,7 +931,7 @@ connection_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
     }
 
     /* Transmit */
-    if (revents & EV_WRITE && buffer_len(output_buffer)) {
+    if (revents & LOOP_WRITE && buffer_len(output_buffer)) {
         ssize_t bytes_transmitted = 0;
         int write_activity = 0;
 
@@ -998,7 +997,7 @@ connection_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
  * connection once both directions have ended this way.
  */
 static void
-connection_pass_eof(struct Connection *con, struct ev_loop *loop) {
+connection_pass_eof(struct Connection *con, struct loop *loop) {
     if (con->state != CONNECTED)
         return;
 
@@ -1030,7 +1029,7 @@ connection_pass_eof(struct Connection *con, struct ev_loop *loop) {
  * for at most LINGER_TIMEOUT seconds.
  */
 static int
-client_lingers(struct Connection *con, struct ev_loop *loop) {
+client_lingers(struct Connection *con, struct loop *loop) {
     if (con->protocol != http_protocol || con->client_eof ||
             con->server_eof || con->server.buffer->rx_bytes > 0)
         return 0;
@@ -1042,9 +1041,9 @@ client_lingers(struct Connection *con, struct ev_loop *loop) {
         if (shutdown(con->client.watcher.fd, SHUT_WR) < 0)
             return 0;
         con->client_shut = 1;
-        ev_timer_stop(loop, &con->header_timer);
-        ev_timer_set(&con->header_timer, LINGER_TIMEOUT, 0.0);
-        ev_timer_start(loop, &con->header_timer);
+        loop_timer_stop(loop, &con->header_timer);
+        loop_timer_set(&con->header_timer, LINGER_TIMEOUT, 0.0);
+        loop_timer_start(loop, &con->header_timer);
     }
 
     return 1;
@@ -1109,9 +1108,9 @@ server_connecting(const struct Connection *con) {
  * connection and free it, and watch for the events it needs next
  */
 static void
-reactivate_watchers(struct Connection *con, struct ev_loop *loop) {
-    struct ev_io *client_watcher = &con->client.watcher;
-    struct ev_io *server_watcher = &con->server.watcher;
+reactivate_watchers(struct Connection *con, struct loop *loop) {
+    struct loop_io *client_watcher = &con->client.watcher;
+    struct loop_io *server_watcher = &con->server.watcher;
 
     connection_pass_eof(con, loop);
 
@@ -1148,14 +1147,14 @@ reactivate_watchers(struct Connection *con, struct ev_loop *loop) {
                 con->server.buffer, con->client.buffer);
 
     /* Validate watcher state consistency */
-    if ((!client_open && ev_is_active(client_watcher)) ||
-            (!server_open && ev_is_active(server_watcher))) {
+    if ((!client_open && loop_io_active(client_watcher)) ||
+            (!server_open && loop_io_active(server_watcher))) {
         warn("watcher active on closed socket");
         return;
     }
 
-    if (!(ev_is_active(client_watcher) && con->client.watcher.events) &&
-            !(ev_is_active(server_watcher) && con->server.watcher.events) &&
+    if (!(loop_io_active(client_watcher) && con->client.watcher.events) &&
+            !(loop_io_active(server_watcher) && con->server.watcher.events) &&
             con->state != RESOLVING) {
         warn("no active watcher and not resolving");
         return;
@@ -1199,7 +1198,7 @@ server_buffer_may_grow(int client_open) {
 }
 
 static void
-reactivate_watcher(struct ev_loop *loop, struct ev_io *w, int may_grow,
+reactivate_watcher(struct loop *loop, struct loop_io *w, int may_grow,
         int read_done, int want_write, const struct Buffer *input_buffer,
         const struct Buffer *output_buffer) {
     int events = 0;
@@ -1207,28 +1206,23 @@ reactivate_watcher(struct ev_loop *loop, struct ev_io *w, int may_grow,
     /* A socket at the end of its data would always be readable */
     if (!read_done && (buffer_room(input_buffer) ||
             (may_grow && buffer_can_double(input_buffer))))
-        events |= EV_READ;
+        events |= LOOP_READ;
 
     if (buffer_len(output_buffer) || want_write)
-        events |= EV_WRITE;
+        events |= LOOP_WRITE;
 
-    if (ev_is_active(w)) {
-        if (events == 0)
-            ev_io_stop(loop, w);
-        else if (events != (w->events & (EV_READ | EV_WRITE))) {
-            ev_io_stop(loop, w);
-            ev_io_set(w, w->fd, events);
-            ev_io_start(loop, w);
-        }
-    } else if (events != 0) {
-        /* Also one libev stopped as the kernel could not watch it */
-        ev_io_set(w, w->fd, events);
-        ev_io_start(loop, w);
+    /* One that is stopped keeps what it waited for, see
+     * reactivate_watchers() */
+    if (events == 0) {
+        loop_io_stop(loop, w);
+        return;
     }
+    loop_io_events(loop, w, events);
+    loop_io_start(loop, w);
 }
 
 static void
-reset_idle_timer(struct Connection *con, struct ev_loop *loop) {
+reset_idle_timer(struct Connection *con, struct loop *loop) {
     if (con->idle_timeout <= 0.0)
         return;
 
@@ -1238,23 +1232,23 @@ reset_idle_timer(struct Connection *con, struct ev_loop *loop) {
     con->client_unread = con->server_unread = 0;
 #endif
 
-    if (ev_is_active(&con->idle_timer)) {
+    if (loop_timer_active(&con->idle_timer)) {
         /* Skip the timer churn while more than half the timeout
          * remains, noting instead how much later it should expire.
-         * ev_timer_remaining() is the documented accessor; the
+         * loop_timer_remaining() is the documented accessor; the
          * watcher's own deadline field is private and lives in the
-         * monotonic clock domain, not in ev_now() time. */
-        ev_tstamp remaining = ev_timer_remaining(loop, &con->idle_timer);
+         * monotonic clock domain, not in loop_now() time. */
+        double remaining = loop_timer_remaining(loop, &con->idle_timer);
         if (remaining > con->idle_timeout * 0.5) {
             con->idle_extend = con->idle_timeout - remaining;
             return;
         }
-        ev_timer_stop(loop, &con->idle_timer);
+        loop_timer_stop(loop, &con->idle_timer);
     }
 
     con->idle_extend = 0.0;
-    ev_timer_set(&con->idle_timer, con->idle_timeout, 0.0);
-    ev_timer_start(loop, &con->idle_timer);
+    loop_timer_set(&con->idle_timer, con->idle_timeout, 0.0);
+    loop_timer_start(loop, &con->idle_timer);
 }
 
 static inline double
@@ -1317,10 +1311,10 @@ rate_limit_reset(void) {
 /* The times come from the wall clock, which can be set back: a time
  * later than now counts as now */
 static void
-rate_limit_cleanup(ev_tstamp now) {
+rate_limit_cleanup(double now) {
     static size_t next = 0;
     size_t chains = RATE_LIMIT_TABLE_SIZE;
-    ev_tstamp elapsed = now - rate_limit_last_cleanup;
+    double elapsed = now - rate_limit_last_cleanup;
 
     if (rate_limit_count == 0 || (elapsed >= 0.0 && elapsed < 0.1))
         return;
@@ -1337,7 +1331,7 @@ rate_limit_cleanup(ev_tstamp now) {
 
         while (*current != NULL) {
             struct RateLimitBucket *bucket = *current;
-            ev_tstamp last_check = 0.0;
+            double last_check = 0.0;
 
             for (int k = 0; k < RATE_LIMIT_KINDS; k++) {
                 if (bucket->limit[k].last_check > now)
@@ -1469,7 +1463,7 @@ sockaddr_equal_ip(const struct sockaddr_storage *a, const struct sockaddr_storag
  * 0 when it went over its rate, and -1 when it cannot be tracked: its
  * chain is full or its bucket could not be made. */
 static int
-rate_limit_allow_connection(const struct sockaddr_storage *addr, ev_tstamp now,
+rate_limit_allow_connection(const struct sockaddr_storage *addr, double now,
         enum rate_limit_kind kind) {
     if (per_ip_connection_rate_limit <= 0.0)
         return 1;
@@ -1528,7 +1522,7 @@ rate_limit_allow_connection(const struct sockaddr_storage *addr, ev_tstamp now,
             if (bucket == NULL) {
                 /* Untracked: a TCP connection is refused, a DTLS
                  * session let through */
-                static ev_tstamp last_logged;
+                static double last_logged;
                 if (log_due(&last_logged, monotonic_now()))
                     err("rate limit bucket allocation failed: %s",
                             strerror(errno));
@@ -1876,7 +1870,7 @@ conn_count_increment(const struct sockaddr_storage *addr,
     }
 
     if (chain_length >= CONN_COUNT_MAX_CHAIN_LENGTH) {
-        static ev_tstamp last_logged;
+        static double last_logged;
         if (log_due(&last_logged, monotonic_now()))
             warn("Per-IP connection count hash chain too long (bucket %zu)",
                     (size_t)(key.addr_hash % CONN_COUNT_TABLE_SIZE));
@@ -2138,7 +2132,7 @@ connections_set_tcp_fastopen(int enabled) {
  * still bound what one source can open. */
 int
 connections_udp_session_rate_limit_allow(const struct sockaddr_storage *addr,
-        ev_tstamp now) {
+        double now) {
     return rate_limit_allow_connection(addr, now, RATE_LIMIT_UDP_SESSION) != 0;
 }
 
@@ -2259,7 +2253,7 @@ data_moved_ago(int fd, int *unread) {
  * of its answer goes no further.
  */
 static void
-client_failed(struct Connection *con, struct ev_loop *loop, int error) {
+client_failed(struct Connection *con, struct loop *loop, int error) {
     char client[ADDRESS_BUFFER_SIZE];
 
     (IS_PEER_GONE_SOCKERR(error) ? info : warn)("Client %s: %s, closing connection",
@@ -2285,7 +2279,7 @@ warn_backend_failed(const struct Connection *con, const char *reason) {
 }
 
 static void
-connection_idle_cb(struct ev_loop *loop, struct ev_timer *w, int revents __attribute__((unused))) {
+connection_idle_cb(struct loop *loop, struct loop_timer *w) {
     struct Connection *con = w->data;
     char client[ADDRESS_BUFFER_SIZE];
 
@@ -2295,8 +2289,8 @@ connection_idle_cb(struct ev_loop *loop, struct ev_timer *w, int revents __attri
      * direction was active since the previous check. */
     if (con->spliced && splice_progressed(con)) {
         con->idle_extend = 0.0;
-        ev_timer_set(&con->idle_timer, con->idle_timeout, 0.0);
-        ev_timer_start(loop, &con->idle_timer);
+        loop_timer_set(&con->idle_timer, con->idle_timeout, 0.0);
+        loop_timer_start(loop, &con->idle_timer);
         return;
     }
 #endif
@@ -2304,9 +2298,9 @@ connection_idle_cb(struct ev_loop *loop, struct ev_timer *w, int revents __attri
     /* Activity that did not re-arm the timer left how much later it
      * should expire: wait for that before closing. */
     if (con->idle_extend > 0.0) {
-        ev_timer_set(&con->idle_timer, con->idle_extend, 0.0);
+        loop_timer_set(&con->idle_timer, con->idle_extend, 0.0);
         con->idle_extend = 0.0;
-        ev_timer_start(loop, &con->idle_timer);
+        loop_timer_start(loop, &con->idle_timer);
         return;
     }
 
@@ -2321,24 +2315,24 @@ connection_idle_cb(struct ev_loop *loop, struct ev_timer *w, int revents __attri
                 &con->server_unread);
     double ago = MIN(client_ago, server_ago);
     if (ago < con->idle_timeout) {
-        ev_timer_set(&con->idle_timer, con->idle_timeout - ago, 0.0);
-        ev_timer_start(loop, &con->idle_timer);
+        loop_timer_set(&con->idle_timer, con->idle_timeout - ago, 0.0);
+        loop_timer_start(loop, &con->idle_timer);
         return;
     }
 #endif
 
-    int waits = io_waits(loop, &con->client.watcher, EV_READ) ||
-            io_waits(loop, &con->server.watcher, EV_READ);
+    int waits = loop_io_ready(loop, &con->client.watcher, LOOP_READ) ||
+            loop_io_ready(loop, &con->server.watcher, LOOP_READ);
     /* Once, as the kernel may refuse the data for want of memory though the
      * socket is writable */
     if (!waits && !con->idle_send_tried) {
         con->idle_send_tried = 1;
-        waits = io_waits(loop, &con->client.watcher, EV_WRITE) |
-                io_waits(loop, &con->server.watcher, EV_WRITE);
+        waits = loop_io_ready(loop, &con->client.watcher, LOOP_WRITE) |
+                loop_io_ready(loop, &con->server.watcher, LOOP_WRITE);
     }
     if (waits) {
-        ev_timer_set(&con->idle_timer, 0.0, 0.0);
-        ev_timer_start(loop, &con->idle_timer);
+        loop_timer_set(&con->idle_timer, 0.0, 0.0);
+        loop_timer_start(loop, &con->idle_timer);
         return;
     }
 
@@ -2381,7 +2375,7 @@ connection_idle_cb(struct ev_loop *loop, struct ev_timer *w, int revents __attri
     if (con->spliced) {
         /* Nothing moved during the last idle period, so the connection
          * went quiet about one period ago. */
-        splice_account(con, ev_now(loop) - con->idle_timeout);
+        splice_account(con, loop_now(loop) - con->idle_timeout);
         setsockopt(con->client.watcher.fd, SOL_SOCKET, SO_SPLICE, NULL, 0);
         setsockopt(con->server.watcher.fd, SOL_SOCKET, SO_SPLICE, NULL, 0);
 
@@ -2397,15 +2391,14 @@ connection_idle_cb(struct ev_loop *loop, struct ev_timer *w, int revents __attri
 }
 
 static void
-connection_header_timeout_cb(struct ev_loop *loop, struct ev_timer *w,
-        int revents __attribute__((unused))) {
+connection_header_timeout_cb(struct loop *loop, struct loop_timer *w) {
     struct Connection *con = w->data;
     char client[ADDRESS_BUFFER_SIZE];
 
     if (!con->client_shut &&
-            io_waits(loop, &con->client.watcher, EV_READ)) {
-        ev_timer_set(w, 0.0, 0.0);
-        ev_timer_start(loop, w);
+            loop_io_ready(loop, &con->client.watcher, LOOP_READ)) {
+        loop_timer_set(w, 0.0, 0.0);
+        loop_timer_start(loop, w);
         return;
     }
 
@@ -2422,26 +2415,25 @@ connection_header_timeout_cb(struct ev_loop *loop, struct ev_timer *w,
 }
 
 static void
-buffer_shrink_timer_cb(struct ev_loop *loop, struct ev_timer *w __attribute__((unused)),
-        int revents __attribute__((unused))) {
-    shrink_idle_buffers(ev_now(loop), 0);
+buffer_shrink_timer_cb(struct loop *loop, struct loop_timer *w __attribute__((unused))) {
+    shrink_idle_buffers(loop_now(loop), 0);
 }
 
 static void
-start_buffer_shrink_timer(struct ev_loop *loop) {
+start_buffer_shrink_timer(struct loop *loop) {
     buffer_shrink_loop = loop;
-    ev_timer_start(loop, &buffer_shrink_timer);
+    loop_timer_start(loop, &buffer_shrink_timer);
 }
 
 static void
-stop_buffer_shrink_timer(struct ev_loop *loop) {
-    ev_timer_stop(loop, &buffer_shrink_timer);
+stop_buffer_shrink_timer(struct loop *loop) {
+    loop_timer_stop(loop, &buffer_shrink_timer);
     buffer_shrink_loop = NULL;
 }
 
-static ev_tstamp
+static double
 connection_last_activity(const struct Connection *con) {
-    ev_tstamp last = 0.0;
+    double last = 0.0;
     const struct Buffer *buffers[2] = { con->client.buffer, con->server.buffer };
 
     for (size_t i = 0; i < sizeof(buffers) / sizeof(buffers[0]); i++) {
@@ -2481,7 +2473,7 @@ shrink_candidate_remove(struct Connection *con) {
 }
 
 static void
-shrink_candidate_update(struct Connection *con, struct ev_loop *loop) {
+shrink_candidate_update(struct Connection *con, struct loop *loop) {
     /* Buffers in use, or both at the size they are shrunk to already */
     if (buffer_len(con->client.buffer) != 0 ||
             buffer_len(con->server.buffer) != 0 ||
@@ -2491,12 +2483,12 @@ shrink_candidate_update(struct Connection *con, struct ev_loop *loop) {
         return;
     }
 
-    ev_tstamp now = ev_now(loop);
-    ev_tstamp last_activity = connection_last_activity(con);
+    double now = loop_now(loop);
+    double last_activity = connection_last_activity(con);
     if (last_activity == 0.0 || last_activity > now)
         last_activity = now;
 
-    ev_tstamp deadline = last_activity + BUFFER_SHRINK_IDLE_SECONDS;
+    double deadline = last_activity + BUFFER_SHRINK_IDLE_SECONDS;
     if (deadline <= now)
         deadline = now + BUFFER_SHRINK_IDLE_SECONDS;
     con->shrink_deadline = deadline;
@@ -2507,7 +2499,7 @@ shrink_candidate_update(struct Connection *con, struct ev_loop *loop) {
 }
 
 static void
-shrink_idle_buffers(ev_tstamp now, int force) {
+shrink_idle_buffers(double now, int force) {
     struct Connection *con;
 
     /* A deadline more than one idle period away was set before the wall
@@ -2547,7 +2539,7 @@ connection_memory_apply_pressure(void) {
     if (buffer_shrink_loop == NULL)
         return;
 
-    ev_tstamp now = ev_now(buffer_shrink_loop);
+    double now = loop_now(buffer_shrink_loop);
 
     /* A last run later than now means the wall clock went back */
     if (buffer_pressure_last_run != 0.0 && now >= buffer_pressure_last_run &&
@@ -2917,7 +2909,7 @@ parse_incoming_proxy_header(struct Connection *con) {
 }
 
 static void
-parse_client_request(struct Connection *con, struct ev_loop *loop) {
+parse_client_request(struct Connection *con, struct loop *loop) {
     const char *payload;
     size_t payload_len = buffer_coalesce(con->client.buffer, (const void **)&payload);
     char *hostname = NULL;
@@ -3099,16 +3091,16 @@ parse_client_request(struct Connection *con, struct ev_loop *loop) {
 
     con->hostname = hostname;
     con->hostname_len = (size_t)result;
-    ev_timer_stop(loop, &con->header_timer);
+    loop_timer_stop(loop, &con->header_timer);
     con->state = PARSED;
 }
 
 static void
-abort_connection(struct Connection *con, struct ev_loop *loop) {
+abort_connection(struct Connection *con, struct loop *loop) {
     if (!client_socket_open(con))
         return;
 
-    ev_timer_stop(loop, &con->header_timer);
+    loop_timer_stop(loop, &con->header_timer);
     push_abort_message(con, loop);
 
     con->state = SERVER_CLOSED;
@@ -3118,7 +3110,7 @@ abort_connection(struct Connection *con, struct ev_loop *loop) {
  * from the backend, so keep it out of the bytes the access log counts as
  * received from there. */
 static void
-push_abort_message(struct Connection *con, struct ev_loop *loop) {
+push_abort_message(struct Connection *con, struct loop *loop) {
     size_t pushed = buffer_push(con->server.buffer,
             con->protocol->abort_message,
             con->protocol->abort_message_len);
@@ -3127,7 +3119,7 @@ push_abort_message(struct Connection *con, struct ev_loop *loop) {
 
     /* The client gets the whole timeout to take it: after a stop of the
      * machine the idle timer may be due at the same time */
-    ev_timer_stop(loop, &con->idle_timer);
+    loop_timer_stop(loop, &con->idle_timer);
     reset_idle_timer(con, loop);
 }
 
@@ -3143,7 +3135,7 @@ cancel_lookup(struct Connection *con) {
 }
 
 static int
-resolve_server_address(struct Connection *con, struct ev_loop *loop) {
+resolve_server_address(struct Connection *con, struct loop *loop) {
     struct LookupResult result =
         listener_lookup_server_address(con->listener, con->hostname, con->hostname_len);
 
@@ -3307,7 +3299,7 @@ static void
 resolv_cb(struct Address *result, void *data) {
     struct resolv_cb_data *cb_data = (struct resolv_cb_data *)data;
     struct Connection *con = cb_data->connection;
-    struct ev_loop *loop = cb_data->loop;
+    struct loop *loop = cb_data->loop;
 
     if (con->state != RESOLVING) {
         warn("resolv_cb() called for connection not in RESOLVING state");
@@ -3403,7 +3395,7 @@ bind_source(const struct Connection *con, int fd, const struct sockaddr *addr,
 }
 
 static void
-initiate_server_connect(struct Connection *con, struct ev_loop *loop) {
+initiate_server_connect(struct Connection *con, struct loop *loop) {
     const char *refusal = NULL;
 
     if (sockaddr_is_multicast(&con->server.addr))
@@ -3558,19 +3550,19 @@ initiate_server_connect(struct Connection *con, struct ev_loop *loop) {
         return;
     }
 
-    struct ev_io *server_watcher = &con->server.watcher;
-    ev_io_init(server_watcher, connection_cb, sockfd, EV_WRITE);
+    struct loop_io *server_watcher = &con->server.watcher;
+    loop_io_init(server_watcher, connection_cb, sockfd, LOOP_WRITE);
     con->server.watcher.data = con;
     con->state = CONNECTED;
 
-    ev_io_start(loop, server_watcher);
+    loop_io_start(loop, server_watcher);
 }
 
 /* Close client socket.
  * Caller must ensure that it has not been closed before.
  */
 static void
-close_client_socket(struct Connection *con, struct ev_loop *loop) {
+close_client_socket(struct Connection *con, struct loop *loop) {
     if (con->state == CLOSED || con->state == CLIENT_CLOSED) {
         warn("close_client_socket called in invalid state");
         return;
@@ -3585,7 +3577,7 @@ close_client_socket(struct Connection *con, struct ev_loop *loop) {
             warn("getsockname failed: %s", strerror(errno));
     }
 
-    ev_io_stop(loop, &con->client.watcher);
+    loop_io_stop(loop, &con->client.watcher);
 
     /* A reset tells the client its answer was cut short */
     if (con->reset_client)
@@ -3620,7 +3612,7 @@ backend_answered(const struct Connection *con) {
  * of a reset must reach the client.
  */
 static void
-read_server_rest(struct Connection *con, struct ev_loop *loop) {
+read_server_rest(struct Connection *con, struct loop *loop) {
     struct Buffer *buffer = con->server.buffer;
 
     for (;;) {
@@ -3642,7 +3634,7 @@ read_server_rest(struct Connection *con, struct ev_loop *loop) {
  * the answer was cut short.
  */
 static void
-server_failed(struct Connection *con, struct ev_loop *loop) {
+server_failed(struct Connection *con, struct loop *loop) {
     int answered = backend_answered(con);
 
     close_server_socket(con, loop);
@@ -3659,13 +3651,13 @@ server_failed(struct Connection *con, struct ev_loop *loop) {
  * Caller must ensure that it has not been closed before.
  */
 static void
-close_server_socket(struct Connection *con, struct ev_loop *loop) {
+close_server_socket(struct Connection *con, struct loop *loop) {
     if (con->state == CLOSED || con->state == SERVER_CLOSED) {
         warn("close_server_socket called in invalid state");
         return;
     }
 
-    ev_io_stop(loop, &con->server.watcher);
+    loop_io_stop(loop, &con->server.watcher);
     backend_socket_remove(con);
 
     if (close(con->server.watcher.fd) < 0)
@@ -3679,15 +3671,15 @@ close_server_socket(struct Connection *con, struct ev_loop *loop) {
 }
 
 static void
-close_connection(struct Connection *con, struct ev_loop *loop) {
+close_connection(struct Connection *con, struct loop *loop) {
     if (con->state == NEW) {
         warn("close_connection called on NEW connection");
         return;
     }
 
     shrink_candidate_remove(con);
-    ev_timer_stop(loop, &con->idle_timer);
-    ev_timer_stop(loop, &con->header_timer);
+    loop_timer_stop(loop, &con->idle_timer);
+    loop_timer_stop(loop, &con->header_timer);
 
     if (server_socket_open(con))
         close_server_socket(con, loop);
@@ -3704,7 +3696,7 @@ close_connection(struct Connection *con, struct ev_loop *loop) {
  * line and free it
  */
 static void
-finish_connection(struct Connection *con, struct ev_loop *loop) {
+finish_connection(struct Connection *con, struct loop *loop) {
     close_connection(con, loop);
     TAILQ_REMOVE(&connections, con, entries);
     connection_account_remove();
@@ -3723,7 +3715,7 @@ finish_connection(struct Connection *con, struct ev_loop *loop) {
  * Allocate and initialize a new connection
  */
 static struct Connection *
-new_connection(struct ev_loop *loop) {
+new_connection(struct loop *loop) {
     struct Connection *con = calloc(1, sizeof(struct Connection));
     if (con == NULL)
         return NULL;
@@ -3735,12 +3727,10 @@ new_connection(struct ev_loop *loop) {
     con->client.local_addr_len = sizeof(con->client.local_addr);
     con->server.addr_len = sizeof(con->server.addr);
     con->use_proxy_header = PROXY_PROTOCOL_NONE;
-    ev_timer_init(&con->idle_timer, connection_idle_cb, 0.0, 0.0);
+    loop_timer_init(&con->idle_timer, connection_idle_cb, 0.0, 0.0);
     con->idle_timer.data = con;
     con->idle_timeout = connection_idle_timeout;
-    ev_timer_init(&con->header_timer, connection_header_timeout_cb, 0.0, 0.0);
-    /* After the requests that wait to be read */
-    ev_set_priority(&con->header_timer, EV_MINPRI);
+    loop_timer_init(&con->header_timer, connection_header_timeout_cb, 0.0, 0.0);
     con->header_timer.data = con;
 
     con->client.buffer = new_buffer(CLIENT_BUFFER_INITIAL_SIZE, loop);
@@ -3928,7 +3918,7 @@ print_connection(FILE *file, const struct Connection *con) {
  * or 0 if splice failed and user-space forwarding should continue.
  */
 static int
-try_splice(struct Connection *con, struct ev_loop *loop) {
+try_splice(struct Connection *con, struct loop *loop) {
     int client_fd = con->client.watcher.fd;
     int server_fd = con->server.watcher.fd;
 
@@ -3985,19 +3975,19 @@ try_splice(struct Connection *con, struct ev_loop *loop) {
     buffer_resize(con->server.buffer, 4096);
 
     /* Stop normal read/write watchers, the kernel handles forwarding */
-    ev_io_stop(loop, &con->client.watcher);
-    ev_io_stop(loop, &con->server.watcher);
+    loop_io_stop(loop, &con->client.watcher);
+    loop_io_stop(loop, &con->server.watcher);
 
     /* Watch both sockets for readability: when a splice ends (peer close
      * or error), the source socket becomes readable with 0
      * bytes or an error. */
-    ev_io_init(&con->client.watcher, splice_cb, client_fd, EV_READ);
+    loop_io_init(&con->client.watcher, splice_cb, client_fd, LOOP_READ);
     con->client.watcher.data = con;
-    ev_io_start(loop, &con->client.watcher);
+    loop_io_start(loop, &con->client.watcher);
 
-    ev_io_init(&con->server.watcher, splice_cb, server_fd, EV_READ);
+    loop_io_init(&con->server.watcher, splice_cb, server_fd, LOOP_READ);
     con->server.watcher.data = con;
-    ev_io_start(loop, &con->server.watcher);
+    loop_io_start(loop, &con->server.watcher);
 
     /* Keep the idle timer running; connection_idle_cb() checks the
      * splice counters before it declares the connection idle. */
@@ -4037,7 +4027,7 @@ splice_progressed(struct Connection *con) {
  * the access log reports, and record when the connection was last active.
  */
 static void
-splice_account(struct Connection *con, ev_tstamp last_activity) {
+splice_account(struct Connection *con, double last_activity) {
     (void)splice_progressed(con);
 
     con->client.buffer->rx_bytes += (uint64_t)con->splice_client_bytes;
@@ -4065,7 +4055,7 @@ socket_disconnected(int fd) {
  * nothing, a reset for one that answered.
  */
 static void
-splice_server_failed(struct Connection *con, struct ev_loop *loop,
+splice_server_failed(struct Connection *con, struct loop *loop,
         int server_error) {
     con->spliced = 0;
     read_server_rest(con, loop);
@@ -4076,10 +4066,10 @@ splice_server_failed(struct Connection *con, struct ev_loop *loop,
     if (con->server.buffer->rx_bytes == 0)
         warn_backend_failed(con, strerror(server_error));
 
-    ev_io_init(&con->client.watcher, connection_cb, con->client.watcher.fd,
-            EV_READ);
-    ev_io_init(&con->server.watcher, connection_cb, con->server.watcher.fd,
-            EV_READ);
+    loop_io_init(&con->client.watcher, connection_cb, con->client.watcher.fd,
+            LOOP_READ);
+    loop_io_init(&con->server.watcher, connection_cb, con->server.watcher.fd,
+            LOOP_READ);
     server_failed(con, loop);
     reactivate_watchers(con, loop);
 }
@@ -4089,15 +4079,13 @@ splice_server_failed(struct Connection *con, struct ev_loop *loop,
  * (peer close, error, or idle timeout).
  */
 static void
-splice_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
+splice_cb(struct loop *loop, struct loop_io *w,
+        int revents __attribute__((unused))) {
     struct Connection *con = (struct Connection *)w->data;
     int is_client = w == &con->client.watcher;
     int error = 0;
     socklen_t error_len = sizeof(error);
     char byte;
-
-    if (watch_failed(loop, w, revents))
-        return;
 
     /* A splice that ends at the end of its source's data leaves the other
      * one running, and the kernel does not pass the end on: do it, and
@@ -4109,7 +4097,7 @@ splice_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
         int drain_fd = is_client ?
                 con->server.watcher.fd : con->client.watcher.fd;
 
-        ev_io_stop(loop, w);
+        loop_io_stop(loop, w);
         if (shutdown(drain_fd, SHUT_WR) < 0 && !IS_PEER_GONE_SOCKERR(errno))
             warn("shutdown(%s): %s", is_client ? "server" : "client",
                     strerror(errno));
@@ -4123,7 +4111,7 @@ splice_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
         return;
     }
 
-    splice_account(con, ev_now(loop));
+    splice_account(con, loop_now(loop));
 
     /* Unsplice both directions. EPROTO is expected: the kernel already
      * tore down the splice (which is why this callback fired). */
@@ -4150,8 +4138,8 @@ splice_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
             socket_disconnected(con->client.watcher.fd);
 
     /* Stop splice watchers */
-    ev_io_stop(loop, &con->client.watcher);
-    ev_io_stop(loop, &con->server.watcher);
+    loop_io_stop(loop, &con->client.watcher);
+    loop_io_stop(loop, &con->server.watcher);
 
     if (server_gone && !client_gone) {
         splice_server_failed(con, loop, server_error);

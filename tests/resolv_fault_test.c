@@ -128,24 +128,23 @@ done_cb(void *data) {
 }
 
 static void
-stop_cb(struct ev_loop *loop, struct ev_timer *w __attribute__((unused)),
-        int revents __attribute__((unused))) {
-    ev_break(loop, EVBREAK_ALL);
+stop_cb(struct loop *loop, struct loop_timer *w __attribute__((unused))) {
+    loop_stop(loop);
 }
 
 static void
-run_for(struct ev_loop *loop, ev_tstamp seconds) {
-    struct ev_timer timer;
+run_for(struct loop *loop, double seconds) {
+    struct loop_timer timer;
 
-    ev_timer_init(&timer, stop_cb, seconds, 0.0);
-    ev_now_update(loop);
-    ev_timer_start(loop, &timer);
-    ev_run(loop, 0);
+    loop_timer_init(&timer, stop_cb, seconds, 0.0);
+    loop_update(loop);
+    loop_timer_start(loop, &timer);
+    assert(loop_run(loop, 0) == 0);
 }
 
 /* Five seconds for what a lookup waits for */
 static int
-wait_for(struct ev_loop *loop, const int *what) {
+wait_for(struct loop *loop, const int *what) {
     for (int i = 0; i < 1000 && !*what; i++)
         run_for(loop, 0.005);
 
@@ -250,7 +249,7 @@ start_name_server(char *address, size_t size) {
 }
 
 static void
-look_up(struct ev_loop *loop, const char *name, int mode, uint32_t seed,
+look_up(struct loop *loop, const char *name, int mode, uint32_t seed,
         struct lookup *lookup) {
     memset(lookup, 0, sizeof(*lookup));
     assert(resolv_query(name, mode, seed, answer_cb, done_cb, lookup) != NULL);
@@ -258,7 +257,7 @@ look_up(struct ev_loop *loop, const char *name, int mode, uint32_t seed,
 }
 
 static void
-expect_answer(struct ev_loop *loop, const char *name) {
+expect_answer(struct loop *loop, const char *name) {
     struct lookup lookup;
 
     look_up(loop, name, RESOLV_MODE_DEFAULT, 0, &lookup);
@@ -268,7 +267,7 @@ expect_answer(struct ev_loop *loop, const char *name) {
 /* A name server is not waited for whose socket is not watched. Until it has
  * had an answer, the resolver process would do so for two seconds. */
 static void
-test_no_watcher(struct ev_loop *loop) {
+test_no_watcher(struct loop *loop) {
     struct lookup lookup;
     double start = monotonic_now();
 
@@ -281,7 +280,7 @@ test_no_watcher(struct ev_loop *loop) {
 
 /* A message that finds no memory is sent a little later */
 static void
-test_no_memory(struct ev_loop *loop) {
+test_no_memory(struct loop *loop) {
     for (int seal = 0; seal <= 1; seal++) {
         shared->fail_seal = seal;
         shared->fail_main = 3;
@@ -296,7 +295,7 @@ test_no_memory(struct ev_loop *loop) {
 
 /* A question or an answer that is lost is asked for again */
 static void
-test_not_opened(struct ev_loop *loop) {
+test_not_opened(struct loop *loop) {
     shared->unopened_main = 1;
     expect_answer(loop, "main.example");
     assert(shared->unopened_main == 0);
@@ -319,7 +318,7 @@ kill_child(void) {
 /* Only the fourth death in quick succession has it start with a delay, and
  * a reload begins the count anew */
 static void
-test_dead_child(struct ev_loop *loop) {
+test_dead_child(struct loop *loop) {
     resolv_reload(resolver_saved_nameservers, NULL, RESOLV_MODE_IPV4_FIRST,
             DNSSEC_VALIDATION_OFF, 0, 1);
     for (int i = 0; i < 3; i++) {
@@ -335,20 +334,10 @@ test_dead_child(struct ev_loop *loop) {
     assert(resolver_pid != pid);
 }
 
-/* What libev does with a watcher when the kernel cannot watch its socket */
-static void
-test_not_watched(struct ev_loop *loop) {
-    ev_io_stop(loop, &resolver_ipc_watcher);
-    run_for(loop, 0.01);
-    ev_feed_event(loop, &resolver_ipc_watcher,
-            EV_ERROR | EV_READ | EV_WRITE);
-    expect_answer(loop, "watched.example");
-}
-
 /* While nothing answers for the IPv6 address of a name, only the first
  * lookup is held up by that, and only until it is given up */
 static void
-test_half_dead_name(struct ev_loop *loop) {
+test_half_dead_name(struct loop *loop) {
     /* The first one is only done after this returns */
     static struct lookup lookups[20];
 
@@ -371,7 +360,7 @@ test_half_dead_name(struct ev_loop *loop) {
 /* A lookup under way takes the mode a reload brings, also one that asks
  * for one address family only as it was the first to be answered */
 static void
-test_new_mode(struct ev_loop *loop) {
+test_new_mode(struct loop *loop) {
     static struct lookup lookups[2];
 
     for (size_t i = 0; i < 2; i++) {
@@ -398,7 +387,7 @@ test_new_mode(struct ev_loop *loop) {
 }
 
 static void
-test_errors(struct ev_loop *loop) {
+test_errors(struct loop *loop) {
     struct lookup lookup;
 
     look_up(loop, "none.example", RESOLV_MODE_IPV4_FIRST, 0, &lookup);
@@ -409,7 +398,7 @@ test_errors(struct ev_loop *loop) {
 
 /* Of several addresses one is taken that this host has a route to */
 static void
-test_addresses_without_route(struct ev_loop *loop) {
+test_addresses_without_route(struct loop *loop) {
     struct lookup lookup;
     struct Address *address = new_address("[::1]");
 
@@ -428,7 +417,7 @@ test_addresses_without_route(struct ev_loop *loop) {
 /* With backend_affinity a client gets the same one of several addresses
  * whatever their order, and another client may get another one */
 static void
-test_affinity(struct ev_loop *loop) {
+test_affinity(struct loop *loop) {
     char first[4][ADDRESS_BUFFER_SIZE];
     struct lookup lookup;
 
@@ -517,7 +506,7 @@ test_choice_of_family(void) {
 
 int
 main(void) {
-    struct ev_loop *loop = EV_DEFAULT;
+    struct loop *loop = loop_new();
     char address[32];
     char *nameservers[] = { address, NULL };
 
@@ -536,7 +525,6 @@ main(void) {
     test_no_watcher(loop);
     test_no_memory(loop);
     test_not_opened(loop);
-    test_not_watched(loop);
     test_half_dead_name(loop);
     test_addresses_without_route(loop);
     test_choice_of_family();

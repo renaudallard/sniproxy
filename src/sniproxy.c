@@ -50,7 +50,7 @@
 #endif
 #include <sys/un.h>
 #include <limits.h>
-#include <ev.h>
+#include "loop.h"
 #include <openssl/err.h>
 #include "binder.h"
 #include "config.h"
@@ -83,17 +83,11 @@ static int running_as_user(uid_t, gid_t, const char *);
 static int config_has_unix_listener(const struct Config *);
 static int config_uses_transparent_proxy(const struct Config *);
 static void perror_exit(const char *);
-static void signal_handler(int);
-static int signal_pipe_open(void);
-static void signal_watch(struct ev_loop *);
-static void signal_pipe_cb(struct ev_loop *, struct ev_io *, int);
-static void signal_timer_cb(struct ev_loop *, struct ev_timer *, int);
-static void handle_signals(struct ev_loop *);
+static void on_signal(struct loop *, int);
+static void kernel_refuses(struct loop *, int);
 static void forget_in_helper(void);
-static void loop_failed(const char *);
-static void *loop_realloc(void *, long);
 static void rename_main_process(void);
-static void apply_mainloop_settings(struct ev_loop *, const struct Config *);
+static void apply_mainloop_settings(struct loop *, const struct Config *);
 static size_t effective_max_connections(const struct Config *);
 static int parse_min_tls_version(const char *value, uint8_t *major, uint8_t *minor);
 
@@ -118,17 +112,8 @@ static struct Config *config;
  * "source client" added by a reload cannot work until a restart. */
 static int transparent_proxy_capable = 1;
 static rlim_t configured_fd_limit;
-/* A signal sets its flag and writes a byte to a pipe the event loop watches.
- * The flags also hold what comes before the loop runs. */
-static volatile sig_atomic_t got_sighup;
-static volatile sig_atomic_t got_sigusr1;
-static volatile sig_atomic_t got_stop;      /* SIGINT or SIGTERM */
-static volatile sig_atomic_t got_sigchld;
-static int signal_pipe[2] = { -1, -1 };
-static struct ev_io signal_watcher;
-/* Runs while the kernel refuses to watch the pipe */
-static struct ev_timer signal_timer;
-#define SIGNAL_RETRY_INTERVAL 1.0
+/* The loop of this process, for the helpers to let go of */
+static struct loop *main_loop;
 static int stopping;    /* SIGINT or SIGTERM came */
 /* The write end of the pipe on which the starting process waits to learn
  * whether the daemon came up, -1 when there is none */
@@ -380,16 +365,17 @@ main(int argc, char **argv) {
     int test_config = 0;
     rlim_t max_nofiles = 65536;
     int opt;
-    struct sigaction noted;
+    /* It opens nothing before its first pass, and is run by the process
+     * that is left once the daemon has forked */
+    struct loop *loop = loop_new();
 
     /* Until the event loop handles them, a SIGHUP or SIGUSR1 would kill
-     * the process: note it instead, to be acted on once the loop runs */
-    memset(&noted, 0, sizeof(noted));
-    noted.sa_handler = signal_handler;
-    sigfillset(&noted.sa_mask);
-    noted.sa_flags = SA_RESTART;
-    (void)sigaction(SIGHUP, &noted, NULL);
-    (void)sigaction(SIGUSR1, &noted, NULL);
+     * the process: they are noted instead, and acted on once the loop
+     * runs */
+    if (loop == NULL || loop_signal(loop, SIGHUP, on_signal) < 0 ||
+            loop_signal(loop, SIGUSR1, on_signal) < 0)
+        perror_exit("event loop");
+    main_loop = loop;
 
     /* The kernel drops a SIGTERM for the first process of a container that
      * has no handler: hold it back until there is one */
@@ -406,7 +392,6 @@ main(int argc, char **argv) {
     signal(SIGXFSZ, SIG_IGN);
     uint8_t min_tls_major = 3;
     uint8_t min_tls_minor = 3;
-    struct ev_loop *loop = NULL;
 
     /* Make sure the standard descriptors are open. Otherwise the first
      * descriptor this process creates takes the place of stdin, stdout or
@@ -573,31 +558,10 @@ main(int argc, char **argv) {
 
     tls_set_min_client_hello_version(min_tls_major, min_tls_minor);
 
-    /* Not what LIBEV_FLAGS says: the seccomp filters allow no io_uring */
-    unsigned int backends = EVFLAG_NOENV;
-#ifndef __APPLE__
-    /* libev does not pick kqueue on OpenBSD because of descriptors that are
-     * neither sockets nor pipes, which this loop never watches, and poll()
-     * takes time for every open connection at each pass. What libev
-     * recommends stays allowed, for when there is no kqueue. */
-    if (ev_supported_backends() & EVBACKEND_KQUEUE)
-        backends |= ev_recommended_backends() | EVBACKEND_KQUEUE;
-#endif
-    ev_set_syserr_cb(loop_failed);
-    ev_set_allocator(loop_realloc);
-    /* Not the default loop: that one takes SIGCHLD and hears of it through
-     * a pipe of its own, and libev ends the process when a signal comes
-     * while the kernel refuses to watch that pipe */
-    loop = ev_loop_new(backends);
-    if (loop == NULL) {
-        fatal("Unable to initialize libev main loop");
-    }
-
     /* Ahead of the first helper: one that ends is to be reaped */
-    if (signal_pipe_open() < 0)
-        fatal("Unable to make the pipe signals are heard through: %s",
-                strerror(errno));
-    (void)sigaction(SIGCHLD, &noted, NULL);
+    if (loop_signal(loop, SIGCHLD, on_signal) < 0)
+        fatal("sigaction(SIGCHLD): %s", strerror(errno));
+    loop_on_refused(loop, kernel_refuses);
 
     /* ignore SIGPIPE, or it will kill us. init_config() starts the logger,
      * which may already be gone when the next message goes to it. */
@@ -756,7 +720,6 @@ main(int argc, char **argv) {
                     "is another instance already running?", config->pidfile);
 
         daemonize();
-        ev_loop_fork(loop);
     }
 #ifndef __OpenBSD__
     /* OpenBSD has no need of it, and hides the terminal by now */
@@ -832,10 +795,10 @@ main(int argc, char **argv) {
     }
 #endif
 
-    (void)sigaction(SIGINT, &noted, NULL);
-    (void)sigaction(SIGTERM, &noted, NULL);
+    if (loop_signal(loop, SIGINT, on_signal) < 0 ||
+            loop_signal(loop, SIGTERM, on_signal) < 0)
+        fatal("sigaction: %s", strerror(errno));
     (void)sigprocmask(SIG_UNBLOCK, &mask, NULL);
-    signal_watch(loop);
 
     if (resolv_init(loop, config->resolver.nameservers,
             config->resolver.search, config->resolver.mode,
@@ -875,9 +838,11 @@ main(int argc, char **argv) {
     /* Start logger health check watchdog */
     logger_start_health_check(loop);
 
-    /* What the loop needs of the kernel it asks for in its first pass, and
-     * ends the process when it cannot have it */
-    ev_run(loop, EVRUN_NOWAIT);
+    /* What the loop needs of the kernel it asks for in its first pass: a
+     * start that cannot have it fails here, before it is told as done. A
+     * signal that came during the start is acted on as well. */
+    if (loop_run(loop, LOOP_NOWAIT) < 0)
+        fatal("The event loop failed: %s", strerror(errno));
 
     starting_pid = 0;
     /* The helpers closed their copy of this descriptor */
@@ -888,8 +853,8 @@ main(int argc, char **argv) {
         daemon_ready_fd = -1;
     }
 
-    if (!stopping)
-        ev_run(loop, 0);
+    if (!stopping && loop_run(loop, 0) < 0)
+        fatal("The event loop failed: %s", strerror(errno));
 
     logger_stop_health_check();
     udp_free_sessions(NULL, loop);
@@ -902,6 +867,8 @@ main(int argc, char **argv) {
 
     stop_binder();
 
+    /* The loop is left as it is: its handlers keep a signal that comes from
+     * here on from ending the process before it has exited by itself */
     return 0;
 }
 
@@ -1224,9 +1191,9 @@ usage(void) {
 }
 
 static void
-apply_mainloop_settings(struct ev_loop *loop, const struct Config *cfg) {
-    ev_set_io_collect_interval(loop, cfg->io_collect_interval);
-    ev_set_timeout_collect_interval(loop, cfg->timeout_collect_interval);
+apply_mainloop_settings(struct loop *loop, const struct Config *cfg) {
+    loop_collect(loop, cfg->io_collect_interval,
+            cfg->timeout_collect_interval);
 }
 
 static size_t
@@ -1360,177 +1327,57 @@ write_pidfile(const char *path, pid_t pid, int was_free) {
     return 0;
 }
 
-/* Only what a signal handler may do: note the signal and wake the loop. A
- * pipe that is full wakes it already. */
+/* Called from the loop for a signal that came, not from its handler */
 static void
-signal_handler(int signum) {
-    int saved_errno = errno;
+on_signal(struct loop *loop, int signum) {
+    pid_t pid;
+    int status;
 
     switch (signum) {
         case SIGHUP:
-            got_sighup = 1;
+            reopen_loggers();
+            reload_config(config, loop);
+            if (!transparent_proxy_capable &&
+                    config_uses_transparent_proxy(config))
+                warn("source client needs a restart: CAP_NET_RAW "
+                        "was given up when privileges were dropped");
+            apply_mainloop_settings(loop, config);
+            connections_set_global_limit(effective_max_connections(config));
             break;
         case SIGUSR1:
-            got_sigusr1 = 1;
+            print_connections();
             break;
         case SIGCHLD:
-            got_sigchld = 1;
+            while ((pid = waitpid(-1, &status, WNOHANG)) > 0) {
+                helper_report_status(pid, status);
+                binder_child_ended(pid, status);
+            }
             break;
-        default:
-            got_stop = 1;
+        case SIGINT:
+        case SIGTERM:
+            stopping = 1;
+            loop_stop(loop);
     }
-    if (signal_pipe[1] >= 0) {
-        ssize_t written = write(signal_pipe[1], "", 1);
-
-        (void)written;
-    }
-    errno = saved_errno;
 }
 
-static int
-signal_pipe_open(void) {
-    int fds[2];
-
-    if (pipe(fds) < 0)
-        return -1;
-    for (int i = 0; i < 2; i++) {
-        int flags = fcntl(fds[i], F_GETFL);
-
-        if (flags < 0 || fcntl(fds[i], F_SETFL, flags | O_NONBLOCK) < 0 ||
-                set_cloexec(fds[i]) < 0) {
-            int saved_errno = errno;
-
-            close(fds[0]);
-            close(fds[1]);
-            errno = saved_errno;
-            return -1;
-        }
-    }
-    signal_pipe[0] = fds[0];
-    signal_pipe[1] = fds[1];
-
-    return 0;
-}
-
-/* Have the loop watch the pipe. A signal that came before there was a pipe
- * left no byte in it: the one written here has the first pass look at the
- * flags. */
+/* The kernel takes no more descriptors to watch, for want of memory or at
+ * the user's limit of them, and later does again */
 static void
-signal_watch(struct ev_loop *loop) {
-    ev_io_init(&signal_watcher, signal_pipe_cb, signal_pipe[0], EV_READ);
-    ev_timer_init(&signal_timer, signal_timer_cb, SIGNAL_RETRY_INTERVAL,
-            SIGNAL_RETRY_INTERVAL);
-    ev_io_start(loop, &signal_watcher);
-    if (write(signal_pipe[1], "", 1) < 0)
-        debug("signal pipe: %s", strerror(errno));
-}
-
-static void
-signal_pipe_cb(struct ev_loop *loop, struct ev_io *w __attribute__((unused)),
-        int revents) {
-    /* The kernel could not watch the pipe, for want of memory in general,
-     * and libev stopped the watcher: until it can, the flags are looked at
-     * each second */
-    if (revents & EV_ERROR) {
-        if (!ev_is_active(&signal_timer))
-            ev_timer_start(loop, &signal_timer);
-        return;
-    }
-
-    handle_signals(loop);
-}
-
-static void
-signal_timer_cb(struct ev_loop *loop, struct ev_timer *w,
-        int revents __attribute__((unused))) {
-    /* Still watched a second after it was asked for: the kernel took it */
-    if (ev_is_active(&signal_watcher)) {
-        ev_timer_stop(loop, w);
-    } else {
-        ev_io_set(&signal_watcher, signal_pipe[0], EV_READ);
-        ev_io_start(loop, &signal_watcher);
-    }
-
-    handle_signals(loop);
-}
-
-/* Act on the signals that came. A flag is cleared before its signal is
- * acted on: one that comes meanwhile sets it again, and has written to the
- * pipe. */
-static void
-handle_signals(struct ev_loop *loop) {
-    char drain[64];
-
-    while (read(signal_pipe[0], drain, sizeof(drain)) == (ssize_t)sizeof(drain))
-        continue;
-
-    if (got_sigchld) {
-        pid_t pid;
-        int status;
-
-        got_sigchld = 0;
-        while ((pid = waitpid(-1, &status, WNOHANG)) > 0) {
-            helper_report_status(pid, status);
-            binder_child_ended(pid, status);
-        }
-    }
-
-    if (got_sighup) {
-        got_sighup = 0;
-        reopen_loggers();
-        reload_config(config, loop);
-        if (!transparent_proxy_capable &&
-                config_uses_transparent_proxy(config))
-            warn("source client needs a restart: CAP_NET_RAW "
-                    "was given up when privileges were dropped");
-        apply_mainloop_settings(loop, config);
-        connections_set_global_limit(effective_max_connections(config));
-    }
-
-    if (got_sigusr1) {
-        got_sigusr1 = 0;
-        print_connections();
-    }
-
-    if (got_stop) {
-        stopping = 1;
-        ev_break(loop, EVBREAK_ALL);
-    }
+kernel_refuses(struct loop *loop __attribute__((unused)), int error) {
+    if (error != 0)
+        err("The kernel refuses to watch descriptors, asking again each "
+                "second: %s", strerror(error));
+    else
+        notice("The kernel watches all descriptors again");
 }
 
 /* What a helper process, forked from this one, is not to keep of it: the
- * buffers of the connections and the keys of the channels to the other
- * helpers */
+ * event loop, the buffers of the connections and the keys of the channels
+ * to the other helpers */
 static void
 forget_in_helper(void) {
+    loop_disown(main_loop);
     connections_wipe_buffers();
     binder_forget_channel();
     resolv_forget_channel();
-}
-
-/* When libev cannot go on it says why on standard error, which a daemon does
- * not have, and aborts */
-static void
-loop_failed(const char *msg) {
-    err("The event loop failed: %s: %s", msg, strerror(errno));
-    abort();
-}
-
-static void *
-loop_realloc(void *ptr, long size) {
-    static int failed = 0;
-
-    if (size == 0) {
-        free(ptr);
-        return NULL;
-    }
-
-    ptr = realloc(ptr, (size_t)size);
-    /* Once only: logging may start a timer, which takes memory as well */
-    if (ptr == NULL && !failed) {
-        failed = 1;
-        err("The event loop is out of memory");
-    }
-
-    return ptr;
 }

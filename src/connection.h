@@ -31,7 +31,7 @@
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <sys/queue.h>
-#include <ev.h>
+#include "loop.h"
 #include "listener.h"
 
 /* Kernel splicing of established connections is done with OpenBSD's
@@ -67,21 +67,21 @@ struct Connection {
     struct {
         struct sockaddr_storage addr, local_addr;
         socklen_t addr_len, local_addr_len;
-        struct ev_io watcher;
+        struct loop_io watcher;
         struct Buffer *buffer;
     } client;
     struct {
         struct sockaddr_storage addr;
         socklen_t addr_len;
-        struct ev_io watcher;
+        struct loop_io watcher;
         struct Buffer *buffer;
     } server;
     struct sockaddr_storage peer_addr; /* Original peer address for conn_count */
-    struct ev_timer idle_timer;
+    struct loop_timer idle_timer;
     /* How much later than armed the idle timer should expire, after
      * activity that did not re-arm it; in the monotonic clock of the
      * timer, not wall clock time. */
-    ev_tstamp idle_extend;
+    double idle_extend;
     int idle_send_tried;    /* since the last activity, see the timer */
 #ifdef __linux__
     /* What the peers of unix sockets had yet to read at the last idle
@@ -90,8 +90,8 @@ struct Connection {
 #endif
     /* Snapshot at accept time, so that a reload changing idle_timeout
      * leaves the timers of existing connections alone */
-    ev_tstamp idle_timeout;
-    struct ev_timer header_timer;
+    double idle_timeout;
+    struct loop_timer header_timer;
     struct Listener *listener;
     const struct Protocol *protocol; /* Snapshot at accept time */
     /* Snapshots too: a reload that starts trusting PROXY headers, or
@@ -111,7 +111,7 @@ struct Connection {
     int reset_client;   /* the answer was cut short: reset the client */
     int per_ip_counted; /* against per_ip_max_connections */
     struct ResolvQuery *query_handle;
-    ev_tstamp established_timestamp;
+    double established_timestamp;
     enum proxy_protocol_mode use_proxy_header;
     /* Routed by a '*' entry, which a client may lead to a listener of
      * this sniproxy: while the backend socket lives, the address and
@@ -133,13 +133,13 @@ struct Connection {
     TAILQ_ENTRY(Connection) entries;
     TAILQ_ENTRY(Connection) shrink_entries;
     int shrink_candidate;
-    ev_tstamp shrink_deadline;
+    double shrink_deadline;
 };
 
 void init_connections(void);
 void connections_wipe_buffers(void);
-int accept_connection(struct Listener *, struct ev_loop *);
-void free_connections(struct ev_loop *);
+int accept_connection(struct Listener *, struct loop *);
+void free_connections(struct loop *);
 void print_connections(void);
 
 #define DEFAULT_DNS_QUERY_CONCURRENCY 512
@@ -175,7 +175,7 @@ void connections_set_tcp_fastopen(int enabled);
 /* The per-IP rate and count of UDP sessions, kept apart from those of TCP
  * connections, as a datagram's source address may be forged */
 int connections_udp_session_rate_limit_allow(const struct sockaddr_storage *,
-        ev_tstamp now);
+        double now);
 int connections_udp_session_count_allow(const struct sockaddr_storage *);
 int connections_udp_session_count_increment(const struct sockaddr_storage *);
 void connections_udp_session_count_decrement(const struct sockaddr_storage *);

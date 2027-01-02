@@ -61,23 +61,22 @@
 /* Yield to the event loop after this many successful accepts to avoid starvation. */
 #define LISTENER_ACCEPT_YIELD_BATCH 16
 
-static void close_listener(struct ev_loop *, struct Listener *);
+static void close_listener(struct loop *, struct Listener *);
 static int bind_listener(int, const struct Listener *);
 static void listener_recv_dst_addr(int, const struct Listener *);
 static int unix_listener_path(const struct Listener *, char *, size_t);
 static void note_unix_listener(struct Listener *);
 static void unlink_unix_listener(const struct Listener *);
 static int unix_listener_is_stale(const struct Listener *, const char *);
-static void accept_cb(struct ev_loop *, struct ev_io *, int);
-static void backoff_timer_cb(struct ev_loop *, struct ev_timer *, int);
+static void accept_cb(struct loop *, struct loop_io *, int);
+static void backoff_timer_cb(struct loop *, struct loop_timer *);
 static int listener_wants_tcp_fastopen(const struct Listener *);
-static int init_listener(struct Listener *, const struct Table_head *, struct ev_loop *);
-static int open_listener(struct Listener *, struct ev_loop *);
-static int listener_back_off(struct Listener *, struct ev_loop *);
-static void listener_watch(struct Listener *, struct ev_loop *);
+static int init_listener(struct Listener *, const struct Table_head *, struct loop *);
+static int open_listener(struct Listener *, struct loop *);
+static int listener_back_off(struct Listener *, struct loop *);
 static void listener_update(struct Listener *, struct Listener *,  const struct Table_head *);
 static void free_listener(struct Listener *);
-static void remove_listener(struct Listener_head *, struct Listener *, struct ev_loop *);
+static void remove_listener(struct Listener_head *, struct Listener *, struct loop *);
 static int accept_boolean(const char *);
 
 
@@ -193,7 +192,7 @@ acl_rules_contain(const struct ListenerACLRule_head *rules, const struct sockadd
  */
 void
 init_listeners(struct Listener_head *listeners,
-        const struct Table_head *tables, struct ev_loop *loop) {
+        const struct Table_head *tables, struct loop *loop) {
     struct Listener *iter = SLIST_FIRST(listeners);
     char address[ADDRESS_BUFFER_SIZE];
 
@@ -210,7 +209,7 @@ init_listeners(struct Listener_head *listeners,
 void
 listeners_reload(struct Listener_head *existing_listeners,
         struct Listener_head *new_listeners,
-        const struct Table_head *tables, struct ev_loop *loop) {
+        const struct Table_head *tables, struct loop *loop) {
     struct Listener *iter_existing = SLIST_FIRST(existing_listeners);
     struct Listener *iter_new = SLIST_FIRST(new_listeners);
     char address[ADDRESS_BUFFER_SIZE];
@@ -367,8 +366,8 @@ new_listener(void) {
     listener->ipv6_v6only = -1; /* unset: the system default applies */
     /* Initializes sock fd to negative sentinel value to indicate watchers
      * are not active */
-    ev_io_init(&listener->watcher, accept_cb, -1, EV_READ);
-    ev_timer_init(&listener->backoff_timer, backoff_timer_cb, 0.0, 0.0);
+    loop_io_init(&listener->watcher, accept_cb, -1, LOOP_READ);
+    loop_timer_init(&listener->backoff_timer, backoff_timer_cb, 0.0, 0.0);
     listener->watcher.data = listener;
     listener->backoff_timer.data = listener;
 
@@ -665,7 +664,7 @@ add_listener(struct Listener_head *listeners, struct Listener *listener) {
 }
 
 static void
-remove_listener(struct Listener_head *listeners, struct Listener *listener, struct ev_loop *loop) {
+remove_listener(struct Listener_head *listeners, struct Listener *listener, struct loop *loop) {
     close_listener(loop, listener);
     SLIST_REMOVE(listeners, listener, Listener, entries);
     listener_ref_put(listener);
@@ -754,7 +753,7 @@ listener_wants_tcp_fastopen(const struct Listener *listener) {
 
 static int
 init_listener(struct Listener *listener, const struct Table_head *tables,
-        struct ev_loop *loop) {
+        struct loop *loop) {
     struct Table *table = table_lookup(tables, listener->table_name);
     if (table == NULL) {
         err("Table \"%s\" not defined", listener->table_name);
@@ -773,7 +772,7 @@ init_listener(struct Listener *listener, const struct Table_head *tables,
 }
 
 static int
-open_listener(struct Listener *listener, struct ev_loop *loop) {
+open_listener(struct Listener *listener, struct loop *loop) {
     int sockfd = -1;
     int rc = -1;
     int bound = 0;
@@ -957,11 +956,11 @@ open_listener(struct Listener *listener, struct ev_loop *loop) {
     }
 
     if (is_dgram)
-        ev_io_init(&listener->watcher, udp_recv_cb, sockfd, EV_READ);
+        loop_io_init(&listener->watcher, udp_recv_cb, sockfd, LOOP_READ);
     else
-        ev_io_init(&listener->watcher, accept_cb, sockfd, EV_READ);
+        loop_io_init(&listener->watcher, accept_cb, sockfd, LOOP_READ);
 
-    listener_watch(listener, loop);
+    loop_io_start(loop, &listener->watcher);
 
     return sockfd;
 
@@ -976,11 +975,11 @@ error:
 static void
 warn_refused_name(const struct Listener *listener, const char *reason,
         const char *name, size_t name_len) {
-    static ev_tstamp last_logged;
+    static double last_logged;
 
     /* The source of a datagram may be forged */
     if (listener->protocol->sock_type == SOCK_DGRAM &&
-            !log_due(&last_logged, ev_time()))
+            !log_due(&last_logged, monotonic_now()))
         return;
 
     warn("%s %.*s in client request", reason, (int)name_len, name);
@@ -1228,11 +1227,11 @@ unlink_unix_listener(const struct Listener *listener) {
 }
 
 static void
-close_listener(struct ev_loop *loop, struct Listener *listener) {
-    ev_timer_stop(loop, &listener->backoff_timer);
+close_listener(struct loop *loop, struct Listener *listener) {
+    loop_timer_stop(loop, &listener->backoff_timer);
 
     if (listener->watcher.fd >= 0) {
-        ev_io_stop(loop, &listener->watcher);
+        loop_io_stop(loop, &listener->watcher);
         if (listener->protocol->sock_type == SOCK_DGRAM)
             udp_free_sessions(listener, loop);
         unlink_unix_listener(listener);
@@ -1289,7 +1288,7 @@ listeners_unix_paths_trusted(const struct Listener_head *listeners) {
 }
 
 void
-free_listeners(struct Listener_head *listeners, struct ev_loop *loop) {
+free_listeners(struct Listener_head *listeners, struct loop *loop) {
     struct Listener *iter;
 
     while ((iter = SLIST_FIRST(listeners)) != NULL)
@@ -1354,14 +1353,10 @@ accept_lacks_resources(int error) {
 }
 
 static void
-accept_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
+accept_cb(struct loop *loop, struct loop_io *w, int revents) {
     struct Listener *listener = (struct Listener *)w->data;
 
-    if (revents & EV_ERROR) {
-        listener_watch_failed(listener, loop);
-        return;
-    }
-    if (!(revents & EV_READ))
+    if (!(revents & LOOP_READ))
         return;
 
     int last_errno = 0;
@@ -1408,10 +1403,9 @@ accept_cb(struct ev_loop *loop, struct ev_io *w, int revents) {
     }
 }
 
-/* The kernel could not watch the socket, for want of memory in general, and
- * libev has stopped the watcher */
+/* Datagrams cannot be read from the socket: leave it alone for a while */
 void
-listener_watch_failed(struct Listener *listener, struct ev_loop *loop) {
+listener_pause(struct Listener *listener, struct loop *loop) {
     char address[ADDRESS_BUFFER_SIZE];
 
     err("Unable to wait for clients on listener %s, trying again in %d seconds",
@@ -1422,7 +1416,7 @@ listener_watch_failed(struct Listener *listener, struct ev_loop *loop) {
 /* Try again later: after 2 seconds first, then twice as long each time, up
  * to a minute. Returns the seconds. */
 static int
-listener_back_off(struct Listener *listener, struct ev_loop *loop) {
+listener_back_off(struct Listener *listener, struct loop *loop) {
     if (listener->backoff_seconds == 0)
         listener->backoff_seconds = 2;
     else if (listener->backoff_seconds < 60)
@@ -1430,32 +1424,21 @@ listener_back_off(struct Listener *listener, struct ev_loop *loop) {
     if (listener->backoff_seconds > 60)
         listener->backoff_seconds = 60;
 
-    ev_io_stop(loop, &listener->watcher);
-    ev_timer_stop(loop, &listener->backoff_timer);
-    ev_timer_set(&listener->backoff_timer, listener->backoff_seconds, 0.0);
-    ev_timer_start(loop, &listener->backoff_timer);
+    loop_io_stop(loop, &listener->watcher);
+    loop_timer_stop(loop, &listener->backoff_timer);
+    loop_timer_set(&listener->backoff_timer, listener->backoff_seconds, 0.0);
+    loop_timer_start(loop, &listener->backoff_timer);
 
     return listener->backoff_seconds;
 }
 
-/* libev only tells that the kernel could not watch a socket once the loop
- * wakes up, so have it do that at once */
 static void
-listener_watch(struct Listener *listener, struct ev_loop *loop) {
-    ev_io_start(loop, &listener->watcher);
-    ev_timer_set(&listener->backoff_timer, 0.0, 0.0);
-    ev_timer_start(loop, &listener->backoff_timer);
-}
-
-static void
-backoff_timer_cb(struct ev_loop *loop, struct ev_timer *w,
-        int revents __attribute__((unused))) {
+backoff_timer_cb(struct loop *loop, struct loop_timer *w) {
     struct Listener *listener = (struct Listener *)w->data;
     char address[ADDRESS_BUFFER_SIZE];
 
     if (listener->watcher.fd >= 0) {
-        if (!ev_is_active(&listener->watcher))
-            listener_watch(listener, loop);
+        loop_io_start(loop, &listener->watcher);
         return;
     }
 

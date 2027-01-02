@@ -78,10 +78,10 @@ struct Config {
     int seen_resolver;
 };
 
-struct Config *init_config(const char *, struct ev_loop *, int);
+struct Config *init_config(const char *, struct loop *, int);
 void config_apply_settings(struct Config *);
-void reload_config(struct Config *, struct ev_loop *);
-void free_config(struct Config *, struct ev_loop *);
+void reload_config(struct Config *, struct loop *);
+void free_config(struct Config *, struct loop *);
 void config_set_allow_group_read(int);
 int config_get_allow_group_read(void);
 void config_set_allow_immutable(int);

@@ -17,10 +17,21 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
-#include <ev.h>
+#include "loop.h"
 #include "fd_util.h"
 #include "logger.h"
 #include "failing_ipc_crypto.h"
+
+/* The one loop of the tests that need one */
+static struct loop *
+test_loop(void) {
+    static struct loop *loop;
+
+    if (loop == NULL)
+        loop = loop_new();
+    assert(loop != NULL);
+    return loop;
+}
 
 static void
 read_file(const char *path, char *text, size_t size) {
@@ -191,7 +202,7 @@ test_full_log_without_logger(const char *path, const char *rotated,
     learn_logger_pid();
     set_default_logger(new_file_logger(path));
     struct Logger *marks = logger_ref_get(new_file_logger(marks_path));
-    logger_start_health_check(EV_DEFAULT);
+    logger_start_health_check(test_loop());
 
     log_200_lines(marks, marks_path);
     kill_logger();
@@ -199,7 +210,7 @@ test_full_log_without_logger(const char *path, const char *rotated,
         notice("without a logger");
     assert(!logger_process_is_active());
     for (int i = 0; i < 10 && !logger_process_is_active(); i++)
-        ev_run(EV_DEFAULT, EVRUN_ONCE);
+        assert(loop_run(test_loop(), LOOP_ONCE) == 0);
     assert(logger_process_is_active());
 
     assert(rename(path, rotated) == 0);
@@ -343,9 +354,8 @@ test_unread_report(const char *path, const char *rotated __attribute__((unused))
 }
 
 static void
-stop_loop(struct ev_loop *loop, struct ev_timer *w __attribute__((unused)),
-        int revents __attribute__((unused))) {
-    ev_break(loop, EVBREAK_ALL);
+stop_loop(struct loop *loop, struct loop_timer *w __attribute__((unused))) {
+    loop_stop(loop);
 }
 
 /* What stops the logger, as a file system that hangs, is not to stop the
@@ -353,8 +363,8 @@ stop_loop(struct ev_loop *loop, struct ev_timer *w __attribute__((unused)),
 static void
 test_reopen_without_answer(const char *path, const char *rotated,
         const char *marks_path __attribute__((unused))) {
-    struct ev_loop *loop = ev_default_loop(0);
-    struct ev_timer timer;
+    struct loop *loop = test_loop();
+    struct loop_timer timer;
 
     learn_logger_pid();
     set_default_logger(new_file_logger(path));
@@ -373,11 +383,11 @@ test_reopen_without_answer(const char *path, const char *rotated,
     reopen_loggers();
     assert(access(path, F_OK) != 0);
 
-    ev_timer_init(&timer, stop_loop, 0.5, 0.5);
-    ev_timer_start(loop, &timer);
+    loop_timer_init(&timer, stop_loop, 0.5, 0.5);
+    loop_timer_start(loop, &timer);
     /* Five seconds at best, and half a minute more if a check comes early */
     for (int i = 0; i < 90 && access(path, F_OK) != 0; i++)
-        ev_run(loop, 0);
+        assert(loop_run(loop, 0) == 0);
     notice("after");
     assert(appears(path, "after"));
 }
