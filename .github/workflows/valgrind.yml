@@ -40,6 +40,7 @@ jobs:
           set -euo pipefail
           make -j"$(nproc)" -C tests \
             buffer_test \
+            loop_test \
             cfg_tokenizer_test \
             address_test \
             table_test \
@@ -75,6 +76,7 @@ jobs:
           EOF
           for bin in \
             tests/buffer_test \
+            tests/loop_test \
             tests/cfg_tokenizer_test \
             tests/address_test \
             tests/table_test \

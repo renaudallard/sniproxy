@@ -204,6 +204,13 @@ AC_CHECK_HEADER([ev.h], [], [
 ])
 AC_CHECK_LIB([ev], [ev_run], [],
 	     [AC_MSG_ERROR([libev is required])])
+# The event loop waits with epoll on Linux and with kqueue elsewhere, and
+# tells the two apart as here
+AC_CHECK_DECL([__linux__],
+  [AC_CHECK_HEADER([sys/epoll.h], [],
+     [AC_MSG_ERROR([sys/epoll.h is required])])],
+  [AC_CHECK_HEADER([sys/event.h], [],
+     [AC_MSG_ERROR([kqueue is required where there is no Linux epoll])])])
 AC_CHECK_HEADER([pcre2.h], [], [AC_MSG_ERROR([libpcre2 headers are required])],
   [#define PCRE2_CODE_UNIT_WIDTH 8])
 AC_CHECK_LIB([pcre2-8], [pcre2_compile_8], [],

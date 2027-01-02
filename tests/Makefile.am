@@ -8,6 +8,7 @@ AM_LDFLAGS = $(HARDEN_LDFLAGS) $(SANITIZER_LDFLAGS)
 # These need neither root, a network, perl nor curl
 UNIT_TESTS = address_test \
              buffer_test \
+             loop_test \
              cfg_tokenizer_test \
              table_test \
              http_test \
@@ -125,6 +126,7 @@ check_PROGRAMS = http_test \
                  table_test \
                  binder_test \
                  buffer_test \
+                 loop_test \
                  cfg_tokenizer_test \
                  address_test \
                  dot_test \
@@ -176,6 +178,9 @@ binder_test_SOURCES = binder_test.c \
                       ../src/capsicum.c
 
 binder_test_LDADD = $(LIBSECCOMP_LIBS)
+
+loop_test_SOURCES = loop_test.c \
+                    ../src/loop.c
 
 buffer_test_SOURCES = buffer_test.c \
                       ../src/buffer.c

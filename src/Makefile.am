@@ -41,6 +41,8 @@ sniproxy_common_sources = address.c \
                           listener.c \
                           listener.h \
                           logger.c \
+                          loop.c \
+                          loop.h \
                           minecraft.c \
                           minecraft.h \
                           logger.h \
