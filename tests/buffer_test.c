@@ -291,7 +291,9 @@ static void test_buffer_maybe_shrink_idle(void) {
     assert(buffer_maybe_shrink_idle(buffer, now + 1.0, 2.0) == 0);
     assert(buffer_size(buffer) >= sizeof(payload));
 
-    assert(buffer_maybe_shrink_idle(buffer, now + 2.0, 2.0) == 0);
+    /* Past the limit and not at it: on a clock that counts from the start
+     * of the system a sum may round to less than what was added */
+    assert(buffer_maybe_shrink_idle(buffer, now + 3.0, 2.0) == 0);
     assert(buffer_size(buffer) == 16);
 
     free_buffer(buffer);
