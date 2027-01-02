@@ -220,18 +220,10 @@ static const char *const poll_syscalls[] = {
     NULL,
 };
 
-/* What an event loop needs, which only the main process and the resolver
- * have */
+/* What the event loop needs, which only the main process and the resolver
+ * have. The C library waits with either of the last two. */
 static const char *const event_syscalls[] = {
-    "select", "_newselect", "pselect6",
-    "pselect6_time64",
-    "epoll_create", "epoll_create1", "epoll_ctl", "epoll_wait", "epoll_pwait",
-    "epoll_pwait2",
-    "timerfd_create", "timerfd_settime", "timerfd_settime64",
-    "timerfd_gettime", "timerfd_gettime64",
-    "eventfd", "eventfd2",
-    "signalfd4",
-    "alarm", "setitimer", "getitimer",
+    "epoll_create1", "epoll_ctl", "epoll_wait", "epoll_pwait",
     NULL,
 };
 

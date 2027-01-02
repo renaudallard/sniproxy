@@ -823,6 +823,22 @@ helper_pipe(void) {
         _exit(1);
 }
 
+/* The event loop waits with epoll alone: no process may make an eventfd
+ * or a timerfd */
+static void
+main_eventfd(void) {
+    if (seccomp_install_filter(SECCOMP_PROCESS_MAIN) < 0)
+        _exit(1);
+    (void)syscall(SYS_eventfd2, 0, 0);
+}
+
+static void
+resolver_timerfd(void) {
+    if (seccomp_install_filter(SECCOMP_PROCESS_RESOLVER) < 0)
+        _exit(1);
+    (void)syscall(SYS_timerfd_create, 1, 0);
+}
+
 static void
 logger_getdents(void) {
     char entries[4096];
@@ -954,6 +970,8 @@ main(void) {
     if (expect_killed(resolver_bind) != 0 ||
             expect_killed(resolver_listen) != 0 ||
             expect_killed(main_utimensat) != 0 ||
+            expect_killed(main_eventfd) != 0 ||
+            expect_killed(resolver_timerfd) != 0 ||
             expect_killed(binder_getdents) != 0 ||
             expect_killed(logger_getdents) != 0 ||
             expect_killed(binder_access) != 0 ||
