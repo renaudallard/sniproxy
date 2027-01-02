@@ -299,7 +299,7 @@ jobs:
             build-essential devscripts debhelper \
             cdbs dh-autoreconf autotools-dev \
             autoconf automake libtool pkgconf \
-            gettext libev-dev libpcre2-dev \
+            gettext libpcre2-dev \
             libc-ares-dev libssl-dev libbsd-dev libseccomp-dev fakeroot dpkg-dev
 
       - name: Checkout
@@ -352,7 +352,7 @@ jobs:
             build-essential devscripts debhelper \
             cdbs dh-autoreconf autotools-dev \
             autoconf automake libtool pkgconf \
-            gettext libev-dev libpcre2-dev \
+            gettext libpcre2-dev \
             libc-ares-dev libssl-dev libbsd-dev libseccomp-dev fakeroot dpkg-dev
 
       - name: Checkout
@@ -405,7 +405,7 @@ jobs:
             build-essential devscripts debhelper \
             cdbs dh-autoreconf autotools-dev \
             autoconf automake libtool pkgconf \
-            gettext libev-dev libpcre2-dev \
+            gettext libpcre2-dev \
             libc-ares-dev libssl-dev libbsd-dev libseccomp-dev fakeroot dpkg-dev
 
       - name: Checkout
@@ -458,7 +458,7 @@ jobs:
             build-essential devscripts debhelper \
             cdbs dh-autoreconf autotools-dev \
             autoconf automake libtool pkgconf \
-            gettext libev-dev libpcre2-dev \
+            gettext libpcre2-dev \
             libc-ares-dev libssl-dev libbsd-dev libseccomp-dev fakeroot dpkg-dev
 
       - name: Checkout
@@ -509,7 +509,7 @@ jobs:
           dnf install -y \
             git rpm-build make gcc gcc-c++ \
             autoconf automake libtool pkgconfig \
-            gettext-devel libev-devel pcre2-devel \
+            gettext-devel pcre2-devel \
             c-ares-devel openssl-devel libbsd-devel libseccomp-devel systemd-rpm-macros autoconf-archive \
             which tar
 
@@ -605,7 +605,7 @@ jobs:
           $pkgmgr install -y \
             git rpm-build make gcc gcc-c++ \
             autoconf automake libtool pkgconfig \
-            gettext-devel libev-devel pcre2-devel \
+            gettext-devel pcre2-devel \
             c-ares-devel openssl-devel libbsd-devel libseccomp-devel systemd-rpm-macros autoconf-archive \
             which tar
 
@@ -716,7 +716,7 @@ jobs:
           $pkgmgr install -y \
             git rpm-build make gcc gcc-c++ \
             autoconf automake libtool pkgconfig \
-            gettext-devel libev-devel pcre2-devel \
+            gettext-devel pcre2-devel \
             c-ares-devel openssl-devel libbsd-devel libseccomp-devel systemd-rpm-macros autoconf-archive \
             which tar
 
@@ -809,7 +809,7 @@ jobs:
           zypper -n install \
             git rpm-build make gcc gcc-c++ \
             autoconf automake libtool pkg-config \
-            gettext-tools libev-devel \
+            gettext-tools \
             c-ares-devel libopenssl-devel libbsd-devel libseccomp-devel systemd-rpm-macros \
             tar which
           if ! zypper -n install libpcre2-8-devel; then
@@ -909,7 +909,7 @@ jobs:
           zypper -n install \
             git rpm-build make gcc gcc-c++ \
             autoconf automake libtool pkg-config \
-            gettext-tools libev-devel \
+            gettext-tools \
             c-ares-devel libopenssl-devel libbsd-devel libseccomp-devel systemd-rpm-macros \
             tar which curl
           if ! zypper -n install libpcre2-8-devel; then
@@ -1003,7 +1003,7 @@ jobs:
           apk add --no-cache \
             git build-base abuild \
             autoconf automake libtool pkgconf \
-            libev-dev pcre2-dev c-ares-dev \
+            pcre2-dev c-ares-dev \
             openssl-dev libbsd-dev libseccomp-dev \
             tar sudo
 
@@ -1088,7 +1088,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          brew install libev pcre2 c-ares openssl autoconf automake libtool gettext
+          brew install pcre2 c-ares openssl autoconf automake libtool gettext
           brew link --force gettext
 
       - name: Build
@@ -1097,7 +1097,7 @@ jobs:
           BREW_CPPFLAGS=""
           BREW_LDFLAGS=""
           BREW_PKG=""
-          for dep in libev pcre2 c-ares openssl; do
+          for dep in pcre2 c-ares openssl; do
             prefix="$(brew --prefix "$dep")"
             BREW_CPPFLAGS="${BREW_CPPFLAGS} -I${prefix}/include"
             BREW_LDFLAGS="${BREW_LDFLAGS} -L${prefix}/lib"
@@ -1157,7 +1157,7 @@ jobs:
 
             sudo pkg install -y \
               autoconf automake libtool pkgconf \
-              libev pcre2 c-ares
+              pcre2 c-ares
 
             ./autogen.sh
             ./configure \

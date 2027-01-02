@@ -7,7 +7,7 @@ This document explains how to use AddressSanitizer, MemorySanitizer, UndefinedBe
 - Mutual exclusions: ASAN, MSAN, and TSAN cannot be combined. Configure fails fast with `Cannot enable multiple memory sanitizers (ASAN/MSAN/TSAN) simultaneously`.
 - Hardening: when a sanitizer is enabled, configure drops every hardening flag it added (`_FORTIFY_SOURCE`, stack protector, PIE, RELRO and the others), since some of them conflict.
 - CI coverage: four jobs (ASAN, UBSAN, ASAN+UBSAN, MSAN) run on pushes to any branch and on pull requests; there is no TSAN job. MSAN builds and caches instrumented dependencies, so a run without the cache takes about 20 minutes, while cached runs finish in about 2 minutes.
-- CI toolchain: clang plus libev, pcre2, c-ares, OpenSSL (LibreSSL for MSAN), libbsd, libseccomp except for MSAN, autotools. The UBSAN job runs the tests with the seccomp sandbox on, the ASAN ones only `seccomp_test`, see [below](#sniproxy-built-with-asan-hangs-at-exit). Every test runs, `bad_request_test` included, and the UBSAN and ASAN+UBSAN jobs then run the tests that need root, `binder_test`, `log_path_test` and `transparent_proxy_test`, with sudo, and fail when one of them skips.
+- CI toolchain: clang plus pcre2, c-ares, OpenSSL (LibreSSL for MSAN), libbsd, libseccomp except for MSAN, autotools. The UBSAN job runs the tests with the seccomp sandbox on, the ASAN ones only `seccomp_test`, see [below](#sniproxy-built-with-asan-hangs-at-exit). Every test runs, `bad_request_test` included, and the UBSAN and ASAN+UBSAN jobs then run the tests that need root, `binder_test`, `log_path_test` and `transparent_proxy_test`, with sudo, and fail when one of them skips.
 - Valgrind: `.github/workflows/valgrind.yml` runs thirteen of the unit test binaries under memcheck on the same triggers, then sniproxy itself, with its helper processes, through a request, a reload and a connection dump, and uploads the logs.
 
 ## Available Sanitizers
@@ -83,7 +83,7 @@ make check
 
 ### MemorySanitizer (Advanced)
 
-MSAN needs clang, since gcc has no MemorySanitizer, and instrumented versions of all dependencies (libmd, libev, PCRE2, c-ares, LibreSSL, libbsd).
+MSAN needs clang, since gcc has no MemorySanitizer, and instrumented versions of all dependencies (libmd, PCRE2, c-ares, LibreSSL, libbsd).
 
 ```bash
 CC=clang ./configure --enable-msan

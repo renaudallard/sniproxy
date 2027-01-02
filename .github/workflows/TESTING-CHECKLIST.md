@@ -14,7 +14,7 @@ This checklist verifies that the sanitizer CI/CD workflow is ready to run.
 
 ### Workflow Configuration
 - [x] .github/workflows/sanitizers.yml created
-- [x] All required dependencies listed (libev-dev, libpcre2-dev, libc-ares-dev, libssl-dev, libbsd-dev)
+- [x] All required dependencies listed (libpcre2-dev, libc-ares-dev, libssl-dev, libbsd-dev)
 - [x] Uses CC=clang for best sanitizer support
 - [x] Uses --enable-asan configure flag (not manual CFLAGS)
 - [x] Uses --enable-ubsan configure flag
@@ -59,7 +59,7 @@ When the workflow runs, it will:
 
 4. **MemorySanitizer Job**
    - Detects: use of uninitialized memory
-   - Status: Active; builds and caches instrumented dependencies (libmd, libev, PCRE2, c-ares, LibreSSL, libbsd)
+   - Status: Active; builds and caches instrumented dependencies (libmd, PCRE2, c-ares, LibreSSL, libbsd)
    - Timing: about 20 minutes without the cache, to build the instrumented dependencies; cached runs about 2 minutes
 
 ## Expected Output

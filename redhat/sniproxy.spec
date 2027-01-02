@@ -9,7 +9,7 @@ URL: https://github.com/renaudallard/sniproxy
 Source0: %{name}-%{version}.tar.gz
 BuildRoot: %{_tmppath}/%{name}-%{version}-%{release}-root-%(%{__id_u} -n)
 
-BuildRequires: gcc, make, autoconf, automake, curl, libev-devel, pcre2-devel, gettext-devel, c-ares-devel, openssl-devel, libbsd-devel, libseccomp-devel, pkgconfig, systemd-rpm-macros
+BuildRequires: gcc, make, autoconf, automake, curl, pcre2-devel, gettext-devel, c-ares-devel, openssl-devel, libbsd-devel, libseccomp-devel, pkgconfig, systemd-rpm-macros
 # A minimal SUSE system has no daemon user; elsewhere it always exists, and
 # no package provides these names
 %if 0%{?suse_version}
@@ -29,7 +29,7 @@ private key on the proxy machine.
 
 
 %build
-%configure --enable-seccomp CFLAGS="%{optflags} -I/usr/include/libev"
+%configure --enable-seccomp
 make %{?_smp_mflags}
 
 

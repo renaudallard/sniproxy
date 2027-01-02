@@ -59,11 +59,3 @@ build --disable-asm --disable-hardening ac_cv_func_arc4random=no \
 fetch https://github.com/c-ares/c-ares/releases/download/v1.34.9/c-ares-1.34.9.tar.gz \
 	9364b70a12eb59a06830fb488d9357f90100dff0d98b23ea3593a183d43e6f2f
 build --disable-tests
-
-# No release of libev is served over TLS
-cd "$WORK"
-git clone -q https://github.com/enki/libev.git
-cd libev
-git checkout -q 93823e6ca699df195a6c7b8bfa6006ec40ee0003
-sh autogen.sh
-build

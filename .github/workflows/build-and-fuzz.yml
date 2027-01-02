@@ -22,7 +22,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             autoconf automake libtool pkg-config \
-            libev-dev libpcre2-dev libc-ares-dev \
+            libpcre2-dev libc-ares-dev \
             libssl-dev libseccomp-dev clang \
             iptables tcpdump libhttp-daemon-perl
           for version in 19 18 17 16 15 14; do
@@ -117,7 +117,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             autoconf automake libtool pkg-config \
-            libev-dev libpcre2-dev libc-ares-dev \
+            libpcre2-dev libc-ares-dev \
             libssl-dev libseccomp-dev libhttp-daemon-perl
 
       - name: Generate build system
@@ -142,7 +142,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          brew install libev pcre2 c-ares openssl autoconf automake libtool gettext
+          brew install pcre2 c-ares openssl autoconf automake libtool gettext
           brew link --force gettext
 
       - name: Generate build system
@@ -153,7 +153,7 @@ jobs:
           BREW_CFLAGS=""
           BREW_LDFLAGS=""
           BREW_PKG=""
-          for dep in libev pcre2 c-ares openssl; do
+          for dep in pcre2 c-ares openssl; do
             prefix="$(brew --prefix "$dep")"
             BREW_CFLAGS="${BREW_CFLAGS} -I${prefix}/include"
             BREW_LDFLAGS="${BREW_LDFLAGS} -L${prefix}/lib"
@@ -192,7 +192,7 @@ jobs:
           run: |
             set -eux
             sudo pkg install -y autoconf automake libtool pkgconf \
-              libev pcre2 c-ares curl perl5
+              pcre2 c-ares curl perl5
 
             ./autogen.sh
             ./configure LDFLAGS="-L/usr/local/lib" \
