@@ -44,6 +44,7 @@ void resolv_shutdown(struct loop *);
 void resolv_reload(char **, char **, int, int, unsigned int, int);
 void resolv_parent_capsicum_limit_rights(void);
 void resolv_forget_channel(void);
+void resolv_child_ended(struct loop *);
 
 enum resolv_mode {
     RESOLV_MODE_DEFAULT = 0,

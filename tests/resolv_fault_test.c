@@ -142,6 +142,12 @@ run_for(struct loop *loop, double seconds) {
     assert(loop_run(loop, 0) == 0);
 }
 
+/* As the main process does when a child of it ended */
+static void
+child_ended(struct loop *loop, int signum __attribute__((unused))) {
+    resolv_child_ended(loop);
+}
+
 /* Five seconds for what a lookup waits for */
 static int
 wait_for(struct loop *loop, const int *what) {
@@ -518,6 +524,7 @@ main(void) {
     shared->test = getpid();
 
     pid_t server = start_name_server(address, sizeof(address));
+    assert(loop != NULL && loop_signal(loop, SIGCHLD, child_ended) == 0);
     assert(ipc_crypto_system_init() == 0);
     assert(resolv_init(loop, nameservers, NULL, RESOLV_MODE_IPV4_FIRST,
                 DNSSEC_VALIDATION_OFF, 0) >= 0);

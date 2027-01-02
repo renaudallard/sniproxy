@@ -1198,6 +1198,15 @@ resolv_forget_channel(void) {
         ipc_crypto_state_clear(&resolver_ipc_crypto);
 }
 
+/* A child of the main process ended, which may be the resolver process.
+ * macOS has no SOCK_SEQPACKET, and its kernel does not wake the one who
+ * watches a datagram socket when the other end is closed: look at the
+ * socket now, or the lookups under way wait for the next check of them. */
+void
+resolv_child_ended(struct loop *loop) {
+    (void)loop_io_ready(loop, &resolver_ipc_watcher, LOOP_READ);
+}
+
 /* Why a lookup whose callback got no address failed, for that callback */
 const char *
 resolv_error(void) {

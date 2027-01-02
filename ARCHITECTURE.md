@@ -383,6 +383,10 @@ Asynchronous DNS resolver for backend addresses specified as hostnames.
   a FIFO and are sent once the socket has room. Where a full datagram
   socket still polls writable (macOS 15), a wakeup that sends nothing
   switches to a 10 ms retry timer instead.
+- Where that socket is a datagram one, for want of `SOCK_SEQPACKET` as on
+  macOS, the kernel does not wake its watcher when the other end is
+  closed. The main process looks at the socket when a child of it ended,
+  so a resolver process that died is replaced at once.
 - Runs on the event loop, with one of its own in the resolver process
 - DNS-over-TLS upstreams via `dot://address/hostname` entries with certificate
   verification against the system trust store

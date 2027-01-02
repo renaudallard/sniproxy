@@ -1352,6 +1352,7 @@ on_signal(struct loop *loop, int signum) {
                 helper_report_status(pid, status);
                 binder_child_ended(pid, status);
             }
+            resolv_child_ended(loop);
             break;
         case SIGINT:
         case SIGTERM:
