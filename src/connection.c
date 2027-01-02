@@ -1234,10 +1234,7 @@ reset_idle_timer(struct Connection *con, struct loop *loop) {
 
     if (loop_timer_active(&con->idle_timer)) {
         /* Skip the timer churn while more than half the timeout
-         * remains, noting instead how much later it should expire.
-         * loop_timer_remaining() is the documented accessor; the
-         * watcher's own deadline field is private and lives in the
-         * monotonic clock domain, not in loop_now() time. */
+         * remains, noting instead how much later it should expire */
         double remaining = loop_timer_remaining(loop, &con->idle_timer);
         if (remaining > con->idle_timeout * 0.5) {
             con->idle_extend = con->idle_timeout - remaining;
@@ -1308,8 +1305,6 @@ rate_limit_reset(void) {
     rate_limit_last_cleanup = 0.0;
 }
 
-/* The times come from the wall clock, which can be set back: a time
- * later than now counts as now */
 static void
 rate_limit_cleanup(double now) {
     static size_t next = 0;
@@ -1333,12 +1328,9 @@ rate_limit_cleanup(double now) {
             struct RateLimitBucket *bucket = *current;
             double last_check = 0.0;
 
-            for (int k = 0; k < RATE_LIMIT_KINDS; k++) {
-                if (bucket->limit[k].last_check > now)
-                    bucket->limit[k].last_check = now;
+            for (int k = 0; k < RATE_LIMIT_KINDS; k++)
                 if (bucket->limit[k].last_check > last_check)
                     last_check = bucket->limit[k].last_check;
-            }
 
             if (now - last_check > RATE_LIMIT_IDLE_TTL) {
                 *current = bucket->next;
@@ -1554,12 +1546,9 @@ rate_limit_allow_connection(const struct sockaddr_storage *addr, double now,
         rate_limit_table[bucket_index] = bucket;
     }
 
-    /* With the wall clock set back, no time has passed rather than a
-     * negative one, which would refuse the client for as long */
-    double allowance = bucket->limit[kind].allowance;
-    if (now > bucket->limit[kind].last_check)
-        allowance += (now - bucket->limit[kind].last_check) *
-                per_ip_connection_rate_limit;
+    double allowance = bucket->limit[kind].allowance +
+            (now - bucket->limit[kind].last_check) *
+            per_ip_connection_rate_limit;
     if (allowance > capacity)
         allowance = capacity;
 
@@ -2502,16 +2491,6 @@ static void
 shrink_idle_buffers(double now, int force) {
     struct Connection *con;
 
-    /* A deadline more than one idle period away was set before the wall
-     * clock went back: due one idle period from now instead. The queue is
-     * sorted, so such deadlines are at its end, and stay so. */
-    TAILQ_FOREACH_REVERSE(con, &shrink_candidates, BufferIdleQueue,
-            shrink_entries) {
-        if (con->shrink_deadline <= now + BUFFER_SHRINK_IDLE_SECONDS)
-            break;
-        con->shrink_deadline = now + BUFFER_SHRINK_IDLE_SECONDS;
-    }
-
     for (int i = 0; i < BUFFER_SHRINK_BATCH &&
             (con = TAILQ_FIRST(&shrink_candidates)) != NULL; i++) {
         if (!force && con->shrink_deadline > now)
@@ -2541,8 +2520,7 @@ connection_memory_apply_pressure(void) {
 
     double now = loop_now(buffer_shrink_loop);
 
-    /* A last run later than now means the wall clock went back */
-    if (buffer_pressure_last_run != 0.0 && now >= buffer_pressure_last_run &&
+    if (buffer_pressure_last_run != 0.0 &&
             now - buffer_pressure_last_run < CONNECTION_MEMORY_PRESSURE_COOLDOWN)
         return;
 

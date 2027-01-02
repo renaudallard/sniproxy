@@ -79,8 +79,7 @@ struct Connection {
     struct sockaddr_storage peer_addr; /* Original peer address for conn_count */
     struct loop_timer idle_timer;
     /* How much later than armed the idle timer should expire, after
-     * activity that did not re-arm it; in the monotonic clock of the
-     * timer, not wall clock time. */
+     * activity that did not re-arm it */
     double idle_extend;
     int idle_send_tried;    /* since the last activity, see the timer */
 #ifdef __linux__

@@ -44,8 +44,7 @@
  * second for each last, which starts at zero */
 static inline int
 log_due(double *last, double now) {
-    /* A last time later than now means the wall clock went back */
-    if (now >= *last && now - *last < 1.0)
+    if (now - *last < 1.0)
         return 0;
     *last = now;
     return 1;

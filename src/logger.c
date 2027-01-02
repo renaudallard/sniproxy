@@ -3094,11 +3094,8 @@ logger_health_check_cb(struct loop *loop, struct loop_timer *w) {
     }
 
     /* After a stall an overdue repeating timer runs twice in a row:
-     * a ping sent a moment ago has had no time to be answered. A send
-     * time later than now means the wall clock went back. */
+     * a ping sent a moment ago has had no time to be answered */
     double now = loop_now(loop);
-    if (logger_ping_pending && logger_ping_sent_at > now)
-        logger_ping_sent_at = now;
     if (logger_ping_pending &&
             now - logger_ping_sent_at < LOGGER_HEALTH_CHECK_TIMEOUT)
         return;
