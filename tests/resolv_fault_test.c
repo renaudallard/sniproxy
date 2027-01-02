@@ -13,6 +13,7 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #include "ipc_crypto.h"
 
@@ -92,6 +93,8 @@ failing_malloc(size_t size) {
     return malloc(size);
 }
 
+/* In place of a minute */
+#define RESOLVER_ORPHAN_CHECK 0.5
 #define malloc failing_malloc
 #define send failing_send
 #define recv failing_recv
@@ -268,6 +271,42 @@ expect_answer(struct loop *loop, const char *name) {
 
     look_up(loop, name, RESOLV_MODE_DEFAULT, 0, &lookup);
     assert(strcmp(lookup.address, "127.0.0.1") == 0);
+}
+
+/* A resolver process leaves when the main process is gone without a word,
+ * also where the kernel does not wake it for that */
+static void
+test_orphan(struct loop *loop, char **nameservers) {
+    struct timespec pause = { 0, 10000000 };
+    pid_t gone = 0;
+    int status = 0;
+
+    assert(resolv_init(loop, nameservers, NULL, RESOLV_MODE_IPV4_FIRST,
+                DNSSEC_VALIDATION_OFF, 0) >= 0);
+    /* Its resolver process waits for the next question after this */
+    expect_answer(loop, "orphan.example");
+
+    /* What a main process that is killed leaves of the socket */
+    pid_t pid = resolver_pid;
+    assert(pid > 0);
+    loop_io_stop(loop, &resolver_ipc_watcher);
+    close(resolver_sock);
+    resolver_sock = -1;
+    resolver_pid = -1;
+    resolv_shutdown(loop);
+
+    for (int i = 0; i < 500 && gone == 0; i++) {
+        nanosleep(&pause, NULL);
+        gone = waitpid(pid, &status, WNOHANG);
+    }
+    /* It would stay for ever */
+    if (gone == 0) {
+        kill(pid, SIGKILL);
+        waitpid(pid, NULL, 0);
+    }
+    /* Not its status, which a leak checker changes that takes what is
+     * still reachable at the end for an error */
+    assert(gone == pid && WIFEXITED(status));
 }
 
 /* A name server is not waited for whose socket is not watched. Until it has
@@ -526,6 +565,7 @@ main(void) {
     pid_t server = start_name_server(address, sizeof(address));
     assert(loop != NULL && loop_signal(loop, SIGCHLD, child_ended) == 0);
     assert(ipc_crypto_system_init() == 0);
+    test_orphan(loop, nameservers);
     assert(resolv_init(loop, nameservers, NULL, RESOLV_MODE_IPV4_FIRST,
                 DNSSEC_VALIDATION_OFF, 0) >= 0);
 

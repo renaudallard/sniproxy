@@ -394,6 +394,8 @@ static void resolver_child_setup_dns(struct loop *loop, char **nameservers,
         char **search_domains, int dnssec_mode, unsigned int cache_ttl);
 static void resolver_child_shutdown_dns(struct loop *loop);
 static void resolver_child_ipc_cb(struct loop *loop, struct loop_io *w, int revents);
+static void resolver_child_orphan_cb(struct loop *loop, struct loop_timer *w);
+static void resolver_child_listen(struct loop *loop);
 static void resolver_child_submit_query(uint32_t id, int mode,
         uint32_t affinity_seed, const char *hostname, size_t hostname_len);
 static void resolver_child_send_result(uint32_t id, const struct Address *address, int status);
@@ -457,6 +459,12 @@ static ares_channel child_channel_as_is = NULL;
 static int child_shutting_down = 0;
 static int child_stopping = 0;
 static struct loop_io child_ipc_watcher;
+/* How often a resolver process on a datagram socket looks whether the main
+ * process is still there */
+#ifndef RESOLVER_ORPHAN_CHECK
+#define RESOLVER_ORPHAN_CHECK 60.0
+#endif
+static struct loop_timer child_orphan_timer;
 static struct loop_timer child_dns_timeout_watcher;
 static struct loop_timer child_dot_apply_timer;
 /* One per socket c-ares asked to watch, with no fixed limit: c-ares 1.34.6
@@ -1871,6 +1879,8 @@ resolver_child_main(int sockfd, char **nameservers, char **search_domains,
 #endif
 
     loop_io_init(&child_ipc_watcher, resolver_child_ipc_cb, child_sock, LOOP_READ);
+    loop_timer_init(&child_orphan_timer, resolver_child_orphan_cb,
+            RESOLVER_ORPHAN_CHECK, RESOLVER_ORPHAN_CHECK);
 
     /* Install seccomp filter after all initialization is complete */
     if (seccomp_available()) {
@@ -1895,7 +1905,7 @@ resolver_child_main(int sockfd, char **nameservers, char **search_domains,
     /* Queries from the main process are read once the nameservers are
      * set, which waits for any DoT server names to be looked up. */
     if (resolver_child_start_dot_bootstrap(child_loop) == 0)
-        loop_io_start(child_loop, &child_ipc_watcher);
+        resolver_child_listen(child_loop);
 
     int failed = !child_stopping && loop_run(child_loop, 0) < 0;
 
@@ -1907,6 +1917,7 @@ resolver_child_main(int sockfd, char **nameservers, char **search_domains,
     ares_library_cleanup();
 
     loop_io_stop(child_loop, &child_ipc_watcher);
+    loop_timer_stop(child_loop, &child_orphan_timer);
     logger_forward_to_parent(NULL);
     close(child_sock);
 
@@ -2096,6 +2107,26 @@ resolver_child_shutdown_dns(struct loop *loop) {
 
     resolver_child_free_dot_ssl_ctx();
     resolver_child_free_dot_servers();
+}
+
+/* As in resolv_child_ended(): on macOS the kernel does not wake the one
+ * who watches a datagram socket when its other end is closed. Without this
+ * look a resolver process whose main process was killed would stay for
+ * ever. */
+static void
+resolver_child_orphan_cb(struct loop *loop,
+        struct loop_timer *w __attribute__((unused))) {
+    (void)loop_io_ready(loop, &child_ipc_watcher, LOOP_READ);
+}
+
+/* Read the queries of the main process from now on */
+static void
+resolver_child_listen(struct loop *loop) {
+    loop_io_start(loop, &child_ipc_watcher);
+    /* MSG_EOR is only left out on a datagram socket, used where there is
+     * no SOCK_SEQPACKET as on macOS */
+    if (resolver_send_flags == 0)
+        loop_timer_start(loop, &child_orphan_timer);
 }
 
 static void
@@ -2842,7 +2873,7 @@ resolver_child_dot_apply_cb(struct loop *loop, struct loop_timer *w __attribute_
     child_pending_nameservers = NULL;
     if (rc < 0)
         resolver_child_exit(EXIT_FAILURE);
-    loop_io_start(loop, &child_ipc_watcher);
+    resolver_child_listen(loop);
 }
 
 static void
