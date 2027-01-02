@@ -56,7 +56,8 @@ TESTS += dot_test \
          silent_dns_test \
          resolv_test \
          resolv_fault_test \
-         bad_dns_request_test
+         bad_dns_request_test \
+         resolver_death_test
 
 # For the builds of packages
 .PHONY: unit-check
@@ -110,6 +111,7 @@ EXTRA_DIST = check_output.sh \
              tls_policy_test \
              transparent_proxy_test \
              bad_dns_request_test \
+             resolver_death_test \
              TestUtils.pm \
              TestHTTPD.pm \
              README.md

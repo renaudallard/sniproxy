@@ -1,0 +1,130 @@
+#!/usr/bin/env perl
+
+# A resolver process that was killed is replaced at once, also while no
+# lookup waits for it and where the kernel does not tell the main process
+# that the socket to it is closed, as on macOS.
+
+use strict;
+use warnings;
+use File::Basename;
+use lib dirname (__FILE__);
+use TestUtils qw(:DEFAULT proxy);
+use File::Temp;
+
+# What sniproxy writes to its standard error. The file is this test's own,
+# which no other user can write to: a process number read from it is one
+# that sniproxy logged, also when the test runs as root and sniproxy as
+# another user.
+my $test_pid = $$;
+my (undef, $output) = File::Temp::tempfile(UNLINK => 1);
+
+# Shown once every child is gone, for check_output.sh to look at
+END {
+    if ($$ == $test_pid && open(my $fh, '<', $output)) {
+        my $status = $?;
+        print STDERR <$fh>;
+        $? = $status;
+    }
+}
+
+sub proxy_to {
+    open(STDERR, '>>', $output) or die "$output: $!\n";
+    proxy(@_);
+}
+
+# The resolver processes started so far, by what each logs at its start
+sub resolver_pids() {
+    open(my $fh, '<', $output) or return ();
+    return grep { $_ > 1 } map {
+        /^(?:[\d:TZ -]+ )?resolver child starting \(pid=([1-9]\d{0,8})\)$/
+                ? $1 : ()
+    } <$fh>;
+}
+
+# Wait for that many of them
+sub wait_for_resolvers($) {
+    my $count = shift;
+    my @pids;
+
+    for (my $i = 0; $i < 50; $i++) {
+        @pids = resolver_pids();
+        last if @pids >= $count;
+        select(undef, undef, undef, 0.1);
+    }
+    return @pids;
+}
+
+sub make_resolver_config($) {
+    my $proxy_port = shift;
+
+    my ($fh, $filename) = File::Temp::tempfile();
+
+    print $fh <<END;
+# Minimal test configuration
+
+user @{[test_user()]}
+group @{[test_group()]}
+
+resolver {
+    # No lookup is made
+    nameserver 192.0.2.99
+}
+
+listen 127.0.0.1 $proxy_port {
+    proto http
+}
+
+table {
+    localhost 127.0.0.1 1
+}
+END
+
+    close ($fh);
+
+    return $filename;
+}
+
+sub main {
+    my $proxy_port = $ENV{SNI_PROXY_PORT} || find_free_port();
+    my $config = make_resolver_config($proxy_port);
+    my $proxy_pid = start_child('server', \&proxy_to, $config, @ARGV);
+    my $error;
+
+    wait_for_port(port => $proxy_port);
+
+    my @pids = wait_for_resolvers(1);
+    if (@pids != 1) {
+        $error = "expected one resolver process, found " . scalar(@pids);
+    } elsif (kill(0, $proxy_pid) != 1) {
+        # The number of its resolver process may be another's by now
+        $error = "sniproxy is gone";
+    } elsif (kill(9, $pids[0]) != 1) {
+        $error = "could not kill the resolver process $pids[0]: $!";
+    } elsif (wait_for_resolvers(2) < 2) {
+        $error = "the resolver process was not replaced in 5 seconds";
+    } else {
+        # One that does not stay is replaced in its turn
+        select(undef, undef, undef, 0.5);
+        @pids = resolver_pids();
+        if (@pids != 2) {
+            $error = "expected two resolver processes, found " . scalar(@pids);
+        } elsif ($pids[1] == $pids[0] || kill(0, $pids[1]) != 1) {
+            $error = "the new resolver process $pids[1] does not run";
+        }
+    }
+    # Before the children are looked at, which may end the test
+    print "$error\n" if defined $error;
+
+    # Orderly shutdown of the server
+    kill 15, $proxy_pid;
+    sleep 1;
+
+    unlink($config);
+
+    # Kill off any remaining children
+    reap_children();
+
+    exit 1 if defined $error;
+}
+
+main();
